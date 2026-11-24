@@ -29,7 +29,8 @@ No `agent.app.config.json` is present at this root. If the task changes applicat
 - `GEMINI.md`: Gemini CLI compatibility shim that points to `AGENTS.md` and must not duplicate rules.
 - `CODEX.md`: Codex compatibility shim that points to `AGENTS.md` and must not duplicate rules.
 - `agent.app.config.json`: not present here; required for application roots.
-- `.sdkwork/`: reserved local dictionary folder; create only for local skills, plugins, manifests, or AI workspace metadata.
+- `.sdkwork/`: reserved local dictionary folder; create only for plugins, manifests, or AI workspace metadata.
+- `skills/`: repository-wide agent skills; each skill is `<skill-name>/SKILL.md` and follows `../sdkwork-specs/AGENT_SKILLS_SPEC.md`.
 - `specs/`: not present here; use when local contracts need to narrow root standards.
 - `sdks/`: SDK families, OpenAPI authorities, derived generator inputs, route manifests, SDK assembly, and generated outputs.
 - `apis/`: author-owned API contracts and API source inputs for all API kinds.
@@ -56,13 +57,14 @@ No `agent.app.config.json` is present at this root. If the task changes applicat
 1. Read this `AGENTS.md` and any nearer component-level `AGENTS.md`.
 2. Read `agent.app.config.json` when present.
 3. Read local `specs/README.md` and `specs/component.spec.json` when present.
-4. Read local `.sdkwork/README.md`, `.sdkwork/skills/`, and `.sdkwork/plugins/` when relevant.
+4. Read local `skills/`, `.sdkwork/README.md`, and `.sdkwork/plugins/` when relevant.
 5. Read `../sdkwork-specs/README.md` and the task-specific root specs.
 6. Inspect implementation files only after the relevant dictionary entries are clear.
 
 ## Required Specs By Task Type
 
 - Agent/workflow changes: `../sdkwork-specs/SOUL.md`, `../sdkwork-specs/AGENTS_SPEC.md`, `../sdkwork-specs/SDKWORK_WORKSPACE_SPEC.md`.
+- Agent skill authoring: `../sdkwork-specs/AGENT_SKILLS_SPEC.md`.
 - Any code change: `../sdkwork-specs/CODE_STYLE_SPEC.md`, `../sdkwork-specs/NAMING_SPEC.md`, plus only the touched language/framework spec.
 - Rust code: `../sdkwork-specs/RUST_CODE_SPEC.md` and `../sdkwork-specs/RUST_RPC_SPEC.md` when RPC is touched.
 - Java/Spring code: `../sdkwork-specs/JAVA_CODE_SPEC.md` and `../sdkwork-specs/WEB_BACKEND_SPEC.md` when HTTP backend behavior is touched.
