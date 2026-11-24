@@ -13,6 +13,13 @@
 //! the answered policy is always the caller's own tenant/organization/user
 //! scope; a deployment-level key is never used here.
 
+pub mod asset;
+
+pub use asset::{
+    CloudRouterGenerationAssetPort, ASSET_SOURCE_DOMAIN, ASSET_SOURCE_RESOURCE_TYPE,
+    COLLECTION_ITEMS_PATH_PREFIX, CREATE_ASSET_PATH,
+};
+
 use std::time::Duration;
 
 use reqwest::Client;

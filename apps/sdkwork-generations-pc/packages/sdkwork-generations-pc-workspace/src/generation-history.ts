@@ -29,6 +29,10 @@ export type SdkworkGenerationMedia = SdkworkMediaResource;
 export interface SdkworkGenerationArtifact {
   asset: SdkworkGenerationMediaResource;
   modality: SdkworkGenerationAssetModality;
+  /** Generations result id behind the artifact (asset-catalog actions). */
+  resultId?: string;
+  /** Asset catalog identity once the result lives in `sdkwork-assets`. */
+  assetId?: string;
 }
 
 export interface SdkworkGenerationHistoryItem {
@@ -49,6 +53,22 @@ export interface SdkworkGenerationHistoryItem {
   status?: string;
   type: SdkworkGenerationHistoryType;
   updatedAt?: string;
+  /** Per-result asset-catalog state of a restored asset generation. */
+  results?: SdkworkGenerationResultAssetState[];
+}
+
+/** Asset-catalog state of one generation result behind a history item. */
+export interface SdkworkGenerationResultAssetState {
+  resultId: string;
+  assetId?: string;
+}
+
+/** Whether every result of a history item lives in the asset catalog. */
+export function isSdkworkGenerationHistoryItemSavedToAssets(
+  item: Pick<SdkworkGenerationHistoryItem, "results">,
+): boolean {
+  const results = item.results ?? [];
+  return results.length > 0 && results.every((result) => Boolean(result.assetId));
 }
 
 export interface CreateSdkworkGenerationPendingHistoryItemInput {

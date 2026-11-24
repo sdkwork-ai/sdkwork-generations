@@ -289,6 +289,15 @@ impl GenerationResultRepository for InMemoryResultRepository {
         &self,
         result: &GenerationResult,
     ) -> Result<GenerationResult, GenerationsError> {
+        // Mirror the Postgres double: the stored row is replaced, so a saved
+        // `assetId` survives the read the next request performs.
+        let mut results = self.results.lock().unwrap();
+        if let Some(stored) = results
+            .iter_mut()
+            .find(|stored| stored.generation_id == result.generation_id && stored.id == result.id)
+        {
+            *stored = result.clone();
+        }
         Ok(result.clone())
     }
 }
@@ -343,12 +352,43 @@ struct NoopAssetPort;
 impl AssetPort for NoopAssetPort {
     async fn save_generation_result(
         &self,
-        _generation_id: &str,
-        _result_id: &str,
+        _generation: &GenerationRecord,
+        _result: &GenerationResult,
         _request: &SaveGenerationResultToAssetsRequest,
         _context: &GenerationsRequestContext,
     ) -> Result<GenerationResult, GenerationsError> {
         Err(GenerationsError::Provider("asset port unused".to_string()))
+    }
+}
+
+/// Records every save the service asks for and answers a catalog identity, so a
+/// test can assert the generation → asset closed loop.
+#[derive(Default)]
+struct RecordingAssetPort {
+    saved: Mutex<Vec<(String, String)>>,
+    fail: bool,
+}
+
+#[async_trait]
+impl AssetPort for RecordingAssetPort {
+    async fn save_generation_result(
+        &self,
+        generation: &GenerationRecord,
+        result: &GenerationResult,
+        _request: &SaveGenerationResultToAssetsRequest,
+        _context: &GenerationsRequestContext,
+    ) -> Result<GenerationResult, GenerationsError> {
+        if self.fail {
+            return Err(GenerationsError::Asset("catalog unavailable".to_string()));
+        }
+        self.saved
+            .lock()
+            .unwrap()
+            .push((generation.id.clone(), result.id.clone()));
+        let mut saved = result.clone();
+        saved.asset_id = Some(format!("asset-{}", result.id));
+        saved.drive_node_id = Some(format!("node-{}", result.id));
+        Ok(saved)
     }
 }
 
@@ -601,15 +641,192 @@ fn owner() -> GenerationOwnerScope {
 fn service_state(
     providers: Vec<Box<dyn GenerationProvider>>,
 ) -> crate::service::GenerationsServiceState {
+    service_state_with_asset_port(providers, Arc::new(NoopAssetPort))
+}
+
+fn service_state_with_asset_port(
+    providers: Vec<Box<dyn GenerationProvider>>,
+    asset_port: Arc<dyn AssetPort>,
+) -> crate::service::GenerationsServiceState {
     crate::service::GenerationsServiceState::new(
         Arc::new(InMemoryGenerationRepository::default()),
         Arc::new(InMemoryResultRepository::default()),
         Arc::new(InMemoryTimelineRepository::default()),
         Arc::new(GenerationsConfig::default()),
         Arc::new(providers),
-        Arc::new(NoopAssetPort),
+        asset_port,
         Arc::new(RecordingUsagePort::default()),
     )
+}
+
+// ---------------------------------------------------------------------------
+// Asset catalog closed loop
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_succeeded_generation_is_saved_into_the_asset_catalog() {
+    let openai = ScriptedProvider::new(
+        GenerationModality::Image,
+        "openai",
+        vec![DispatchBehavior::CompleteWithImage {
+            url: "https://cdn.example/openai-image.png",
+        }],
+        vec![],
+    );
+    let asset_port = Arc::new(RecordingAssetPort::default());
+    let state = service_state_with_asset_port(vec![Box::new(openai)], asset_port.clone());
+
+    let response = GenerationsService::create_generation(
+        &state,
+        &context(),
+        GenerationModality::Image,
+        "text_to_image",
+        &command("openai/gpt-image-2"),
+    )
+    .await
+    .expect("generation succeeds");
+
+    let saved = asset_port.saved.lock().unwrap().clone();
+    assert_eq!(
+        saved,
+        vec![(
+            response.generation.id.clone(),
+            results_of(&state, &response.generation.id).await[0]
+                .id
+                .clone()
+        )],
+        "every produced result is offered to the catalog exactly once"
+    );
+    let results = results_of(&state, &response.generation.id).await;
+    let expected_asset = format!("asset-{}", results[0].id);
+    assert_eq!(
+        results[0].asset_id.as_deref(),
+        Some(expected_asset.as_str()),
+        "the persisted result carries the catalog identity"
+    );
+}
+
+#[tokio::test]
+async fn an_auto_save_failure_does_not_fail_the_generation() {
+    let openai = ScriptedProvider::new(
+        GenerationModality::Image,
+        "openai",
+        vec![DispatchBehavior::CompleteWithImage {
+            url: "https://cdn.example/openai-image.png",
+        }],
+        vec![],
+    );
+    let state = service_state_with_asset_port(
+        vec![Box::new(openai)],
+        Arc::new(RecordingAssetPort {
+            fail: true,
+            ..Default::default()
+        }),
+    );
+
+    let response = GenerationsService::create_generation(
+        &state,
+        &context(),
+        GenerationModality::Image,
+        "text_to_image",
+        &command("openai/gpt-image-2"),
+    )
+    .await
+    .expect("a catalog outage must not fail the generation");
+
+    assert_eq!(response.generation.status, GenerationStatus::Succeeded);
+    let results = results_of(&state, &response.generation.id).await;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].asset_id, None, "the result stays unsaved");
+}
+
+#[tokio::test]
+async fn a_pending_generation_is_saved_when_the_refresh_completes_it() {
+    let openai = ScriptedProvider::new(
+        GenerationModality::Image,
+        "openai",
+        vec![DispatchBehavior::PendOnTask {
+            vendor: "openai",
+            task_id: "task-77",
+        }],
+        vec![RetrievalBehavior::CompleteWithImage {
+            url: "https://cdn.example/openai-image.png",
+        }],
+    );
+    let asset_port = Arc::new(RecordingAssetPort::default());
+    let state = service_state_with_asset_port(vec![Box::new(openai)], asset_port.clone());
+
+    let created = GenerationsService::create_generation(
+        &state,
+        &context(),
+        GenerationModality::Image,
+        "text_to_image",
+        &command("openai/gpt-image-2"),
+    )
+    .await
+    .expect("pending generation is created");
+    assert!(
+        asset_port.saved.lock().unwrap().is_empty(),
+        "a running task has nothing to save yet"
+    );
+
+    let refreshed = GenerationsService::get_generation(&state, &context(), &created.generation.id)
+        .await
+        .expect("refreshed generation");
+    assert_eq!(refreshed.status, GenerationStatus::Succeeded);
+    assert_eq!(
+        asset_port.saved.lock().unwrap().len(),
+        1,
+        "the refresh that completes the task saves its result"
+    );
+}
+
+#[tokio::test]
+async fn auto_save_skips_a_result_that_already_has_an_asset() {
+    let openai = ScriptedProvider::new(
+        GenerationModality::Image,
+        "openai",
+        vec![DispatchBehavior::CompleteWithImage {
+            url: "https://cdn.example/openai-image.png",
+        }],
+        vec![],
+    );
+    let asset_port = Arc::new(RecordingAssetPort::default());
+    let state = service_state_with_asset_port(vec![Box::new(openai)], asset_port.clone());
+
+    let response = GenerationsService::create_generation(
+        &state,
+        &context(),
+        GenerationModality::Image,
+        "text_to_image",
+        &command("openai/gpt-image-2"),
+    )
+    .await
+    .expect("generation succeeds");
+    assert_eq!(asset_port.saved.lock().unwrap().len(), 1);
+
+    GenerationsService::auto_save_results(&state, &context(), &response.generation).await;
+    assert_eq!(
+        asset_port.saved.lock().unwrap().len(),
+        1,
+        "a second auto-save pass is idempotent"
+    );
+}
+
+async fn results_of(
+    state: &crate::service::GenerationsServiceState,
+    generation_id: &str,
+) -> Vec<GenerationResult> {
+    state
+        .result_repository()
+        .list(ListResultsParams {
+            generation_id: generation_id.to_owned(),
+            cursor: None,
+            page_size: Some(20),
+        })
+        .await
+        .expect("results listed")
+        .0
 }
 
 // ---------------------------------------------------------------------------

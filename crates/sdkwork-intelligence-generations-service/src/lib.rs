@@ -31,6 +31,7 @@ pub use error::GenerationsError;
 pub use ports::delivery::{
     DefaultRemoteOnlyDeliveryResolver, GenerationDeliveryResolveRequest, GenerationDeliveryResolver,
 };
+pub use ports::provider::UnconfiguredGenerationAssetPort;
 pub use service::{build_app_routes, GenerationsService, GenerationsServiceState};
 
 /// HTTP state alias shared across surfaces.

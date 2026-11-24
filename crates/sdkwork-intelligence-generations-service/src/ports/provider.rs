@@ -174,15 +174,39 @@ pub trait GenerationUsagePort: Send + Sync {
 /// generated media as managed assets.
 #[async_trait]
 pub trait AssetPort: Send + Sync {
-    /// Save a generation result to the asset catalog.
+    /// Save one generated result to the caller's asset catalog.
     ///
-    /// Returns the updated `GenerationResult` with the `assetId` field populated
-    /// on success.
+    /// The whole generation aggregate is handed over because a catalog entry
+    /// records the vendor/model/task provenance, not only the media bytes.
+    /// Returns the updated `GenerationResult` with `assetId` (and the resolved
+    /// drive identity) populated on success.
     async fn save_generation_result(
         &self,
-        generation_id: &str,
-        result_id: &str,
+        generation: &crate::domain::models::GenerationRecord,
+        result: &crate::domain::models::GenerationResult,
         request: &crate::domain::models::SaveGenerationResultToAssetsRequest,
         context: &GenerationsRequestContext,
     ) -> Result<crate::domain::models::GenerationResult, GenerationsError>;
+}
+
+/// Asset port for deployments that did not configure the asset catalog.
+///
+/// Explicit saves answer `GenerationsError::Asset` (502 / 50202) instead of
+/// silently pretending the result was stored; auto-save traces and skips.
+pub struct UnconfiguredGenerationAssetPort;
+
+#[async_trait]
+impl AssetPort for UnconfiguredGenerationAssetPort {
+    async fn save_generation_result(
+        &self,
+        _generation: &crate::domain::models::GenerationRecord,
+        result: &crate::domain::models::GenerationResult,
+        _request: &crate::domain::models::SaveGenerationResultToAssetsRequest,
+        _context: &GenerationsRequestContext,
+    ) -> Result<crate::domain::models::GenerationResult, GenerationsError> {
+        Err(GenerationsError::Asset(format!(
+            "asset catalog is not configured on this deployment; cannot save result {}",
+            result.id
+        )))
+    }
 }

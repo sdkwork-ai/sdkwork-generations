@@ -20,7 +20,9 @@ async fn assemble_business_routes(
     pricing_port: Option<Arc<dyn GenerationPricingPort>>,
 ) -> Router {
     let generation_repo = Arc::new(repository::PostgresGenerationRepository::new(pool.clone()));
-    let result_repo = Arc::new(repository::PostgresGenerationResultRepository::new(pool.clone()));
+    let result_repo = Arc::new(repository::PostgresGenerationResultRepository::new(
+        pool.clone(),
+    ));
     let timeline_repo = Arc::new(repository::PostgresTimelineRepository::new(pool.clone()));
     let config = Arc::new(sdkwork_intelligence_generations_service::GenerationsConfig::from_env());
     let providers = sdkwork_generations_provider_adapter::build_providers_from_env()
@@ -28,8 +30,20 @@ async fn assemble_business_routes(
             tracing::error!(error = %error, "generations providers disabled; creation endpoints will fail");
             Arc::new(Vec::new())
         });
-    let asset_port = Arc::new(repository::NoopAssetPort);
-    let usage_port = Arc::new(repository::PostgresGenerationUsageRecorder::new(pool.clone()));
+    let asset_port: Arc<dyn sdkwork_intelligence_generations_service::ports::provider::AssetPort> =
+        match sdkwork_generations_delivery_adapter::CloudRouterGenerationAssetPort::from_env() {
+            Ok(port) => Arc::new(port),
+            Err(error) => {
+                tracing::error!(
+                    error = %error,
+                    "generations asset catalog disabled; saving a result to assets will answer 502"
+                );
+                Arc::new(sdkwork_intelligence_generations_service::UnconfiguredGenerationAssetPort)
+            }
+        };
+    let usage_port = Arc::new(repository::PostgresGenerationUsageRecorder::new(
+        pool.clone(),
+    ));
 
     let state = sdkwork_intelligence_generations_service::GenerationsServiceState::new(
         generation_repo,
@@ -126,7 +140,9 @@ async fn bootstrap_generations_database_from_env() -> Result<DatabasePool, Strin
         .map_err(|e| e.to_string())
 }
 
-async fn bootstrap_generations_database_with_pool(pool: DatabasePool) -> Result<DatabasePool, String> {
+async fn bootstrap_generations_database_with_pool(
+    pool: DatabasePool,
+) -> Result<DatabasePool, String> {
     Ok(pool)
 }
 
@@ -161,12 +177,11 @@ mod repository {
 
     use sdkwork_intelligence_generations_service::domain::models::{
         GenerationModality, GenerationRecord, GenerationResult, GenerationStatus,
-        GenerationTimelineEvent, SaveGenerationResultToAssetsRequest,
+        GenerationTimelineEvent,
     };
     use sdkwork_intelligence_generations_service::error::GenerationsError;
-    use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
     use sdkwork_intelligence_generations_service::ports::{
-        AssetPort, CreateGenerationParams, GenerationOwnerScope, GenerationRepository,
+        CreateGenerationParams, GenerationOwnerScope, GenerationRepository,
         GenerationResultRepository, GenerationUsageFact, GenerationUsagePort,
         ListGenerationsParams, ListResultsParams, ListTimelineParams, TimelineRepository,
         UpdateGenerationProviderStateParams,
@@ -189,10 +204,7 @@ mod repository {
         ///
         /// Internal dispatch/refresh path only: the record was already resolved
         /// through an owner-scoped read before provider state is written back.
-        async fn get_record(
-            &self,
-            id: &str,
-        ) -> Result<Option<GenerationRecord>, GenerationsError> {
+        async fn get_record(&self, id: &str) -> Result<Option<GenerationRecord>, GenerationsError> {
             let row = sqlx::query_as::<_, GenerationRecordRow>(
                 "SELECT id, tenant_id, organization_id, conversation_id, user_id, modality, status, operation_type, source_provider, source_job_id, prompt_preview, favorite, result_count, created_at, updated_at FROM generation_record WHERE id = $1",
             )
@@ -252,7 +264,8 @@ mod repository {
                 organization_id: params.organization_id,
                 conversation_id: params.conversation_id,
                 user_id: params.user_id,
-                modality: GenerationModality::parse(&params.modality).unwrap_or(GenerationModality::Image),
+                modality: GenerationModality::parse(&params.modality)
+                    .unwrap_or(GenerationModality::Image),
                 status: GenerationStatus::Queued,
                 operation_type: params.operation_type,
                 source_provider: params.source_provider,
@@ -295,7 +308,11 @@ mod repository {
             // accepted a cursor and never applied it, so every page repeated
             // the newest rows.
             let mut binds = ListBinds::default();
-            if let Some(conversation_id) = params.conversation_id.as_deref().filter(|v| !v.trim().is_empty()) {
+            if let Some(conversation_id) = params
+                .conversation_id
+                .as_deref()
+                .filter(|v| !v.trim().is_empty())
+            {
                 binds.conversation_id = Some(conversation_id.trim().to_owned());
             }
             if let Some(status) = params.status.as_deref().filter(|v| !v.trim().is_empty()) {
@@ -304,7 +321,11 @@ mod repository {
             if let Some(modality) = params.modality.as_deref().filter(|v| !v.trim().is_empty()) {
                 binds.modality = Some(modality.trim().to_owned());
             }
-            if let Some(operation_type) = params.operation_type.as_deref().filter(|v| !v.trim().is_empty()) {
+            if let Some(operation_type) = params
+                .operation_type
+                .as_deref()
+                .filter(|v| !v.trim().is_empty())
+            {
                 binds.operation_type = Some(operation_type.trim().to_owned());
             }
             if let Some(q) = params.q.as_deref().filter(|v| !v.trim().is_empty()) {
@@ -312,7 +333,9 @@ mod repository {
             }
             if let Some(cursor_id) = params.cursor.as_deref().filter(|v| !v.trim().is_empty()) {
                 binds.cursor = Some(decode_list_cursor(cursor_id.trim()).ok_or_else(|| {
-                    GenerationsError::InvalidInput("generation list cursor is not a valid keyset token".to_owned())
+                    GenerationsError::InvalidInput(
+                        "generation list cursor is not a valid keyset token".to_owned(),
+                    )
                 })?);
             }
             let sql = assemble_generation_list_sql(
@@ -356,19 +379,14 @@ mod repository {
             let rows = query.fetch_all(&self.pool).await?;
 
             let has_more = rows.len() > page_size as usize;
-            let taken: Vec<GenerationRecordRow> = rows
-                .into_iter()
-                .take(page_size as usize)
-                .collect();
+            let taken: Vec<GenerationRecordRow> =
+                rows.into_iter().take(page_size as usize).collect();
             let next_cursor = if has_more {
                 taken.last().map(|row| encode_list_cursor(row))
             } else {
                 None
             };
-            let items: Vec<GenerationRecord> = taken
-                .into_iter()
-                .map(|r| r.into_record())
-                .collect();
+            let items: Vec<GenerationRecord> = taken.into_iter().map(|r| r.into_record()).collect();
 
             Ok((items, next_cursor, has_more))
         }
@@ -577,11 +595,9 @@ mod repository {
     /// Decodes a keyset cursor; `None` marks a malformed token.
     fn decode_list_cursor(cursor: &str) -> Option<(sqlx::types::time::OffsetDateTime, String)> {
         let (created_at, id) = cursor.split_once('|')?;
-        let created_at = time::OffsetDateTime::parse(
-            created_at,
-            &time::format_description::well_known::Rfc3339,
-        )
-        .ok()?;
+        let created_at =
+            time::OffsetDateTime::parse(created_at, &time::format_description::well_known::Rfc3339)
+                .ok()?;
         let id = id.trim().to_owned();
         (!id.is_empty()).then_some((created_at, id))
     }
@@ -594,7 +610,8 @@ mod repository {
                 organization_id: self.organization_id,
                 conversation_id: self.conversation_id,
                 user_id: self.user_id,
-                modality: GenerationModality::parse(&self.modality).unwrap_or(GenerationModality::Image),
+                modality: GenerationModality::parse(&self.modality)
+                    .unwrap_or(GenerationModality::Image),
                 status: GenerationStatus::parse(&self.status).unwrap_or(GenerationStatus::Queued),
                 operation_type: self.operation_type,
                 source_provider: self.source_provider,
@@ -658,10 +675,15 @@ mod repository {
 
     #[async_trait]
     impl GenerationResultRepository for PostgresGenerationResultRepository {
-        async fn create(&self, result: &GenerationResult) -> Result<GenerationResult, GenerationsError> {
+        async fn create(
+            &self,
+            result: &GenerationResult,
+        ) -> Result<GenerationResult, GenerationsError> {
             let snapshot_json = match &result.resource_snapshot {
                 Some(resource) => Some(serde_json::to_value(resource).map_err(|e| {
-                    GenerationsError::Internal(format!("failed to serialize resource_snapshot: {e}"))
+                    GenerationsError::Internal(format!(
+                        "failed to serialize resource_snapshot: {e}"
+                    ))
                 })?),
                 None => None,
             };
@@ -752,7 +774,9 @@ mod repository {
         ) -> Result<GenerationResult, GenerationsError> {
             let snapshot_json = match &result.resource_snapshot {
                 Some(resource) => Some(serde_json::to_value(resource).map_err(|e| {
-                    GenerationsError::Internal(format!("failed to serialize resource_snapshot: {e}"))
+                    GenerationsError::Internal(format!(
+                        "failed to serialize resource_snapshot: {e}"
+                    ))
                 })?),
                 None => None,
             };
@@ -860,7 +884,8 @@ mod repository {
         async fn list(
             &self,
             params: ListTimelineParams,
-        ) -> Result<(Vec<GenerationTimelineEvent>, Option<String>, bool), GenerationsError> {
+        ) -> Result<(Vec<GenerationTimelineEvent>, Option<String>, bool), GenerationsError>
+        {
             let page_size = params.page_size.unwrap_or(50).min(200);
             let rows = sqlx::query_as::<_, TimelineEventRow>(
                 r#"
@@ -921,12 +946,9 @@ mod repository {
     /// directly: Postgres reports the column as TIMESTAMPTZ and sqlx (with the
     /// `time` feature) only decodes that into `time::OffsetDateTime`.
     fn rfc3339_timestamp(value: sqlx::types::time::OffsetDateTime) -> String {
-        chrono::DateTime::from_timestamp(
-            value.unix_timestamp(),
-            value.nanosecond() % 1_000_000_000,
-        )
-        .map(|datetime| datetime.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
-        .unwrap_or_else(|| value.to_string())
+        chrono::DateTime::from_timestamp(value.unix_timestamp(), value.nanosecond() % 1_000_000_000)
+            .map(|datetime| datetime.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+            .unwrap_or_else(|| value.to_string())
     }
 
     // -----------------------------------------------------------------------
@@ -1006,25 +1028,11 @@ mod repository {
     }
 
     // -----------------------------------------------------------------------
-    // Noop asset port (placeholder for real implementation)
+    // Asset catalog port
     // -----------------------------------------------------------------------
-
-    pub struct NoopAssetPort;
-
-    #[async_trait]
-    impl AssetPort for NoopAssetPort {
-        async fn save_generation_result(
-            &self,
-            _generation_id: &str,
-            result_id: &str,
-            _request: &SaveGenerationResultToAssetsRequest,
-            _context: &GenerationsRequestContext,
-        ) -> Result<GenerationResult, GenerationsError> {
-            Err(GenerationsError::Asset(
-                format!("asset port not configured; cannot save result {result_id}")
-            ))
-        }
-    }
+    // Production wiring uses `sdkwork_generations_delivery_adapter::CloudRouterGenerationAssetPort`
+    // (caller-scoped `POST /app/v3/api/assets`). The no-op below only keeps the
+    // repository module self-contained for tests that do not install a catalog.
 }
 
 /// Canonical Web Module definition for this application
@@ -1037,7 +1045,9 @@ pub async fn web_module() -> Result<WebModule, String> {
 /// Same as [`web_module`] but composed on a process-shared database pool
 /// (platform gateways, API_ASSEMBLY_SPEC §4.1.1).
 pub async fn web_module_with_pool(pool: DatabasePool) -> Result<WebModule, String> {
-    Ok(WebModule::from_contribution(assemble_api_router_with_pool(pool).await?))
+    Ok(WebModule::from_contribution(
+        assemble_api_router_with_pool(pool).await?,
+    ))
 }
 
 #[cfg(test)]
@@ -1051,13 +1061,7 @@ mod tests {
         let manifest_inventory = manifest
             .routes()
             .iter()
-            .map(|route| {
-                (
-                    method_name(route.method),
-                    route.path,
-                    route.operation_id,
-                )
-            })
+            .map(|route| (method_name(route.method), route.path, route.operation_id))
             .collect::<std::collections::BTreeSet<_>>();
         let openapi_inventory = documents
             .iter()

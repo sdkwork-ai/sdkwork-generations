@@ -4,7 +4,10 @@ export type SdkworkGenerationSortBy = "alphabetical" | "latency" | "recent";
 export interface SdkworkGenerationRun {
   id: string;
   latencyMs: number;
+  /** Vendor that served the run (`sourceProvider`), not the catalog model. */
   model: string;
+  /** Generation modality (`image`, `video`, `music`, ...); absent on text runs. */
+  modality?: string;
   promptPreview: string;
   status: SdkworkGenerationStatus;
   title: string;

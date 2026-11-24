@@ -192,6 +192,9 @@ describe("sdkwork-generations-pc-workspace service", () => {
         id: "sdk-run",
         latencyMs: 2500,
         model: "openai",
+        // The wire modality rides along so hosts render asset runs with the
+        // right preview kind instead of a text bubble.
+        modality: "image",
         promptPreview: "Generate a workspace banner",
         status: "completed",
         title: "Image text to image",
@@ -419,6 +422,7 @@ describe("sdkwork-generations-pc-workspace service", () => {
       id: "generation-1",
       latencyMs: 2500,
       model: "openai",
+      modality: "image",
       promptPreview: "Generate a workspace banner",
       status: "completed",
       title: "Image text to image",

@@ -436,6 +436,7 @@ export function mapSdkworkGenerationRecordToRun(
     id: record.id,
     latencyMs: toGenerationRunLatency(record),
     model: record.sourceProvider?.trim() || "sdkwork-generations",
+    modality: record.modality?.trim() || undefined,
     promptPreview: record.promptPreview?.trim() || record.operationType || record.id,
     status: toRunStatus(record.status),
     title: toGenerationRunTitle(record),

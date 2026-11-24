@@ -234,6 +234,7 @@ impl GenerationsService {
         };
 
         let final_record = persist_outcome(state, outcome, GenerationUsageSource::Dispatch).await?;
+        Self::auto_save_results(state, context, &final_record).await;
         Ok(GenerationCommandResponse {
             generation: final_record,
         })
@@ -594,19 +595,19 @@ impl GenerationsService {
         request: &SaveGenerationResultToAssetsRequest,
     ) -> Result<GenerationResult, GenerationsError> {
         let scope = owner_scope(context);
-        state
+        let generation = state
             .repository
             .get_for_owner(&scope, generation_id)
             .await?
             .ok_or_else(|| GenerationsError::NotFound(generation_id.to_string()))?;
-        state
+        let result = state
             .result_repository
             .get(generation_id, result_id)
             .await?
             .ok_or_else(|| GenerationsError::NotFound(result_id.to_string()))?;
         let result = state
             .asset_port
-            .save_generation_result(generation_id, result_id, request, context)
+            .save_generation_result(&generation, &result, request, context)
             .await?;
         state.result_repository.update(&result).await
     }
@@ -661,17 +662,27 @@ impl GenerationsService {
                 continue;
             }
 
-            if let Err(error) = state
+            match state
                 .asset_port
-                .save_generation_result(&generation.id, &result.id, &request, context)
+                .save_generation_result(generation, result, &request, context)
                 .await
             {
-                tracing::warn!(
+                Ok(saved) => {
+                    if let Err(error) = state.result_repository.update(&saved).await {
+                        tracing::warn!(
+                            generation_id = %generation.id,
+                            result_id = %result.id,
+                            error = %error,
+                            "auto-save: failed to persist the saved result"
+                        );
+                    }
+                }
+                Err(error) => tracing::warn!(
                     generation_id = %generation.id,
                     result_id = %result.id,
                     error = %error,
                     "auto-save: failed to save result"
-                );
+                ),
             }
         }
     }
@@ -860,7 +871,10 @@ pub async fn refresh_pending_generation(
         return Some(record);
     };
     match persist_outcome(state, outcome, GenerationUsageSource::Retrieve).await {
-        Ok(refreshed) => Some(refreshed),
+        Ok(refreshed) => {
+            GenerationsService::auto_save_results(state, context, &refreshed).await;
+            Some(refreshed)
+        }
         Err(error) => {
             tracing::warn!(
                 generation_id = %record.id,

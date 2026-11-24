@@ -19,6 +19,7 @@ tokio.workspace = true
 sdkwork-web-bootstrap.workspace = true
 sdkwork-web-core.workspace = true
 sdkwork-generations-provider-adapter.workspace = true
+sdkwork-generations-delivery-adapter.workspace = true
 anyhow.workspace = true
 sdkwork-database-sqlx.workspace = true
 sdkwork-generations-database-host.workspace = true

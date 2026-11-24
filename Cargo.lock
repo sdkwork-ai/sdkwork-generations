@@ -3348,6 +3348,7 @@ dependencies = [
  "sdkwork-api-assets-assembly",
  "sdkwork-database-sqlx",
  "sdkwork-generations-database-host",
+ "sdkwork-generations-delivery-adapter",
  "sdkwork-generations-provider-adapter",
  "sdkwork-iam-database-host",
  "sdkwork-iam-embedded-application-bootstrap",
@@ -3687,11 +3688,14 @@ dependencies = [
 name = "sdkwork-generations-delivery-adapter"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "reqwest",
  "sdkwork-intelligence-generations-service",
  "sdkwork-utils-rust",
  "serde",
+ "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
