@@ -94,7 +94,12 @@ impl GenerationProvider for ImageGenerationProviderAdapter {
         // also polls it, even when it differs from the adapter default.
         let record = with_resolved_vendor(record, &selection.vendor);
         match selection.vendor.as_str() {
-            "openai" | "midjourney" => {
+            // `midjourney` is deliberately absent: the Cloud Router gateway
+            // publishes no `/midjourney` route, so routing it to the OpenAI
+            // image surface would send Midjourney model ids to the wrong
+            // upstream. It falls through to the explicit unsupported-vendor
+            // error below and the pickers do not list it.
+            "openai" => {
                 self::surfaces::dispatch_openai(provider, &record, &selection, &inputs).await
             }
             "nano-banana" => {

@@ -1470,6 +1470,146 @@ mod video_lifecycle_tests {
         assert_eq!(request.model_name.as_deref(), Some("kling-v3"));
     }
 
+    /// Kling avatar driven by a `reference_audio` upload.
+    ///
+    /// The creative composer marks the uploaded voice track
+    /// `role: "reference_audio"`; the adapter must turn that into the vendor's
+    /// audio-driven voice mode (an `audioUrl` with no TTS text). The legacy
+    /// flat-list tests above only cover the TTS text path, so a regression in
+    /// role extraction would have silently dropped the driving audio and
+    /// submitted a characterless TTS request instead.
+    #[tokio::test]
+    async fn role_tagged_reference_audio_drives_kling_avatar_audio_voice_mode() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.kling_avatar_create_task.lock().unwrap() = Some(KlingVideoGenerationTask {
+            task_id: Some("kling-avatar-role-1".to_string()),
+            state: Some("submitted".to_string()),
+            ..Default::default()
+        });
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+
+        let mut command = command("kling/kling-ai-avatar-v2");
+        command.parameters = Some(serde_json::json!({
+            "referenceAssets": [
+                { "role": "first_frame", "kind": "image", "url": "https://cdn.example/presenter.jpg" },
+                { "role": "reference_audio", "kind": "audio", "url": "https://cdn.example/voice.mp3" }
+            ]
+        }));
+        provider
+            .dispatch(&sample_record("avatar_video"), &command, &context())
+            .await
+            .expect("role-driven kling avatar dispatch pends");
+
+        let request = gateway
+            .last_kling_avatar_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("kling avatar request captured");
+        assert_eq!(
+            request.human_image, "https://cdn.example/presenter.jpg",
+            "the first_frame role is the avatar's character image"
+        );
+        assert_eq!(
+            request.audio_url.as_deref(),
+            Some("https://cdn.example/voice.mp3"),
+            "the reference_audio role is the driving audio"
+        );
+        assert_eq!(
+            request.voice_mode.as_deref(),
+            Some("audio"),
+            "driving audio selects the audio voice mode, not TTS"
+        );
+        assert_eq!(
+            request.text, None,
+            "an audio-driven avatar must not also send TTS text"
+        );
+    }
+
+    /// Kling motion control driven entirely by role-tagged uploads.
+    ///
+    /// `first_frame` becomes the character image and `reference_video` the
+    /// performance reference. Forwarding the flat lists only worked when the
+    /// caller happened to spell both arrays; the composer's role tags are the
+    /// actual source of truth.
+    #[tokio::test]
+    async fn role_tagged_assets_drive_kling_motion_control() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.kling_motion_control_create_task.lock().unwrap() =
+            Some(KlingVideoGenerationTask {
+                task_id: Some("kling-motion-role-1".to_string()),
+                state: Some("submitted".to_string()),
+                ..Default::default()
+            });
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+
+        let mut command = command("kuaishou/kling-v3");
+        command.parameters = Some(serde_json::json!({
+            "referenceAssets": [
+                { "role": "first_frame", "kind": "image", "url": "https://cdn.example/character.jpg" },
+                { "role": "reference_video", "kind": "video", "url": "https://cdn.example/performance.mp4" }
+            ]
+        }));
+        provider
+            .dispatch(&sample_record("motion_mimicry"), &command, &context())
+            .await
+            .expect("role-driven kling motion dispatch pends");
+
+        let request = gateway
+            .last_kling_motion_control_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("kling motion control request captured");
+        assert_eq!(request.image, "https://cdn.example/character.jpg");
+        assert_eq!(
+            request.video, "https://cdn.example/performance.mp4",
+            "the reference_video role is the motion reference"
+        );
+        assert_eq!(
+            request.model_name.as_deref(),
+            Some("kling-v3"),
+            "the vendor prefix is stripped before the model reaches the vendor"
+        );
+    }
+
+    /// Vidu motion sync driven by role-tagged uploads.
+    #[tokio::test]
+    async fn role_tagged_assets_drive_vidu_motion_sync() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.vidu_template_create_task.lock().unwrap() = Some(ViduTemplateTask {
+            task_id: Some("vidu-motion-role-1".to_string()),
+            state: Some("created".to_string()),
+            ..Default::default()
+        });
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+
+        let mut command = command("vidu/motion_control_2.5");
+        command.parameters = Some(serde_json::json!({
+            "referenceAssets": [
+                { "role": "first_frame", "kind": "image", "url": "https://cdn.example/person.png" },
+                { "role": "reference_video", "kind": "video", "url": "https://cdn.example/dance.mp4" }
+            ]
+        }));
+        provider
+            .dispatch(&sample_record("motion_mimicry"), &command, &context())
+            .await
+            .expect("role-driven vidu motion dispatch pends");
+
+        let request = gateway
+            .last_vidu_template_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("vidu template request captured");
+        assert_eq!(request.images, vec!["https://cdn.example/person.png".to_string()]);
+        assert_eq!(
+            request.video_urls.as_deref(),
+            Some(["https://cdn.example/dance.mp4".to_string()].as_slice()),
+            "the reference_video role is the motion reference"
+        );
+    }
+
     #[tokio::test]
     async fn vidu_motion_sync_maps_template_images_and_videos() {
         let gateway = Arc::new(ScriptedGateway::default());
@@ -1779,6 +1919,175 @@ mod video_lifecycle_tests {
         assert_eq!(
             outcome.record.source_job_id.as_deref(),
             Some("seedance-task-1")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unimplemented_multi_shot_surface_fails_honestly() {
+        // No wired video adapter implements a multi-shot surface. A command
+        // that asks for one must fail with guidance instead of silently
+        // degrading into plain text-to-video (which would bill the caller for a
+        // different render than the one requested).
+        let gateway = Arc::new(ScriptedGateway::default());
+        let provider = VideoGenerationProviderAdapter::new(gateway, "openai");
+
+        let mut command = command("vidu/viduq3-pro");
+        command.parameters = Some(serde_json::json!({
+            "vendor": "vidu",
+            "generationMode": "multi_shot"
+        }));
+        let error = provider
+            .dispatch(&sample_record("image_to_video"), &command, &context())
+            .await
+            .expect_err("an unimplemented surface must not dispatch");
+        assert!(
+            error.to_string().contains("multi_shot"),
+            "the error must name the unsupported mode: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn role_tagged_reference_assets_reach_the_seedance_frame_roles() {
+        // End-to-end through the adapter: the composer's role-tagged
+        // `referenceAssets` (not a flat image list) must produce the vendor's
+        // `first_frame` / `last_frame` content parts. Previously the roles were
+        // ignored, so a first/last-frame command degraded to a plain prompt.
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.volcengine_video_task.lock().unwrap() =
+            Some(VolcengineContentGenerationTaskCreateResponse {
+                id: Some("seedance-task-frames".to_string()),
+                ..VolcengineContentGenerationTaskCreateResponse::default()
+            });
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+
+        let mut command = command("bytedance/doubao-seedance-2-0-260128");
+        command.parameters = Some(serde_json::json!({
+            "vendor": "bytedance",
+            // The composer's own spelling, translated by the adapter.
+            "generationMode": "first_last_frame",
+            "referenceAssets": [
+                { "role": "first_frame", "kind": "image", "url": "https://cdn.example/first.png" },
+                { "role": "last_frame", "kind": "image", "url": "https://cdn.example/last.png" }
+            ]
+        }));
+        provider
+            .dispatch(&sample_record("image_to_video"), &command, &context())
+            .await
+            .expect("seedance first/last frame dispatch succeeds");
+
+        let request = gateway
+            .last_volcengine_video_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("seedance request captured");
+        let content = request["content"].as_array().expect("content array");
+        let frames: Vec<(&str, &str)> = content
+            .iter()
+            .filter(|part| part["type"] == "image_url")
+            .filter_map(|part| {
+                Some((
+                    part["role"].as_str()?,
+                    part["image_url"]["url"].as_str()?,
+                ))
+            })
+            .collect();
+        assert_eq!(
+            frames,
+            vec![
+                ("first_frame", "https://cdn.example/first.png"),
+                ("last_frame", "https://cdn.example/last.png"),
+            ],
+            "role-tagged assets must become first_frame/last_frame parts"
+        );
+    }
+
+    #[tokio::test]
+    async fn role_tagged_reference_videos_reach_the_seedance_content_parts() {
+        // Omni-reference submits carry a motion video; the adapter must forward
+        // it as a `video_url` content part instead of dropping it.
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.volcengine_video_task.lock().unwrap() =
+            Some(VolcengineContentGenerationTaskCreateResponse {
+                id: Some("seedance-task-omni".to_string()),
+                ..VolcengineContentGenerationTaskCreateResponse::default()
+            });
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+
+        let mut command = command("bytedance/doubao-seedance-2-0-260128");
+        command.parameters = Some(serde_json::json!({
+            "vendor": "bytedance",
+            "generationMode": "omni_reference",
+            "referenceAssets": [
+                { "role": "reference_image", "kind": "image", "url": "https://cdn.example/subject.png" },
+                { "role": "reference_video", "kind": "video", "url": "https://cdn.example/motion.mp4" }
+            ]
+        }));
+        provider
+            .dispatch(&sample_record("image_to_video"), &command, &context())
+            .await
+            .expect("seedance omni reference dispatch succeeds");
+
+        let request = gateway
+            .last_volcengine_video_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("seedance request captured");
+        let content = request["content"].as_array().expect("content array");
+        let videos: Vec<&str> = content
+            .iter()
+            .filter(|part| part["type"] == "video_url")
+            .filter_map(|part| part["video_url"]["url"].as_str())
+            .collect();
+        assert_eq!(
+            videos,
+            vec!["https://cdn.example/motion.mp4"],
+            "a reference_video asset must become a video_url content part"
+        );
+    }
+
+    #[tokio::test]
+    async fn role_tagged_last_frame_reaches_the_kling_image_tail() {
+        // Kling's first/last-frame surface is `image` + `image_tail`; the
+        // composer's `last_frame` role must land in `image_tail`.
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.kling_video_create_task.lock().unwrap() = Some(KlingVideoGenerationTask {
+            task_id: Some("kling-task-frames".to_string()),
+            state: Some("submitted".to_string()),
+            ..Default::default()
+        });
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+
+        let mut command = command("kuaishou/kling-v3");
+        command.parameters = Some(serde_json::json!({
+            "vendor": "kuaishou",
+            "generationMode": "first_last_frame",
+            "referenceAssets": [
+                { "role": "first_frame", "kind": "image", "url": "https://cdn.example/first.png" },
+                { "role": "last_frame", "kind": "image", "url": "https://cdn.example/last.png" }
+            ]
+        }));
+        provider
+            .dispatch(&sample_record("image_to_video"), &command, &context())
+            .await
+            .expect("kling first/last frame dispatch succeeds");
+
+        let request = gateway
+            .last_kling_video_create_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("kling request captured");
+        assert_eq!(
+            request.image.as_deref(),
+            Some("https://cdn.example/first.png"),
+            "the first frame rides `image`"
+        );
+        assert_eq!(
+            request.image_tail.as_deref(),
+            Some("https://cdn.example/last.png"),
+            "the last frame rides `image_tail`"
         );
     }
 

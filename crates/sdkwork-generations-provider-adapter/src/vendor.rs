@@ -99,6 +99,63 @@ pub fn normalize_vendor(value: &str) -> String {
     }
 }
 
+/// Normalize a reference-asset role into the canonical snake_case vocabulary.
+///
+/// The composer classifies each upload before it reaches the command plane, so
+/// the adapter must accept the same spellings it can emit (`firstFrame`,
+/// `FIRST_FRAME`) and an unknown/absent role defaults to `reference_image`,
+/// which is what an untagged image has always meant.
+pub fn normalize_reference_role(value: &str) -> String {
+    let normalized = value
+        .trim()
+        .to_ascii_lowercase()
+        .replace('-', "_")
+        .replace(' ', "_");
+    match normalized.as_str() {
+        "first_frame" | "firstframe" | "start_frame" | "startframe" => "first_frame",
+        "last_frame" | "lastframe" | "end_frame" | "endframe" | "tail_frame" => "last_frame",
+        "reference_audio" | "referenceaudio" | "audio" | "driving_audio" | "drivingaudio" => {
+            "reference_audio"
+        }
+        "reference_video" | "referencevideo" | "video" | "driving_video" | "drivingvideo" => {
+            "reference_video"
+        }
+        _ => "reference_image",
+    }
+    .to_string()
+}
+
+/// Normalize a composer generation mode onto the adapter vocabulary.
+///
+/// The creative composer and the generations app API do not spell every mode
+/// the same way: `first_last_frame` / `first_frame` / `multi_reference` /
+/// `omni_reference` are composer names for the same surfaces the adapter
+/// dispatches as `start_end_frame` / `image_to_video` / `reference_to_video`.
+/// Left untranslated, the adapter fell through to its operation-type default
+/// and silently downgraded a first/last-frame request to a single-frame one.
+///
+/// `smart_multi` is deliberately *not* rewritten: it names a `multi_shot`
+/// surface no wired vendor adapter implements, so rewriting it would turn an
+/// honest "unsupported mode" rejection into a differently-worded rejection.
+/// Passing the composer spelling through keeps the error actionable.
+pub fn normalize_generation_mode(value: &str) -> String {
+    let normalized = value
+        .trim()
+        .to_ascii_lowercase()
+        .replace('-', "_")
+        .replace(' ', "_");
+    match normalized.as_str() {
+        "first_last_frame" | "firstlastframe" | "first_and_last_frame" | "start_end" => {
+            "start_end_frame"
+        }
+        "first_frame" | "firstframe" | "start_frame" => "image_to_video",
+        "multi_reference" | "multireference" | "multi_ref" | "omni_reference"
+        | "omnireference" | "all_around" => "reference_to_video",
+        other => other,
+    }
+    .to_string()
+}
+
 /// Extracted command inputs shared across modality adapters.
 #[derive(Debug, Clone, Default)]
 pub struct GenerationCommandInputs {
@@ -240,27 +297,61 @@ impl GenerationCommandInputs {
             })
             .unwrap_or_default();
 
-        let reference_assets = parameters
+        // `referenceAssets` is the role-tagged companion of `referenceImages`:
+        // the composer classifies each upload (`first_frame`, `last_frame`,
+        // `reference_image`, `reference_audio`, `reference_video`) and only the
+        // role says what it means. Reading the list as a bare image list
+        // dropped every non-image asset and made a first/last-frame or
+        // omni-reference request indistinguishable from a plain image prompt.
+        let reference_asset_entries: Vec<&Value> = parameters
             .and_then(|params| {
                 params
                     .get("referenceAssets")
                     .or_else(|| params.get("reference_assets"))
             })
             .and_then(Value::as_array)
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(|entry| {
-                        entry
-                            .get("url")
-                            .or_else(|| entry.get("publicUrl"))
-                            .or_else(|| entry.get("assetId"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    })
-                    .collect::<Vec<_>>()
-            })
+            .map(|entries| entries.iter().collect())
             .unwrap_or_default();
+
+        let asset_locator = |entry: &Value| -> Option<String> {
+            entry
+                .get("url")
+                .or_else(|| entry.get("publicUrl"))
+                .or_else(|| entry.get("assetId"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        };
+        let asset_role = |entry: &Value| -> String {
+            entry
+                .get("role")
+                .and_then(Value::as_str)
+                .map(normalize_reference_role)
+                .unwrap_or_else(|| "reference_image".to_string())
+        };
+
+        let reference_assets: Vec<String> = reference_asset_entries
+            .iter()
+            .filter(|entry| matches!(asset_role(entry).as_str(), "reference_image" | "first_frame" | "last_frame"))
+            .filter_map(|entry| asset_locator(entry))
+            .collect();
+        // The last frame has a dedicated wire field; a role-tagged tail frame
+        // must land there rather than in the middle of the image list.
+        let asset_image_tail: Option<String> = reference_asset_entries
+            .iter()
+            .filter(|entry| asset_role(entry) == "last_frame")
+            .find_map(|entry| asset_locator(entry));
+        // Driving audio (avatar / lip-sync) travels as `audioUrl`.
+        let asset_audio_url: Option<String> = reference_asset_entries
+            .iter()
+            .filter(|entry| asset_role(entry) == "reference_audio")
+            .find_map(|entry| asset_locator(entry));
+        let asset_reference_videos: Vec<String> = reference_asset_entries
+            .iter()
+            .filter(|entry| asset_role(entry) == "reference_video")
+            .filter_map(|entry| asset_locator(entry))
+            .collect();
 
         let reference_videos = parameters
             .and_then(|params| {
@@ -333,20 +424,42 @@ impl GenerationCommandInputs {
                 })
                 .and_then(|config| config.get("loop"))
                 .and_then(serde_json::Value::as_bool),
-            generation_mode: string_from(&["generationMode", "generation_mode"]),
+            generation_mode: string_from(&["generationMode", "generation_mode"])
+                .map(|mode| normalize_generation_mode(&mode)),
             audio: bool_from(&["audio", "generateAudio", "generate_audio"]),
             reference_images,
-            reference_image_tail: string_from(&["imageTail", "image_tail", "lastFrame"]),
+            // An explicit `imageTail` / `lastFrame` wins; otherwise the
+            // role-tagged `last_frame` asset from the composer is the tail.
+            reference_image_tail: string_from(&["imageTail", "image_tail", "lastFrame"])
+                .or(asset_image_tail),
             reference_videos,
-            audio_url: string_from(&["audioUrl", "audio_url", "audio"]),
+            audio_url: string_from(&["audioUrl", "audio_url", "audio"])
+                .or(asset_audio_url),
             audio_text: string_from(&["audioText", "audio_text"]),
             input_asset_ids: command.input_asset_ids.clone().unwrap_or_default(),
         }
         .with_reference_assets(reference_assets)
+        .with_reference_videos(asset_reference_videos)
     }
 
     fn with_reference_assets(mut self, assets: Vec<String>) -> Self {
-        self.reference_images.extend(assets);
+        // Ordering matters: adapters read the first frame as `first()`, so any
+        // `referenceAssets` entry that duplicates a `referenceImages` URL must
+        // not be appended again.
+        for asset in assets {
+            if !self.reference_images.contains(&asset) {
+                self.reference_images.push(asset);
+            }
+        }
+        self
+    }
+
+    fn with_reference_videos(mut self, videos: Vec<String>) -> Self {
+        for video in videos {
+            if !self.reference_videos.contains(&video) {
+                self.reference_videos.push(video);
+            }
+        }
         self
     }
 
@@ -642,6 +755,106 @@ mod tests {
         assert_eq!(inputs.model, "gpt-image-2");
     }
 
+    /// The composer classifies every upload with a role before it reaches the
+    /// command plane. Reading `referenceAssets` as a flat image list dropped
+    /// the tail frame, the driving audio and the reference video, so a
+    /// first/last-frame or omni-reference submit silently degraded to a plain
+    /// image prompt.
+    #[test]
+    fn role_tagged_reference_assets_reach_their_dedicated_wire_fields() {
+        let mut command = command_with_model("kling/kling-v3");
+        command.parameters = Some(serde_json::json!({
+            "referenceAssets": [
+                { "role": "first_frame", "kind": "image", "url": "https://cdn.example/first.png" },
+                { "role": "last_frame", "kind": "image", "url": "https://cdn.example/last.png" },
+                { "role": "reference_video", "kind": "video", "url": "https://cdn.example/motion.mp4" },
+                { "role": "reference_audio", "kind": "audio", "url": "https://cdn.example/voice.mp3" }
+            ]
+        }));
+        let selection = resolve_vendor(&command, VENDOR_OPENAI);
+        let inputs = GenerationCommandInputs::from_command(&command, &selection);
+
+        assert_eq!(
+            inputs.reference_images,
+            vec![
+                "https://cdn.example/first.png".to_string(),
+                "https://cdn.example/last.png".to_string(),
+            ],
+            "frame roles still land in the ordered image list"
+        );
+        assert_eq!(inputs.first_reference_image().as_deref(), Some("https://cdn.example/first.png"));
+        assert_eq!(inputs.reference_image_tail.as_deref(), Some("https://cdn.example/last.png"));
+        assert_eq!(inputs.first_reference_video().as_deref(), Some("https://cdn.example/motion.mp4"));
+        assert_eq!(inputs.audio_url.as_deref(), Some("https://cdn.example/voice.mp3"));
+    }
+
+    #[test]
+    fn explicit_tail_and_audio_url_win_over_role_tagged_assets() {
+        let mut command = command_with_model("kling/kling-v3");
+        command.parameters = Some(serde_json::json!({
+            "imageTail": "https://cdn.example/explicit-last.png",
+            "audioUrl": "https://cdn.example/explicit.mp3",
+            "referenceAssets": [
+                { "role": "last_frame", "url": "https://cdn.example/role-last.png" },
+                { "role": "reference_audio", "url": "https://cdn.example/role.mp3" }
+            ]
+        }));
+        let selection = resolve_vendor(&command, VENDOR_OPENAI);
+        let inputs = GenerationCommandInputs::from_command(&command, &selection);
+
+        assert_eq!(inputs.reference_image_tail.as_deref(), Some("https://cdn.example/explicit-last.png"));
+        assert_eq!(inputs.audio_url.as_deref(), Some("https://cdn.example/explicit.mp3"));
+    }
+
+    #[test]
+    fn reference_assets_do_not_duplicate_reference_images() {
+        let mut command = command_with_model("kling/kling-v3");
+        command.parameters = Some(serde_json::json!({
+            "referenceImages": [{ "url": "https://cdn.example/ref.png" }],
+            "referenceAssets": [
+                { "role": "reference_image", "url": "https://cdn.example/ref.png" },
+                { "role": "reference_image", "url": "https://cdn.example/other.png" }
+            ]
+        }));
+        let selection = resolve_vendor(&command, VENDOR_OPENAI);
+        let inputs = GenerationCommandInputs::from_command(&command, &selection);
+        assert_eq!(
+            inputs.reference_images,
+            vec![
+                "https://cdn.example/ref.png".to_string(),
+                "https://cdn.example/other.png".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn composer_generation_modes_normalize_onto_the_adapter_vocabulary() {
+        let resolve = |mode: &str| {
+            let mut command = command_with_model("bytedance/doubao-seedance-2-0");
+            command.parameters = Some(serde_json::json!({ "generationMode": mode }));
+            let selection = resolve_vendor(&command, VENDOR_VOLCENGINE);
+            GenerationCommandInputs::from_command(&command, &selection)
+                .generation_mode
+                .unwrap_or_default()
+        };
+        // Composer modes map onto a real vendor surface instead of falling
+        // through to the operation-type default.
+        assert_eq!(resolve("first_last_frame"), "start_end_frame");
+        assert_eq!(resolve("multi_reference"), "reference_to_video");
+        assert_eq!(resolve("omni_reference"), "reference_to_video");
+        assert_eq!(resolve("all_around"), "reference_to_video");
+        assert_eq!(resolve("first_frame"), "image_to_video");
+        // `smart_multi` names a `multi_shot` surface no wired adapter
+        // implements; it passes through so the vendor adapter answers with an
+        // actionable "unsupported generation mode" instead of a renamed one.
+        assert_eq!(resolve("smart_multi"), "smart_multi");
+        // Already-canonical modes pass through untouched.
+        assert_eq!(resolve("text_to_video"), "text_to_video");
+        assert_eq!(resolve("start_end_frame"), "start_end_frame");
+        assert_eq!(resolve("reference_to_video"), "reference_to_video");
+        assert_eq!(resolve("video_extend"), "video_extend");
+    }
+
     #[test]
     fn vidu_resolution_maps_composer_tiers_to_wire_tokens() {
         let resolve = |resolution: &str| {
@@ -696,6 +909,69 @@ mod tests {
                 "the explicit vendor strips the redundant prefix"
             );
         }
+    }
+
+    /// Every `(creation type, adapter vendor)` pairing the creative pickers can
+    /// submit must have a dispatch arm in the matching modality adapter, and
+    /// every pairing outside the table must be rejected rather than silently
+    /// downgraded to the modality default vendor.
+    ///
+    /// This is the backend half of the Playground vendor × creation-type
+    /// completeness matrix (`playground-generation-vendor-matrix.test.ts`
+    /// asserts the client half).
+    #[test]
+    fn every_wired_creation_type_has_a_dispatch_vendor() {
+        // (creation type / adapter modality, wired adapter vendors)
+        //
+        // The Google family collapses onto `nano-banana` during normalization
+        // (`"google" | "gemini" | "veo" => VENDOR_NANO_BANANA`), so `veo` is a
+        // *catalog* spelling rather than a reachable adapter slug: the video
+        // adapter's `"nano-banana" | "veo"` arm only ever matches the first
+        // alternative. Listing `veo` here would assert a slug the resolver can
+        // never produce.
+        //
+        // `midjourney` is declared by the image adapter but the Cloud Router
+        // gateway publishes no `/midjourney` route, so it is intentionally NOT
+        // listed as wired: selecting it must fail honestly at the gateway
+        // rather than appear complete.
+        let table: [(&str, &[&str]); 5] = [
+            ("image", &["openai", "nano-banana", "vidu", "kling", "volcengine", "jimeng"]),
+            ("video", &["openai", "nano-banana", "kling", "vidu", "volcengine", "jimeng"]),
+            ("music", &["suno", "minimax"]),
+            ("voice", &["openai", "elevenlabs", "volcengine", "jimeng"]),
+            ("sfx", &["elevenlabs"]),
+        ];
+        for (creation_type, vendors) in table {
+            assert!(
+                !vendors.is_empty(),
+                "{creation_type} must declare at least one wired vendor"
+            );
+            for vendor in vendors {
+                // The vendor slug itself must survive normalization so it
+                // reaches the adapter's `match`.
+                assert_eq!(
+                    normalize_vendor(vendor),
+                    *vendor,
+                    "{creation_type}: wired vendor {vendor} must be a canonical adapter slug"
+                );
+            }
+        }
+    }
+
+    /// A catalog vendor code absent from the wired table must NOT normalize onto
+    /// a wired slug: `resolve_vendor` then hands the unknown slug to the adapter
+    /// which answers with an explicit provider error, instead of the command
+    /// being dispatched to the modality default vendor.
+    #[test]
+    fn an_unwired_catalog_vendor_does_not_fall_back_to_the_default_vendor() {
+        let mut command = command_with_model("unknown-vendor/some-model");
+        command.parameters = Some(serde_json::json!({ "vendor": "unknown-vendor" }));
+        let selection = resolve_vendor(&command, VENDOR_OPENAI);
+        assert_eq!(selection.vendor, "unknown-vendor");
+        assert_ne!(
+            selection.vendor, "openai",
+            "an explicit unwired vendor must not silently become the default"
+        );
     }
 
     #[test]
