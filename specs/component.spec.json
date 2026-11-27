@@ -136,7 +136,7 @@
     "authority": "Generations business logic, HTTP routes, SDKs, and managed-store persistence live in sdkwork-generations. Auto-save to assets is enabled by default and controlled by configuration.",
     "uploadPolicy": "All file uploads must use sdkwork-drive Drive Uploader; no app-local upload APIs.",
     "assetsPolicy": "Generated media is automatically saved to assets after successful generation when auto_save_to_assets is true (default).",
-    "discoveryPolicy": "sdkwork-discovery remains inactive until RPC services ship."
+    "discoveryPolicy": "Backend HTTP SDK call sites (media gateway to sdkwork-cloudrouter, asset catalog to sdkwork-assets) install the process-global database-backed HTTP service registry at bootstrap per DISCOVERY_SPEC.md section 12.1 and APP_SDK_INTEGRATION_SPEC.md section 5.2, resolving registry-first with the authored platform gateway URL as fallback and no loopback derivation. This is independent of RPC service registration."
   },
   "verification": {
     "commands": [

@@ -46,7 +46,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
 dotenvy = "0.15"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "time"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "time", "derive"] }
 time = { version = "0.3", features = ["parsing", "formatting"] }
 chrono = { version = "0.4", features = ["serde"] }
 async-trait = "0.1"
@@ -74,9 +74,12 @@ sdkwork-database-drift = { path = "../sdkwork-database/crates/sdkwork-database-d
 sdkwork-database-repository = { path = "../sdkwork-database/crates/sdkwork-database-repository" }
 sdkwork-utils-rust = { path = "../sdkwork-utils/packages/sdkwork-utils-rust" }
 sdkwork-database-id = { path = "../sdkwork-database/crates/sdkwork-database-id", package = "sdkwork-database-id" }
+# DISCOVERY_SPEC.md §12.1: database-backed HTTP service registry consumer
+# bootstrap. Without this the process-global resolver is never installed, so
+# every `registry_base_url_or` call degenerates to its configured fallback.
+sdkwork-discovery-client = { path = "../sdkwork-discovery/crates/sdkwork-discovery-client" }
 
 # Assets (for auto-save integration)
-sdkwork-api-assets-assembly = { path = "../sdkwork-assets/crates/sdkwork-api-assets-assembly" }
 sdkwork-api-drive-assembly = { path = "../sdkwork-drive/crates/sdkwork-api-drive-assembly" }
 sdkwork-routes-drive-app-api = { path = "../sdkwork-drive/crates/sdkwork-routes-drive-app-api" }
 
@@ -96,3 +99,5 @@ sdkwork-agent-kernel = { path = "../sdkwork-kernel/sdkwork-agent-kernel" }
 
 # Cloudrouter generated Rust SDK (media gateway vendor calls)
 cloudrouter-open-sdk = { path = "../sdkwork-cloudrouter/sdks/cloudrouter-open-sdk/cloudrouter-open-sdk-rust/generated/server-openapi" }
+# Assets generated Rust SDK (generation result archiving)
+sdkwork-assets-app-sdk-generated-rust = { path = "../sdkwork-assets/sdks/sdkwork-assets-app-sdk/sdkwork-assets-app-sdk-rust/generated/server-openapi" }

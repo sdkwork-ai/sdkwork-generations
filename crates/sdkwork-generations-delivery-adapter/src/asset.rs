@@ -1,5 +1,5 @@
-//! Cloud Router app-api adapter that persists generation results into the
-//! caller's asset catalog (`sdkwork-assets`).
+//! Adapter that persists generation results into the caller's asset catalog
+//! (`sdkwork-assets`) through the generated **Rust** app-api SDK.
 //!
 //! The generated media stays where the vendor published it; this adapter adds a
 //! caller-scoped **virtual reference asset** whose `resourceSnapshot` points at
@@ -8,10 +8,18 @@
 //! credential on this hop (`APP_SDK_INTEGRATION_SPEC.md` §5.2.1), so the asset
 //! always lands in the creating user's own catalog and never in a deployment
 //! account.
+//!
+//! The hop uses `sdkwork-assets-app-sdk-generated-rust` rather than a hand-built
+//! HTTP client so the request/response shape is generated from the authored
+//! OpenAPI contract (`SDK_SPEC.md`), and base-URL resolution goes through the
+//! shared `service_base_url` component (`APP_SDK_INTEGRATION_SPEC.md` §5.2).
 
 use std::time::Duration;
 
-use reqwest::Client;
+use sdkwork_assets_app_sdk_generated_rust::models::{
+    CreateAssetCollectionItemRequest, CreateAssetRequest,
+};
+use sdkwork_assets_app_sdk_generated_rust::{SdkworkAppClient, SdkworkConfig};
 use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
 use sdkwork_intelligence_generations_service::domain::models::{
     GenerationRecord, GenerationResult, MediaResource, SaveGenerationResultToAssetsRequest,
@@ -20,9 +28,24 @@ use sdkwork_intelligence_generations_service::error::GenerationsError;
 use sdkwork_intelligence_generations_service::ports::provider::AssetPort;
 use sdkwork_utils_rust::service_base_url::registry_base_url_or;
 
-/// Explicit app-api origin override; when unset the `cloudrouter` registry entry
-/// is used (the app-api is served from the same origin as the open-api).
+/// Registry service name that owns the `/app/v3/api/assets` surface.
+///
+/// The surface belongs to **`sdkwork-assets`**, not to `cloudrouter`: the cloud
+/// gateway registers each dependency surface under its workspace, short name, and
+/// `serviceId` (`sdkwork-assets`, `assets`, `sdkwork-assets-app-api`). Historically
+/// this adapter looked the URL up as `"cloudrouter"`, which can only ever resolve
+/// when assets and cloudrouter share one origin — the assumption that made the
+/// registry lookup miss while the hand-built path still "worked" against a
+/// co-hosted gateway.
+pub const ASSETS_REGISTRY_SERVICE: &str = "sdkwork-assets";
+
+/// Explicit app-api origin override; when unset the `sdkwork-assets` registry
+/// entry is used.
 pub const APP_API_BASE_URL_ENV: &str = "SDKWORK_GENERATIONS_CLOUDROUTER_APP_API_BASE_URL";
+/// Authored topology key for the platform API gateway origin.
+///
+/// Every `etc/topology/cloud.*.env` declares it; standalone profiles declare none.
+pub const PLATFORM_API_GATEWAY_URL_ENV: &str = "SDKWORK_GENERATIONS_PLATFORM_API_GATEWAY_HTTP_URL";
 /// Asset catalog creation path on the app-api surface.
 pub const CREATE_ASSET_PATH: &str = "/app/v3/api/assets";
 /// Collection membership path prefix on the app-api surface.
@@ -40,7 +63,7 @@ const MAX_TITLE_LENGTH: usize = 120;
 /// Persists generation results as caller-scoped asset catalog entries.
 #[derive(Clone)]
 pub struct CloudRouterGenerationAssetPort {
-    client: Client,
+    timeout: Duration,
     /// Registry-first base URL, with the configured value as degradation.
     configured_base_url: String,
 }
@@ -50,14 +73,23 @@ impl CloudRouterGenerationAssetPort {
     ///
     /// # Errors
     ///
-    /// Fails when neither `SDKWORK_GENERATIONS_CLOUDROUTER_APP_API_BASE_URL` nor a
-    /// healthy `cloudrouter` registry entry yields a base URL.
+    /// Fails when neither `SDKWORK_GENERATIONS_CLOUDROUTER_APP_API_BASE_URL`, a
+    /// healthy `sdkwork-assets` registry entry, nor the authored
+    /// `SDKWORK_GENERATIONS_PLATFORM_API_GATEWAY_HTTP_URL` yields a base URL.
     pub fn from_env() -> Result<Self, GenerationsError> {
         let configured = std::env::var(APP_API_BASE_URL_ENV).unwrap_or_default();
-        let base_url = registry_base_url_or("cloudrouter", configured.trim());
+        // Precedence (§5.2): explicit per-surface override > healthy registry
+        // instance > authored topology URL. The authored platform-gateway origin
+        // is the tier every cloud profile actually declares; without it this
+        // adapter could only ever resolve against a dedicated override.
+        let authored = normalize(Some(configured)).or_else(authored_platform_gateway_url);
+        let base_url =
+            registry_base_url_or(ASSETS_REGISTRY_SERVICE, authored.as_deref().unwrap_or(""));
         if base_url.trim().is_empty() {
             return Err(GenerationsError::Asset(format!(
-                "asset catalog base URL is not configured; set {APP_API_BASE_URL_ENV} or a healthy `cloudrouter` registry entry"
+                "asset catalog base URL is not configured; set {APP_API_BASE_URL_ENV} or \
+                 {PLATFORM_API_GATEWAY_URL_ENV}, or make a healthy `{ASSETS_REGISTRY_SERVICE}` \
+                 instance discoverable in the HTTP service registry"
             )));
         }
         Self::with_base_url(base_url, DEFAULT_TIMEOUT)
@@ -67,26 +99,54 @@ impl CloudRouterGenerationAssetPort {
     ///
     /// # Errors
     ///
-    /// Returns [`GenerationsError::Asset`] when the HTTP client cannot be built.
+    /// Returns [`GenerationsError::Asset`] when the SDK client cannot be built.
     pub fn with_base_url(
         base_url: impl Into<String>,
         timeout: Duration,
     ) -> Result<Self, GenerationsError> {
-        let client = Client::builder()
-            .timeout(timeout)
-            .build()
-            .map_err(|error| {
-                GenerationsError::Asset(format!("asset catalog HTTP client init failed: {error}"))
-            })?;
-        Ok(Self {
-            client,
+        // Build one client up front so a malformed origin fails at composition
+        // time rather than on the first save. The probe context carries no
+        // credentials on purpose: client construction does not require any.
+        let adapter = Self {
+            timeout,
             configured_base_url: base_url.into().trim().trim_end_matches('/').to_owned(),
-        })
+        };
+        adapter.client(&GenerationsRequestContext::from_parts(
+            String::new(),
+            String::new(),
+            String::new(),
+        ))?;
+        Ok(adapter)
     }
 
-    fn endpoint(&self, path: &str) -> String {
-        let base_url = registry_base_url_or("cloudrouter", &self.configured_base_url);
-        format!("{}{path}", base_url.trim_end_matches('/'))
+    /// Builds an SDK client bound to the currently resolved target and the
+    /// caller's verified dual tokens.
+    ///
+    /// `APP_SDK_INTEGRATION_SPEC.md` §5.2.1: a caller-scoped hop carries that
+    /// caller's pair and nothing else. §5.4: the client is built per call because
+    /// the generated client stores per-instance tokens; pooling it would risk
+    /// replaying one caller's credentials to another.
+    fn client(
+        &self,
+        context: &GenerationsRequestContext,
+    ) -> Result<SdkworkAppClient, GenerationsError> {
+        let base_url = registry_base_url_or(ASSETS_REGISTRY_SERVICE, &self.configured_base_url);
+        let mut config = SdkworkConfig::new(base_url);
+        config.timeout_ms = self.timeout.as_millis().min(u128::from(u64::MAX)) as u64;
+        let client = SdkworkAppClient::new(config).map_err(|error| {
+            GenerationsError::Asset(format!("asset catalog SDK client init failed: {error}"))
+        })?;
+        let credentials = context.caller();
+        if let Some(access_token) = credentials.access_token() {
+            client.set_access_token(access_token);
+        }
+        if let Some(auth_token) = credentials.auth_token() {
+            // Set last: generated clients clear a stale API key in
+            // `set_access_token`, and only the token setters leave both halves
+            // of the pair on the wire (§5.2.1 "Wire order").
+            client.set_auth_token(auth_token);
+        }
+        Ok(client)
     }
 
     async fn create_asset(
@@ -96,62 +156,40 @@ impl CloudRouterGenerationAssetPort {
         result: &GenerationResult,
         media: &MediaResource,
         request: &SaveGenerationResultToAssetsRequest,
-    ) -> Result<AssetItem, GenerationsError> {
+    ) -> Result<sdkwork_assets_app_sdk_generated_rust::models::AssetItem, GenerationsError> {
         if context.caller().is_empty() {
             return Err(GenerationsError::Asset(
                 "asset catalog requires the creating caller's credentials".to_owned(),
             ));
         }
         let title = asset_title(request, generation);
-        let body = serde_json::json!({
-            "title": title,
-            "description": generation.prompt_preview,
-            "scene": ASSET_SCENE,
-            "source": ASSET_SOURCE,
-            "tags": request.tags,
-            "virtualReference": {
+        let body = CreateAssetRequest {
+            drive_node_id: None,
+            virtual_reference: Some(serde_json::json!({
                 "driveSpaceId": result.drive_space_id,
                 "title": title,
                 "sourceDomain": ASSET_SOURCE_DOMAIN,
                 "sourceResourceType": ASSET_SOURCE_RESOURCE_TYPE,
                 "sourceResourceId": result.id,
                 "resourceSnapshot": resource_snapshot(generation, media, request),
-            },
-        });
-        let mut http_request = self
-            .client
-            .post(self.endpoint(CREATE_ASSET_PATH))
-            .json(&body);
-        for (name, value) in context.caller().wire_headers() {
-            http_request = http_request.header(name, value);
-        }
-        let response = http_request.send().await.map_err(|error| {
+            })),
+            title: Some(title),
+            description: generation.prompt_preview.clone(),
+            scene: Some(ASSET_SCENE.to_owned()),
+            source: Some(ASSET_SOURCE.to_owned()),
+            tags: request.tags.clone(),
+        };
+        let client = self.client(context)?;
+        let item = client.assets().create(&body).await.map_err(|error| {
+            report_sdk_outcome(&error);
             GenerationsError::Asset(format!("asset catalog create request failed: {error}"))
         })?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(GenerationsError::Asset(format!(
-                "asset catalog create answered http status {}",
-                status.as_u16()
-            )));
+        if item.asset_id.trim().is_empty() {
+            return Err(GenerationsError::Asset(
+                "asset catalog create response carries no asset".to_owned(),
+            ));
         }
-        let envelope: AssetEnvelope = response.json().await.map_err(|error| {
-            GenerationsError::Asset(format!("asset catalog create response is invalid: {error}"))
-        })?;
-        if envelope.code != 0 {
-            return Err(GenerationsError::Asset(format!(
-                "asset catalog create answered code {}",
-                envelope.code
-            )));
-        }
-        let data = envelope.data.ok_or_else(|| {
-            GenerationsError::Asset("asset catalog create response carries no payload".to_owned())
-        })?;
-        data.item
-            .filter(|item| !item.asset_id.trim().is_empty())
-            .ok_or_else(|| {
-                GenerationsError::Asset("asset catalog create response carries no asset".to_owned())
-            })
+        Ok(item)
     }
 
     /// Adds the new asset to the requested collection.
@@ -164,27 +202,42 @@ impl CloudRouterGenerationAssetPort {
         collection_id: &str,
         asset_id: &str,
     ) -> Result<(), GenerationsError> {
-        let path = format!("{COLLECTION_ITEMS_PATH_PREFIX}/{collection_id}/items");
-        let mut http_request = self
-            .client
-            .post(self.endpoint(&path))
-            .json(&serde_json::json!({ "assetId": asset_id }));
-        for (name, value) in context.caller().wire_headers() {
-            http_request = http_request.header(name, value);
-        }
-        let response = http_request.send().await.map_err(|error| {
-            GenerationsError::Asset(format!(
-                "asset collection membership request failed: {error}"
-            ))
-        })?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(GenerationsError::Asset(format!(
-                "asset collection membership answered http status {}",
-                status.as_u16()
-            )));
-        }
+        let client = self.client(context)?;
+        let body = CreateAssetCollectionItemRequest {
+            asset_id: asset_id.to_owned(),
+            // Append at the end of the collection: generation results arrive in
+            // completion order, so the newest result belongs last.
+            sort_order: None,
+        };
+        client
+            .assets()
+            .asset_collection_items_create(collection_id, &body)
+            .await
+            .map_err(|error| {
+                report_sdk_outcome(&error);
+                GenerationsError::Asset(format!(
+                    "asset collection membership request failed: {error}"
+                ))
+            })?;
         Ok(())
+    }
+}
+
+/// Reports one SDK call outcome to the registry (`APP_SDK_INTEGRATION_SPEC.md` §5.4).
+///
+/// A transport failure means the target did not answer, so it feeds target
+/// demotion; a 4xx/5xx or an `ApiStatus` code proves the target answered and must
+/// **not** demote it. Success resets the failure streak.
+fn report_sdk_outcome(error: &sdkwork_assets_app_sdk_generated_rust::SdkworkError) {
+    use sdkwork_assets_app_sdk_generated_rust::SdkworkError;
+    use sdkwork_utils_rust::service_base_url::{
+        report_current_registry_failure, report_current_registry_success,
+    };
+
+    if matches!(error, SdkworkError::Http(_)) {
+        report_current_registry_failure(ASSETS_REGISTRY_SERVICE, &error.to_string());
+    } else {
+        report_current_registry_success(ASSETS_REGISTRY_SERVICE);
     }
 }
 
@@ -225,49 +278,27 @@ impl AssetPort for CloudRouterGenerationAssetPort {
         let mut saved = result.clone();
         saved.asset_id = Some(asset.asset_id.clone());
         if saved.drive_node_id.is_none() {
-            saved.drive_node_id = normalize(asset.drive_node_id);
+            saved.drive_node_id = normalize(Some(asset.drive_node_id));
         }
         if saved.drive_space_id.is_none() {
-            saved.drive_space_id = normalize(asset.drive_space_id);
+            saved.drive_space_id = normalize(Some(asset.drive_space_id));
         }
         if saved.drive_uri.is_none() {
-            saved.drive_uri = normalize(asset.drive_uri);
+            saved.drive_uri = asset.drive_uri.and_then(|value| normalize(Some(value)));
         }
         Ok(saved)
     }
-}
-
-/// Asset item returned by `POST /app/v3/api/assets`.
-#[derive(Debug, Clone, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AssetItem {
-    asset_id: String,
-    #[serde(default)]
-    drive_node_id: Option<String>,
-    #[serde(default)]
-    drive_space_id: Option<String>,
-    #[serde(default)]
-    drive_uri: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-struct AssetEnvelope {
-    #[serde(default)]
-    code: i64,
-    #[serde(default)]
-    data: Option<AssetData>,
-}
-
-#[derive(serde::Deserialize)]
-struct AssetData {
-    #[serde(default)]
-    item: Option<AssetItem>,
 }
 
 fn normalize(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
+}
+
+/// Reads the authored platform gateway origin from the environment.
+fn authored_platform_gateway_url() -> Option<String> {
+    normalize(std::env::var(PLATFORM_API_GATEWAY_URL_ENV).ok())
 }
 
 fn asset_title(
@@ -774,5 +805,24 @@ mod tests {
         snapshot.metadata = Some(serde_json::json!({ "model": "gpt-image-1" }));
         let value = resource_snapshot(&generation, snapshot, &request(None));
         assert_eq!(value["ai"]["model"], "gpt-image-1");
+    }
+
+    /// The asset catalog is owned by `sdkwork-assets`, not `cloudrouter`.
+    ///
+    /// `sdkwork-cloudrouter`'s app-api OpenAPI declares no `/app/v3/api/assets`
+    /// path at all, so looking this surface up as `cloudrouter` could only ever
+    /// resolve when the two happened to share an origin — the defect that made a
+    /// registry-resolved save unreachable.
+    #[test]
+    fn the_asset_surface_resolves_through_the_assets_owner() {
+        assert_eq!(ASSETS_REGISTRY_SERVICE, "sdkwork-assets");
+        assert!(
+            CREATE_ASSET_PATH.starts_with("/app/v3/api/assets"),
+            "the creation path is the one sdkwork-assets owns"
+        );
+        assert!(
+            COLLECTION_ITEMS_PATH_PREFIX.starts_with("/app/v3/api/assets"),
+            "collection membership lives on the same owned surface"
+        );
     }
 }

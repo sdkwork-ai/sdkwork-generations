@@ -48,15 +48,47 @@ impl GatewaySettings {
     /// (background/worker) dispatches only. A caller-bound dispatch carries the
     /// verified caller pair and never presents these values
     /// (`identity:service` — see [`media_credential_headers`]).
+    ///
+    /// `base_url` is the authored topology value only. It is deliberately
+    /// **blank when unset**: `APP_SDK_INTEGRATION_SPEC.md` §5.2 forbids deriving
+    /// an outbound base URL from this application's own ingress/bind value, and
+    /// a compiled-in `http://127.0.0.1:<port>` default is exactly that loopback
+    /// self-loop. The registry is consulted first at call time; when neither the
+    /// registry nor this authored value yields an origin, client construction
+    /// fails with the actionable diagnostic from
+    /// [`sdkwork_utils_rust::service_base_url`] instead of silently dialling
+    /// loopback.
     pub fn from_env() -> Self {
         Self {
-            base_url: std::env::var("GENERATIONS_MEDIA_GATEWAY_BASE_URL")
-                .unwrap_or_else(|_| "http://127.0.0.1:3900".to_string()),
-            api_key: std::env::var("GENERATIONS_MEDIA_GATEWAY_API_KEY").ok(),
-            auth_token: std::env::var("GENERATIONS_MEDIA_GATEWAY_AUTH_TOKEN").ok(),
-            access_token: std::env::var("GENERATIONS_MEDIA_GATEWAY_ACCESS_TOKEN").ok(),
+            base_url: first_env(&[
+                "SDKWORK_GENERATIONS_MEDIA_GATEWAY_BASE_URL",
+                // Pre-rename migration alias (ENVIRONMENT_SPEC.md §5.1.2: an
+                // unprefixed application key is a migration alias only).
+                "GENERATIONS_MEDIA_GATEWAY_BASE_URL",
+            ])
+            .unwrap_or_default(),
+            api_key: first_env(&[
+                "SDKWORK_GENERATIONS_MEDIA_GATEWAY_API_KEY",
+                "GENERATIONS_MEDIA_GATEWAY_API_KEY",
+            ]),
+            auth_token: first_env(&[
+                "SDKWORK_GENERATIONS_MEDIA_GATEWAY_AUTH_TOKEN",
+                "GENERATIONS_MEDIA_GATEWAY_AUTH_TOKEN",
+            ]),
+            access_token: first_env(&[
+                "SDKWORK_GENERATIONS_MEDIA_GATEWAY_ACCESS_TOKEN",
+                "GENERATIONS_MEDIA_GATEWAY_ACCESS_TOKEN",
+            ]),
         }
     }
+}
+
+/// Reads the first declared, non-blank value among `keys` in precedence order.
+fn first_env(keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .map(|value| value.trim().to_owned())
+        .find(|value| !value.is_empty())
 }
 
 /// Vendor media SDK seam used by the generation providers.
@@ -469,7 +501,7 @@ pub struct CloudRouterMediaGateway {
 
 impl CloudRouterMediaGateway {
     /// Build a gateway from explicit settings.
-    pub fn new(settings: &GatewaySettings) -> Result<Self, SdkworkError> {
+    pub fn new(settings: &GatewaySettings) -> Result<Self, MediaClientError> {
         let caller = CallerCredentials::default();
         let (key, client) = build_media_client(settings, &settings.base_url, &caller)?;
         let mut clients = std::collections::HashMap::new();
@@ -483,11 +515,17 @@ impl CloudRouterMediaGateway {
 
     /// Returns the pooled SDK client for the currently selected registry target
     /// and this handle's caller identity.
+    ///
+    /// Speaks [`SdkworkError`] because it is the only error type the
+    /// [`MediaSdkGateway`] seam propagates; a resolution failure is rendered with
+    /// [`MediaClientError::into_sdk`] so the diagnostic survives verbatim.
     fn client(&self) -> Result<std::sync::Arc<SdkworkAiClient>, SdkworkError> {
-        let desired = sdkwork_utils_rust::service_base_url::registry_base_url_or(
-            "cloudrouter",
-            &self.settings.base_url,
-        );
+        self.client_result().map_err(MediaClientError::into_sdk)
+    }
+
+    /// Fallible core of [`Self::client`] with the precise error type.
+    fn client_result(&self) -> Result<std::sync::Arc<SdkworkAiClient>, MediaClientError> {
+        let desired = resolve_media_base_url(&self.settings.base_url)?;
         let key = client_key(&desired, &self.caller);
         if let Some(client) = self
             .clients
@@ -510,16 +548,26 @@ impl CloudRouterMediaGateway {
         Ok(client)
     }
 
-    /// The base URL this gateway currently targets (registry or configured).
+    /// The base URL this gateway currently targets (registry or authored).
+    ///
+    /// Returns an empty string when nothing resolves; use [`Self::try_base_url`]
+    /// when the caller must distinguish "unresolved" from an origin.
     pub fn base_url(&self) -> String {
-        sdkwork_utils_rust::service_base_url::registry_base_url_or(
-            "cloudrouter",
-            &self.settings.base_url,
-        )
+        self.try_base_url().unwrap_or_default()
+    }
+
+    /// Fallible form of [`Self::base_url`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MediaClientError::BaseUrlUnresolved`] when neither the registry
+    /// nor the authored topology value yields an origin.
+    pub fn try_base_url(&self) -> Result<String, MediaClientError> {
+        resolve_media_base_url(&self.settings.base_url)
     }
 
     /// Build a gateway from environment settings.
-    pub fn from_env() -> Result<Self, SdkworkError> {
+    pub fn from_env() -> Result<Self, MediaClientError> {
         Self::new(&GatewaySettings::from_env())
     }
 }
@@ -585,18 +633,151 @@ fn build_media_client(
     settings: &GatewaySettings,
     configured_base_url: &str,
     caller: &CallerCredentials,
-) -> Result<(String, std::sync::Arc<SdkworkAiClient>), SdkworkError> {
-    // DISCOVERY_SPEC §12.1: a healthy registry instance wins over the
-    // configured topology URL; the configured URL is the degradation path.
-    let base_url = sdkwork_utils_rust::service_base_url::registry_base_url_or(
-        "cloudrouter",
-        configured_base_url,
-    );
+) -> Result<(String, std::sync::Arc<SdkworkAiClient>), MediaClientError> {
+    // APP_SDK_INTEGRATION_SPEC.md §5.2: registry-first resolution through the
+    // shared component. Order is healthy registry instance > authored topology
+    // URL, and neither path ever derives loopback from our own bind. An empty
+    // result is a bootstrap error naming the setting, not a silent local dial.
+    let base_url = resolve_media_base_url(configured_base_url)?;
     let client = SdkworkAiClient::new_with_base_url(base_url.clone())?;
     for (name, value) in media_credential_headers(settings, caller) {
         client.set_header(name, value);
     }
     Ok((client_key(&base_url, caller), std::sync::Arc::new(client)))
+}
+
+/// Failure to obtain a media SDK client.
+///
+/// Base-URL resolution is a *configuration* outcome, not an SDK transport
+/// failure, so it gets its own variant instead of being smuggled into
+/// [`SdkworkError`] (a generated type owned by the SDK generator). The
+/// [`MediaSdkGateway`] trait still speaks `SdkworkError` (its seam predates this
+/// distinction and has ~100 methods); [`MediaClientError::into_sdk`] renders the
+/// diagnostic into an SDK error only at that boundary, keeping the actionable
+/// text intact.
+#[derive(Debug, thiserror::Error)]
+pub enum MediaClientError {
+    /// No base URL could be resolved from the registry or the authored value.
+    #[error("{0}")]
+    BaseUrlUnresolved(String),
+    /// The generated SDK client could not be constructed.
+    #[error(transparent)]
+    Sdk(#[from] SdkworkError),
+}
+
+impl MediaClientError {
+    /// Renders this error into the SDK's error type for the trait boundary.
+    fn into_sdk(self) -> SdkworkError {
+        match self {
+            Self::Sdk(error) => error,
+            // `HttpStatus` is the SDK's only string-carrying transport variant;
+            // the status is 0 because no request was dispatched.
+            Self::BaseUrlUnresolved(message) => SdkworkError::HttpStatus {
+                status: 0,
+                body: message,
+            },
+        }
+    }
+}
+
+/// Deployment-profile keys this adapter accepts, in precedence order.
+///
+/// `ENVIRONMENT_SPEC.md` §5.1.2 makes `SDKWORK_<APPLICATION_CODE>_DEPLOYMENT_PROFILE`
+/// the application-scoped canonical key; `SDKWORK_DEPLOYMENT_PROFILE` is the generic
+/// SDKWork identity key a materializer may also emit. This application's `etc/`
+/// topology emits **only** the scoped form, so reading the generic key alone would
+/// silently see "no profile declared" in every deployment.
+const DEPLOYMENT_PROFILE_KEYS: [&str; 2] = [
+    "SDKWORK_GENERATIONS_DEPLOYMENT_PROFILE",
+    "SDKWORK_DEPLOYMENT_PROFILE",
+];
+
+/// Authored topology key for the platform API gateway origin.
+///
+/// Every `etc/topology/cloud.*.env` declares it; standalone profiles declare none.
+/// Reading it restores the "authored topology URL" tier of
+/// `APP_SDK_INTEGRATION_SPEC.md` §5.2 instead of leaving it as dead configuration.
+const PLATFORM_API_GATEWAY_URL_KEY: &str = "SDKWORK_GENERATIONS_PLATFORM_API_GATEWAY_HTTP_URL";
+
+/// Reads the declared deployment profile from the environment.
+fn declared_deployment_profile() -> Option<String> {
+    DEPLOYMENT_PROFILE_KEYS
+        .iter()
+        .find_map(|key| std::env::var(key).ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+/// Reads the authored platform gateway origin from the environment.
+fn authored_platform_gateway_url() -> Option<String> {
+    normalize_non_empty(&std::env::var(PLATFORM_API_GATEWAY_URL_KEY).unwrap_or_default())
+}
+
+/// Trims an authored value and treats blank as absent (`§5.2` value normalization).
+fn normalize_non_empty(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// Resolves the cloudrouter open-api origin for one SDK call.
+///
+/// `try_base_url` publishes the same value so a caller can log the provenance.
+fn resolve_media_base_url(configured_base_url: &str) -> Result<String, MediaClientError> {
+    use sdkwork_utils_rust::service_base_url::{
+        is_standalone_profile, resolve, BaseUrlSource, ServiceBaseUrlRequest, ServiceMode,
+    };
+
+    // Only an explicitly declared `standalone` profile composes the target
+    // in-process. `is_standalone_profile(None)` is also true (an absent profile
+    // defaults to standalone for *listener* purposes), but treating an unset
+    // profile as embedded here would make every split deployment unresolvable
+    // and disable the registry path entirely — the regression this change fixes.
+    let declared_standalone = declared_deployment_profile()
+        .as_deref()
+        .is_some_and(|value| is_standalone_profile(Some(value)));
+    let mode = if declared_standalone {
+        ServiceMode::Embedded
+    } else {
+        ServiceMode::Split
+    };
+    // Precedence (§5.2): explicit per-surface override > healthy registry
+    // instance > authored topology URL. The dedicated gateway setting wins over
+    // the shared platform origin when both are present.
+    let authored = normalize_non_empty(configured_base_url).or_else(authored_platform_gateway_url);
+    let resolved = resolve(
+        &ServiceBaseUrlRequest::new("cloudrouter", mode).with_authored_public_url(authored),
+    );
+    // Classify the outcome before unwrapping: an in-process composition is a
+    // distinct diagnosis from "nothing is configured", and collapsing both into
+    // the generic message is what hides the standalone-profile case.
+    if resolved.source() == BaseUrlSource::EmbeddedInProcess {
+        return Err(MediaClientError::BaseUrlUnresolved(
+            "the standalone profile composes cloudrouter in-process, so no outbound \
+             open-api base URL exists; set SDKWORK_GENERATIONS_MEDIA_GATEWAY_BASE_URL to an \
+             explicit external upstream"
+                .to_owned(),
+        ));
+    }
+    let Some(base_url) = resolved
+        .base_url()
+        .map(str::to_owned)
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return Err(MediaClientError::BaseUrlUnresolved(
+            "cloudrouter open-api base URL is unresolved: set \
+             SDKWORK_GENERATIONS_MEDIA_GATEWAY_BASE_URL, or make a healthy `cloudrouter` instance \
+             discoverable in the HTTP service registry (SDKWORK_DISCOVERY_DATABASE_URL / \
+             SDKWORK_DATABASE_URL). No loopback origin is derived by design."
+                .to_owned(),
+        ));
+    };
+    match resolved.source() {
+        BaseUrlSource::Registry => {
+            tracing::debug!(%base_url, "media gateway resolved through the HTTP service registry");
+        }
+        _ => tracing::debug!(%base_url, "media gateway resolved from the authored topology URL"),
+    }
+    Ok(base_url)
 }
 
 #[async_trait]

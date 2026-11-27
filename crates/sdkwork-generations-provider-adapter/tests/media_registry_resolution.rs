@@ -44,6 +44,14 @@ impl HttpServiceRegistry for SwitchableRegistry {
 
 #[test]
 fn media_gateway_follows_the_registry_target_and_online_failover() {
+    // Base-URL resolution reads the declared deployment profile (APP_SDK_INTEGRATION_SPEC
+    // §5.2). A `standalone` profile legitimately composes cloudrouter in-process
+    // and resolves no HTTP origin, so pin a split profile — using the app-scoped
+    // key this application's `etc/` topology emits — rather than inheriting
+    // whatever the invoking shell happens to export.
+    std::env::set_var("SDKWORK_GENERATIONS_DEPLOYMENT_PROFILE", "cloud");
+    std::env::remove_var("SDKWORK_DEPLOYMENT_PROFILE");
+
     let registry = Arc::new(SwitchableRegistry {
         second: AtomicBool::new(false),
     });

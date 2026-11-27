@@ -103,6 +103,7 @@ pub async fn assemble_api_router() -> Result<ApiAssembly, String> {
         .as_postgres()
         .ok_or_else(|| "Generations assembly requires PostgreSQL".to_string())?
         .clone();
+    install_http_service_registry().await;
     build_api_contribution(
         assemble_business_routes(pool.clone(), None).await,
         Arc::new(PgPoolReadinessCheck::new(pool)),
@@ -128,10 +129,38 @@ pub async fn assemble_api_router_with_pool_and_pricing(
         .as_postgres()
         .ok_or_else(|| "Generations assembly requires PostgreSQL".to_string())?
         .clone();
+    install_http_service_registry().await;
     build_api_contribution(
         assemble_business_routes(pg_pool.clone(), pricing_port).await,
         Arc::new(PgPoolReadinessCheck::new(pg_pool)),
     )
+}
+
+/// Installs the process-global database-backed HTTP service registry resolver.
+///
+/// `APP_SDK_INTEGRATION_SPEC.md` §5.2 and `DISCOVERY_SPEC.md` §12.1 require a
+/// consuming backend to install the resolver at bootstrap; without it every
+/// [`sdkwork_utils_rust::service_base_url::registry_base_url_or`] call silently
+/// degenerates to its configured fallback, so the registry-first resolution the
+/// media gateway and asset adapters document never actually happens.
+///
+/// Degradation is mandated, not incidental: the spec requires that a registry
+/// outage `MUST NOT` fail startup, so every failure path here only logs and the
+/// callers keep their authored topology values.
+async fn install_http_service_registry() {
+    let identity = sdkwork_discovery_client::registry_identity_from_env();
+    match sdkwork_discovery_client::install_resolver_from_env(
+        identity,
+        sdkwork_discovery_client::HttpRegistryConfig::default(),
+    )
+    .await
+    {
+        Some(_) => tracing::info!("HTTP service registry resolver installed"),
+        None => tracing::warn!(
+            "HTTP service registry resolver is unavailable (no discovery/application database \
+             URL or registry schema); backend SDK calls will use authored topology values"
+        ),
+    }
 }
 
 async fn bootstrap_generations_database_from_env() -> Result<DatabasePool, String> {
