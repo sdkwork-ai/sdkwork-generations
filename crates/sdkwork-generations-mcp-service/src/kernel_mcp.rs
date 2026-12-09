@@ -16,8 +16,9 @@ use sdkwork_agent_kernel::{
 };
 
 use crate::dto::{
-    GenerateImageInput, GenerateMusicInput, GenerateVideoInput, GenerationRetrieveInput,
-    SynthesizeSpeechInput,
+    GenerateAvatarVideoInput, GenerateImageInput, GenerateMotionMimicryInput, GenerateMusicInput,
+    GenerateVideoInput, GenerationRetrieveInput, SynthesizeSpeechInput, TranscribeAudioInput,
+    TranslateAudioInput,
 };
 use crate::port::GenerationsMcpPort;
 
@@ -53,10 +54,7 @@ impl GenerationsMcpProvider {
             MCP_PROVIDER_FAMILY,
             MCP_PROVIDER_NAME,
             env!("CARGO_PKG_VERSION"),
-            vec![
-                "mcp.tools".to_string(),
-                "mcp.resources".to_string(),
-            ],
+            vec!["mcp.tools".to_string(), "mcp.resources".to_string()],
         )
     }
 
@@ -88,9 +86,33 @@ impl GenerationsMcpProvider {
                 "media.generation.video.read",
             ),
             self.descriptor(
+                "video.avatar",
+                "Generate a digital-human (lip-sync) video from a character image plus driving audio or text.",
+                serde_json::to_value(schemars::schema_for!(GenerateAvatarVideoInput)).expect("avatar schema serializes"),
+                "media.generation.video",
+            ),
+            self.descriptor(
+                "video.motion",
+                "Transfer the motion of a reference video onto a character image.",
+                serde_json::to_value(schemars::schema_for!(GenerateMotionMimicryInput)).expect("motion schema serializes"),
+                "media.generation.video",
+            ),
+            self.descriptor(
                 "speech.create",
                 "Synthesize speech audio from text.",
                 serde_json::to_value(schemars::schema_for!(SynthesizeSpeechInput)).expect("speech schema serializes"),
+                "media.generation.voice",
+            ),
+            self.descriptor(
+                "audio.transcribe",
+                "Transcribe an audio URL to text.",
+                serde_json::to_value(schemars::schema_for!(TranscribeAudioInput)).expect("transcribe schema serializes"),
+                "media.generation.voice",
+            ),
+            self.descriptor(
+                "audio.translate",
+                "Translate an audio URL to English text.",
+                serde_json::to_value(schemars::schema_for!(TranslateAudioInput)).expect("translate schema serializes"),
                 "media.generation.voice",
             ),
             self.descriptor(
@@ -225,6 +247,8 @@ impl McpProvider for GenerationsMcpProvider {
 }
 
 /// Convenience constructor mirroring the service-state MCP wiring.
-pub fn generations_kernel_mcp_provider(port: Arc<dyn GenerationsMcpPort>) -> GenerationsMcpProvider {
+pub fn generations_kernel_mcp_provider(
+    port: Arc<dyn GenerationsMcpPort>,
+) -> GenerationsMcpProvider {
     GenerationsMcpProvider::new(port)
 }

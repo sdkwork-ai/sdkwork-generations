@@ -185,6 +185,32 @@ pub async fn assemble_app_api_contribution() -> Result<ApiAssemblyContribution, 
     assemble_api_router().await
 }
 
+/// Builds a **served** generations router for an in-process consumer.
+///
+/// The gateway contribution router is deliberately unwrapped: the host applies
+/// the Web Framework once for the whole composition, so wrapping it there would
+/// run the pipeline twice. A consumer that dispatches into the surface itself
+/// (the Agents generations MCP tool transport, `APPLICATION_GATEWAY_SPEC.md`
+/// §2.3 / `APP_SDK_INTEGRATION_SPEC.md` §5.2) is not behind that host
+/// pipeline, so it must receive a router that authenticates the caller and
+/// projects `GenerationsRequestContext` exactly as an external HTTP request
+/// would. This function is that router.
+///
+/// The state is built from the caller-provided pool; the returned router owns
+/// its own service state, provider adapters, and readiness, so it must only be
+/// used for in-process dispatch and never be merged into the host router
+/// (which already mounts the contribution).
+pub async fn served_router_with_pool(pool: DatabasePool) -> Result<axum::Router, String> {
+    let host = bootstrap_generations_database_with_pool(pool).await?;
+    let pg_pool = host
+        .as_postgres()
+        .ok_or_else(|| "Generations assembly requires PostgreSQL".to_string())?
+        .clone();
+    install_http_service_registry().await;
+    let business_router = assemble_business_routes(pg_pool, None).await;
+    Ok(sdkwork_routes_generations_http_shared::build_served_combined_router(business_router).await)
+}
+
 fn build_route_manifest() -> HttpRouteManifest {
     sdkwork_routes_generations_http_shared::combined_route_manifest()
 }

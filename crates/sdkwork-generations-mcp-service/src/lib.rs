@@ -26,9 +26,7 @@ pub use kernel_mcp::{
     generations_kernel_mcp_provider, GenerationsMcpProvider, GENERATIONS_MCP_PROVIDER_ID,
     GENERATIONS_MCP_SERVER_ID,
 };
-pub use port::{
-    GenerationsMcpPort, InMemoryGenerationsMcpPort, StateGenerationsMcpPort,
-};
+pub use port::{GenerationsMcpPort, InMemoryGenerationsMcpPort, StateGenerationsMcpPort};
 pub use transport::{serve_stdio, streamable_http_service};
 
 use sdkwork_intelligence_generations_service::GenerationsServiceState;
@@ -42,7 +40,9 @@ pub fn generations_mcp_service(state: GenerationsServiceState) -> GenerationsMcp
 }
 
 /// Build an MCP service bound to a caller-supplied port.
-pub fn generations_mcp_service_from_port(port: std::sync::Arc<dyn GenerationsMcpPort>) -> GenerationsMcpService {
+pub fn generations_mcp_service_from_port(
+    port: std::sync::Arc<dyn GenerationsMcpPort>,
+) -> GenerationsMcpService {
     GenerationsMcpService::new(port)
 }
 
@@ -82,15 +82,85 @@ pub(crate) fn generation_payload(
             result
                 .resource_snapshot
                 .as_ref()
-                .and_then(|resource| {
-                    resource.url.clone().or_else(|| resource.public_url.clone())
-                })
+                .and_then(|resource| resource.url.clone().or_else(|| resource.public_url.clone()))
         })
         .collect();
     crate::dto::GenerationsToolOutput {
         generation: record_value,
         results: result_values,
         media_urls,
+    }
+}
+
+/// Parameters for `avatar_video` (digital-human lip-sync).
+///
+/// The vendor adapter reads the character portrait from `referenceImages` and
+/// the driving audio from `audioUrl`; when neither audio nor text is supplied
+/// the adapter rejects the command, so this builder forwards exactly what the
+/// caller provided.
+pub fn avatar_video_parameters(
+    reference_images: &[String],
+    reference_asset_ids: &[String],
+    audio_url: Option<&str>,
+    language: Option<&str>,
+) -> serde_json::Value {
+    let mut parameters = serde_json::Map::new();
+    if let Some(references) = reference_image_entries(reference_images, reference_asset_ids) {
+        parameters.insert("referenceImages".to_string(), serde_json::json!(references));
+    }
+    if let Some(audio_url) = audio_url.map(str::trim).filter(|value| !value.is_empty()) {
+        parameters.insert("audioUrl".to_string(), serde_json::json!(audio_url));
+    }
+    if let Some(language) = language.map(str::trim).filter(|value| !value.is_empty()) {
+        parameters.insert("language".to_string(), serde_json::json!(language));
+    }
+    serde_json::Value::Object(parameters)
+}
+
+/// Parameters for `motion_mimicry`.
+///
+/// The vendor adapter reads the character image from `referenceImages` and the
+/// motion reference from `referenceVideos`.
+pub fn motion_mimicry_parameters(
+    reference_images: &[String],
+    reference_asset_ids: &[String],
+    reference_videos: &[String],
+) -> serde_json::Value {
+    let mut parameters = serde_json::Map::new();
+    if let Some(references) = reference_image_entries(reference_images, reference_asset_ids) {
+        parameters.insert("referenceImages".to_string(), serde_json::json!(references));
+    }
+    let videos = reference_videos
+        .iter()
+        .map(|url| url.trim())
+        .filter(|url| !url.is_empty())
+        .map(|url| serde_json::json!({ "url": url }))
+        .collect::<Vec<_>>();
+    if !videos.is_empty() {
+        parameters.insert("referenceVideos".to_string(), serde_json::json!(videos));
+    }
+    serde_json::Value::Object(parameters)
+}
+
+/// Parameters shared by the voice analysis tools (`transcription`,
+/// `translation`): the audio URL plus an optional language hint.
+pub fn voice_analysis_parameters(audio_url: &str, language: Option<&str>) -> serde_json::Value {
+    let mut parameters = serde_json::Map::new();
+    parameters.insert("audioUrl".to_string(), serde_json::json!(audio_url.trim()));
+    if let Some(language) = language.map(str::trim).filter(|value| !value.is_empty()) {
+        parameters.insert("language".to_string(), serde_json::json!(language));
+    }
+    serde_json::Value::Object(parameters)
+}
+
+/// Adds the vendor override to a JSON parameter object when the caller named
+/// one; absent keeps the modality/operation default vendor.
+pub fn insert_vendor(parameters: &mut serde_json::Value, vendor: Option<&str>) {
+    let Some(vendor) = vendor.map(str::trim).filter(|value| !value.is_empty()) else {
+        return;
+    };
+    if let Some(map) = parameters.as_object_mut() {
+        map.insert("vendor".to_string(), serde_json::json!(vendor));
     }
 }
 
@@ -138,22 +208,25 @@ mod tests {
     use crate::{generations_mcp_service_from_port, GenerationsMcpService};
 
     #[tokio::test]
-    async fn exposes_seven_generation_tools() {
-        let service = GenerationsMcpService::new(std::sync::Arc::new(
-            InMemoryGenerationsMcpPort::new(),
-        ));
+    async fn exposes_every_generation_modality_tool() {
+        let service =
+            GenerationsMcpService::new(std::sync::Arc::new(InMemoryGenerationsMcpPort::new()));
         let names = service
             .tools()
             .iter()
             .map(|tool| tool.name.to_string())
             .collect::<Vec<_>>();
-        assert_eq!(names.len(), 7);
+        assert_eq!(names.len(), 11);
         for expected in [
             "generation.image.create",
             "generation.image.retrieve",
             "generation.video.create",
             "generation.video.retrieve",
+            "generation.video.avatar",
+            "generation.video.motion",
             "generation.speech.create",
+            "generation.audio.transcribe",
+            "generation.audio.translate",
             "generation.music.create",
             "generation.music.retrieve",
         ] {
@@ -219,7 +292,7 @@ mod kernel_mcp_tests {
             .list_tools(GENERATIONS_MCP_SERVER_ID)
             .expect("tools list");
 
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 11);
         for tool in &tools {
             assert!(
                 tool.tool_id.starts_with("mcp__generations__"),
@@ -227,10 +300,7 @@ mod kernel_mcp_tests {
                 tool.tool_id
             );
             assert_eq!(tool.provider_id, GENERATIONS_MCP_PROVIDER_ID);
-            let schema = tool
-                .input_schema
-                .as_ref()
-                .expect("input schema present");
+            let schema = tool.input_schema.as_ref().expect("input schema present");
             assert_eq!(
                 schema.dialect.as_deref(),
                 Some("https://json-schema.org/draft/2020-12/schema")
@@ -244,6 +314,20 @@ mod kernel_mcp_tests {
         assert!(image
             .policy_categories
             .contains(&"media.generation.image".to_string()));
+
+        // Every modality the generations app-api serves has a tool, and the new
+        // media tools carry the same schema contract.
+        for tool_id in [
+            "mcp__generations__video.avatar",
+            "mcp__generations__video.motion",
+            "mcp__generations__audio.transcribe",
+            "mcp__generations__audio.translate",
+        ] {
+            assert!(
+                tools.iter().any(|tool| tool.tool_id == tool_id),
+                "missing {tool_id}"
+            );
+        }
     }
 
     #[test]

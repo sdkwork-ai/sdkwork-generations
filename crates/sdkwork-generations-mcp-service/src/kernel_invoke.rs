@@ -7,8 +7,9 @@ use sdkwork_intelligence_generations_service::domain::models::{
 };
 
 use crate::dto::{
-    GenerateImageInput, GenerateMusicInput, GenerateVideoInput, GenerationRetrieveInput,
-    SynthesizeSpeechInput,
+    GenerateAvatarVideoInput, GenerateImageInput, GenerateMotionMimicryInput, GenerateMusicInput,
+    GenerateVideoInput, GenerationRetrieveInput, SynthesizeSpeechInput, TranscribeAudioInput,
+    TranslateAudioInput,
 };
 use crate::port::GenerationsMcpPort;
 
@@ -19,7 +20,8 @@ sdkwork-generations MCP capabilities
 Image generation: openai (gpt-image-2 generations/edits), nano-banana (gemini), \
 vidu (reference-to-image), kling (image generation), volcengine (doubao seedream).
 Video generation: openai (sora create/extend), kling, vidu (text/image/start-end), \
-volcengine (seedance).
+volcengine (seedance); digital-human lip-sync (avatar, kling) and motion mimicry \
+(kling/vidu) use the same generation record pipeline.
 Speech synthesis: openai (gpt-4o-mini-tts), transcription and translation via whisper.
 Music generation: suno (text-to-music and lyrics-to-music).
 
@@ -38,8 +40,12 @@ pub fn invoke(
         "image.create" => create_image(port, arguments_json),
         "image.retrieve" => retrieve(port, arguments_json),
         "video.create" => create_video(port, arguments_json),
+        "video.avatar" => create_avatar_video(port, arguments_json),
+        "video.motion" => create_motion_mimicry(port, arguments_json),
         "video.retrieve" => retrieve(port, arguments_json),
         "speech.create" => create_speech(port, arguments_json),
+        "audio.transcribe" => create_transcription(port, arguments_json),
+        "audio.translate" => create_translation(port, arguments_json),
         "music.create" => create_music(port, arguments_json),
         "music.retrieve" => retrieve(port, arguments_json),
         other => Err(format!("generations tool {other:?} is not implemented")),
@@ -73,12 +79,12 @@ fn create_image(
     {
         parameters.insert("referenceImages".to_string(), serde_json::json!(references));
     }
-    let operation_type = if input.reference_images.is_empty() && input.reference_asset_ids.is_empty()
-    {
-        "text_to_image"
-    } else {
-        "image_edit"
-    };
+    let operation_type =
+        if input.reference_images.is_empty() && input.reference_asset_ids.is_empty() {
+            "text_to_image"
+        } else {
+            "image_edit"
+        };
     let command = crate::create_command(
         &tenant_id(),
         &input.prompt,
@@ -119,12 +125,12 @@ fn create_video(
     if let Some(last_frame) = input.last_frame.as_deref() {
         parameters.insert("imageTail".to_string(), serde_json::json!(last_frame));
     }
-    let operation_type = if input.reference_images.is_empty() && input.reference_asset_ids.is_empty()
-    {
-        "text_to_video"
-    } else {
-        "image_to_video"
-    };
+    let operation_type =
+        if input.reference_images.is_empty() && input.reference_asset_ids.is_empty() {
+            "text_to_video"
+        } else {
+            "image_to_video"
+        };
     let command = crate::create_command(
         &tenant_id(),
         &input.prompt,
@@ -158,6 +164,81 @@ fn create_speech(
         None,
     );
     run_create(port, GenerationModality::Voice, "speech", &command)
+}
+
+fn create_avatar_video(
+    port: &Arc<dyn GenerationsMcpPort>,
+    arguments_json: &str,
+) -> Result<String, String> {
+    let input: GenerateAvatarVideoInput = parse_arguments(arguments_json)?;
+    let mut parameters = crate::avatar_video_parameters(
+        &input.reference_images,
+        &input.reference_asset_ids,
+        input.audio_url.as_deref(),
+        input.language.as_deref(),
+    );
+    crate::insert_vendor(&mut parameters, input.vendor.as_deref());
+    let command = crate::create_command(
+        &tenant_id(),
+        &input.prompt,
+        input.model.as_deref(),
+        parameters,
+        None,
+    );
+    run_create(port, GenerationModality::Video, "avatar_video", &command)
+}
+
+fn create_motion_mimicry(
+    port: &Arc<dyn GenerationsMcpPort>,
+    arguments_json: &str,
+) -> Result<String, String> {
+    let input: GenerateMotionMimicryInput = parse_arguments(arguments_json)?;
+    let mut parameters = crate::motion_mimicry_parameters(
+        &input.reference_images,
+        &input.reference_asset_ids,
+        &input.reference_videos,
+    );
+    crate::insert_vendor(&mut parameters, input.vendor.as_deref());
+    let command = crate::create_command(
+        &tenant_id(),
+        &input.prompt,
+        input.model.as_deref(),
+        parameters,
+        None,
+    );
+    run_create(port, GenerationModality::Video, "motion_mimicry", &command)
+}
+
+fn create_transcription(
+    port: &Arc<dyn GenerationsMcpPort>,
+    arguments_json: &str,
+) -> Result<String, String> {
+    let input: TranscribeAudioInput = parse_arguments(arguments_json)?;
+    let parameters = crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref());
+    let command = crate::create_command(
+        &tenant_id(),
+        input.prompt.as_deref().unwrap_or_default(),
+        input.model.as_deref(),
+        parameters,
+        None,
+    );
+    run_create(port, GenerationModality::Voice, "transcription", &command)
+}
+
+fn create_translation(
+    port: &Arc<dyn GenerationsMcpPort>,
+    arguments_json: &str,
+) -> Result<String, String> {
+    let input: TranslateAudioInput = parse_arguments(arguments_json)?;
+    let parameters = crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref());
+    let command = crate::create_command(
+        &tenant_id(),
+        input.prompt.as_deref().unwrap_or_default(),
+        input.model.as_deref(),
+        parameters,
+        None,
+    );
+    run_create(port, GenerationModality::Voice, "translation", &command)
 }
 
 fn create_music(
@@ -204,28 +285,29 @@ fn retrieve(port: &Arc<dyn GenerationsMcpPort>, arguments_json: &str) -> Result<
     let generation_id = input.generation_id;
     let wait = input.wait.unwrap_or(true);
     let budget = crate::wait::clamp_wait_seconds(input.wait_timeout_seconds);
-    blocking_runtime().block_on(async move {
-        let port = Arc::clone(port);
-        let record = if wait {
-            crate::wait::wait_for_settlement(&port, &generation_id, budget).await
-        } else {
-            port.get_generation(&generation_id).await
-        }
-        .map_err(|error| error.to_string())?;
-        let (results, _) = port
-            .list_results(
-                &generation_id,
-                sdkwork_intelligence_generations_service::ports::ListResultsParams {
-                    generation_id: generation_id.clone(),
-                    cursor: None,
-                    page_size: Some(20),
-                },
-            )
-            .await
+    blocking_runtime()
+        .block_on(async move {
+            let port = Arc::clone(port);
+            let record = if wait {
+                crate::wait::wait_for_settlement(&port, &generation_id, budget).await
+            } else {
+                port.get_generation(&generation_id).await
+            }
             .map_err(|error| error.to_string())?;
-        Ok(crate::generation_payload(&record, &results))
-    })
-    .and_then(|payload| serde_json::to_string(&payload).map_err(|error| error.to_string()))
+            let (results, _) = port
+                .list_results(
+                    &generation_id,
+                    sdkwork_intelligence_generations_service::ports::ListResultsParams {
+                        generation_id: generation_id.clone(),
+                        cursor: None,
+                        page_size: Some(20),
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(crate::generation_payload(&record, &results))
+        })
+        .and_then(|payload| serde_json::to_string(&payload).map_err(|error| error.to_string()))
 }
 
 fn run_create(
@@ -237,25 +319,26 @@ fn run_create(
     let port = Arc::clone(port);
     let command = command.clone();
     let operation_type = operation_type.to_string();
-    blocking_runtime().block_on(async move {
-        let record = port
-            .create_generation(modality, &operation_type, &command)
-            .await
-            .map_err(|error| error.to_string())?;
-        let (results, _) = port
-            .list_results(
-                &record.id,
-                sdkwork_intelligence_generations_service::ports::ListResultsParams {
-                    generation_id: record.id.clone(),
-                    cursor: None,
-                    page_size: Some(20),
-                },
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(crate::generation_payload(&record, &results))
-    })
-    .and_then(|payload| serde_json::to_string(&payload).map_err(|error| error.to_string()))
+    blocking_runtime()
+        .block_on(async move {
+            let record = port
+                .create_generation(modality, &operation_type, &command)
+                .await
+                .map_err(|error| error.to_string())?;
+            let (results, _) = port
+                .list_results(
+                    &record.id,
+                    sdkwork_intelligence_generations_service::ports::ListResultsParams {
+                        generation_id: record.id.clone(),
+                        cursor: None,
+                        page_size: Some(20),
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(crate::generation_payload(&record, &results))
+        })
+        .and_then(|payload| serde_json::to_string(&payload).map_err(|error| error.to_string()))
 }
 
 fn parse_arguments<T>(arguments_json: &str) -> Result<T, String>

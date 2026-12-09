@@ -13,11 +13,12 @@ use rmcp::{
 use serde_json::Value;
 
 use crate::dto::{
-    GenerateImageInput, GenerateMusicInput, GenerateVideoInput, GenerationRetrieveInput,
-    GenerationsMcpToolError, SynthesizeSpeechInput,
+    GenerateAvatarVideoInput, GenerateImageInput, GenerateMotionMimicryInput, GenerateMusicInput,
+    GenerateVideoInput, GenerationRetrieveInput, GenerationsMcpToolError, SynthesizeSpeechInput,
+    TranscribeAudioInput, TranslateAudioInput,
 };
-use crate::{generation_payload, modality_or_image, tool_error};
 use crate::port::GenerationsMcpPort;
+use crate::{generation_payload, modality_or_image, tool_error};
 
 /// MCP service exposing generation capabilities to chat agents.
 #[derive(Clone)]
@@ -84,13 +85,12 @@ impl GenerationsMcpService {
         {
             parameters.insert("referenceImages".to_string(), serde_json::json!(references));
         }
-        let operation_type = if input.reference_images.is_empty()
-            && input.reference_asset_ids.is_empty()
-        {
-            "text_to_image"
-        } else {
-            "image_edit"
-        };
+        let operation_type =
+            if input.reference_images.is_empty() && input.reference_asset_ids.is_empty() {
+                "text_to_image"
+            } else {
+                "image_edit"
+            };
         let command = crate::create_command(
             &tenant_id(),
             &input.prompt,
@@ -150,7 +150,10 @@ impl GenerationsMcpService {
             parameters.insert("seed".to_string(), serde_json::json!(seed));
         }
         if let Some(negative_prompt) = input.negative_prompt.as_deref() {
-            parameters.insert("negativePrompt".to_string(), Value::String(negative_prompt.to_string()));
+            parameters.insert(
+                "negativePrompt".to_string(),
+                Value::String(negative_prompt.to_string()),
+            );
         }
         if let Some(mode) = input.mode.as_deref() {
             parameters.insert("mode".to_string(), Value::String(mode.to_string()));
@@ -164,15 +167,17 @@ impl GenerationsMcpService {
             parameters.insert("referenceImages".to_string(), serde_json::json!(references));
         }
         if let Some(last_frame) = input.last_frame.as_deref() {
-            parameters.insert("imageTail".to_string(), Value::String(last_frame.to_string()));
+            parameters.insert(
+                "imageTail".to_string(),
+                Value::String(last_frame.to_string()),
+            );
         }
-        let operation_type = if input.reference_images.is_empty()
-            && input.reference_asset_ids.is_empty()
-        {
-            "text_to_video"
-        } else {
-            "image_to_video"
-        };
+        let operation_type =
+            if input.reference_images.is_empty() && input.reference_asset_ids.is_empty() {
+                "text_to_video"
+            } else {
+                "image_to_video"
+            };
         let command = crate::create_command(
             &tenant_id(),
             &input.prompt,
@@ -201,6 +206,73 @@ impl GenerationsMcpService {
         Parameters(input): Parameters<GenerationRetrieveInput>,
     ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
         self.retrieve(input).await
+    }
+
+    #[tool(
+        name = "generation.video.avatar",
+        description = "Generate a digital-human (lip-sync) video from a character image plus driving audio (audioUrl) or driving text (prompt)."
+    )]
+    async fn video_avatar(
+        &self,
+        Parameters(input): Parameters<GenerateAvatarVideoInput>,
+    ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
+        let mut parameters = crate::avatar_video_parameters(
+            &input.reference_images,
+            &input.reference_asset_ids,
+            input.audio_url.as_deref(),
+            input.language.as_deref(),
+        );
+        crate::insert_vendor(&mut parameters, input.vendor.as_deref());
+        let command = crate::create_command(
+            &tenant_id(),
+            &input.prompt,
+            input.model.as_deref(),
+            parameters,
+            None,
+        );
+        let record = self
+            .port
+            .create_generation(modality_or_image("video"), "avatar_video", &command)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        let results = self
+            .results(&record.id)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        Ok(Json(generation_payload(&record, &results)))
+    }
+
+    #[tool(
+        name = "generation.video.motion",
+        description = "Transfer the motion of a reference video onto a character image (motion mimicry)."
+    )]
+    async fn video_motion(
+        &self,
+        Parameters(input): Parameters<GenerateMotionMimicryInput>,
+    ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
+        let mut parameters = crate::motion_mimicry_parameters(
+            &input.reference_images,
+            &input.reference_asset_ids,
+            &input.reference_videos,
+        );
+        crate::insert_vendor(&mut parameters, input.vendor.as_deref());
+        let command = crate::create_command(
+            &tenant_id(),
+            &input.prompt,
+            input.model.as_deref(),
+            parameters,
+            None,
+        );
+        let record = self
+            .port
+            .create_generation(modality_or_image("video"), "motion_mimicry", &command)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        let results = self
+            .results(&record.id)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        Ok(Json(generation_payload(&record, &results)))
     }
 
     #[tool(
@@ -244,6 +316,64 @@ impl GenerationsMcpService {
     }
 
     #[tool(
+        name = "generation.audio.transcribe",
+        description = "Transcribe an audio URL to text (speech-to-text)."
+    )]
+    async fn audio_transcribe(
+        &self,
+        Parameters(input): Parameters<TranscribeAudioInput>,
+    ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
+        let parameters =
+            crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref());
+        let command = crate::create_command(
+            &tenant_id(),
+            input.prompt.as_deref().unwrap_or_default(),
+            input.model.as_deref(),
+            parameters,
+            None,
+        );
+        let record = self
+            .port
+            .create_generation(modality_or_image("voice"), "transcription", &command)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        let results = self
+            .results(&record.id)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        Ok(Json(generation_payload(&record, &results)))
+    }
+
+    #[tool(
+        name = "generation.audio.translate",
+        description = "Translate an audio URL to English text."
+    )]
+    async fn audio_translate(
+        &self,
+        Parameters(input): Parameters<TranslateAudioInput>,
+    ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
+        let parameters =
+            crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref());
+        let command = crate::create_command(
+            &tenant_id(),
+            input.prompt.as_deref().unwrap_or_default(),
+            input.model.as_deref(),
+            parameters,
+            None,
+        );
+        let record = self
+            .port
+            .create_generation(modality_or_image("voice"), "translation", &command)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        let results = self
+            .results(&record.id)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        Ok(Json(generation_payload(&record, &results)))
+    }
+
+    #[tool(
         name = "generation.music.create",
         description = "Generate music tracks (text-to-music or lyrics-to-music)."
     )]
@@ -253,10 +383,16 @@ impl GenerationsMcpService {
     ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
         let mut parameters = serde_json::Map::new();
         if let Some(is_instrumental) = input.is_instrumental {
-            parameters.insert("isInstrumental".to_string(), serde_json::json!(is_instrumental));
+            parameters.insert(
+                "isInstrumental".to_string(),
+                serde_json::json!(is_instrumental),
+            );
         }
         if let Some(lyrics_optimizer) = input.lyrics_optimizer {
-            parameters.insert("lyricsOptimizer".to_string(), serde_json::json!(lyrics_optimizer));
+            parameters.insert(
+                "lyricsOptimizer".to_string(),
+                serde_json::json!(lyrics_optimizer),
+            );
         }
         // Vendor forwarding mirrors image.create: without it the modality
         // default vendor (suno) applies and the LLM's vendor/model selection
@@ -345,7 +481,13 @@ impl GenerationsMcpService {
         Ok(Json(generation_payload(&record, &results)))
     }
 
-    async fn results(&self, generation_id: &str) -> Result<Vec<sdkwork_intelligence_generations_service::domain::models::GenerationResult>, sdkwork_intelligence_generations_service::error::GenerationsError> {
+    async fn results(
+        &self,
+        generation_id: &str,
+    ) -> Result<
+        Vec<sdkwork_intelligence_generations_service::domain::models::GenerationResult>,
+        sdkwork_intelligence_generations_service::error::GenerationsError,
+    > {
         let (items, _) = self
             .port
             .list_results(
@@ -375,10 +517,11 @@ impl ServerHandler for GenerationsMcpService {
             ))
             .with_instructions(
                 "Media generation tools: generation.image.create, generation.video.create, \
-                 generation.speech.create, generation.music.create. Async vendors return a \
-                 generation id; the matching retrieve tool waits for completion by default \
-                 and returns the finished results (or the in-flight snapshot once its wait \
-                 budget expires).",
+                 generation.video.avatar, generation.video.motion, generation.speech.create, \
+                 generation.audio.transcribe, generation.audio.translate, \
+                 generation.music.create. Async vendors return a generation id; the matching \
+                 retrieve tool waits for completion by default and returns the finished \
+                 results (or the in-flight snapshot once its wait budget expires).",
             )
     }
 

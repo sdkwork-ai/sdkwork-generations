@@ -163,6 +163,99 @@ pub struct GenerateSoundEffectInput {
     pub response_format: Option<String>,
 }
 
+/// Input for `generation.video.avatar`.
+///
+/// Digital-human (lip-sync) video: a character reference image plus either
+/// driving audio (`audioUrl`) or driving text (`prompt`, synthesized by the
+/// vendor's TTS voice). Kling is the supported vendor.
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateAvatarVideoInput {
+    /// Driving text synthesized by the vendor when `audioUrl` is absent.
+    #[serde(default)]
+    pub prompt: String,
+    /// Vendor slug (`kling`).
+    #[serde(default)]
+    pub vendor: Option<String>,
+    /// Provider model id or catalog key.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Character portrait image URL the face is driven from.
+    #[serde(default)]
+    pub reference_images: Vec<String>,
+    /// Asset ids of saved assets to use as the character portrait.
+    #[serde(default)]
+    pub reference_asset_ids: Vec<String>,
+    /// Driving audio URL (mutually exclusive with TTS text in practice).
+    #[serde(default)]
+    pub audio_url: Option<String>,
+    /// Language tag for the driving audio or TTS text.
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+/// Input for `generation.video.motion`.
+///
+/// Motion mimicry: a character reference image plus a motion reference video.
+/// Kling and Vidu are the supported vendors.
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateMotionMimicryInput {
+    /// Text prompt guiding the transfer.
+    #[serde(default)]
+    pub prompt: String,
+    /// Vendor slug (`kling`, `vidu`).
+    #[serde(default)]
+    pub vendor: Option<String>,
+    /// Provider model id or catalog key.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Character image URL.
+    #[serde(default)]
+    pub reference_images: Vec<String>,
+    /// Asset ids of saved assets to use as the character image.
+    #[serde(default)]
+    pub reference_asset_ids: Vec<String>,
+    /// Motion reference video URLs the character movement is copied from.
+    #[serde(default)]
+    pub reference_videos: Vec<String>,
+}
+
+/// Input for `generation.audio.transcribe` (speech-to-text).
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscribeAudioInput {
+    /// Audio URL to transcribe.
+    pub audio_url: String,
+    /// Provider transcription model id.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Source language hint (ISO-639-1), when known.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Optional context prompt passed to the provider.
+    #[serde(default)]
+    pub prompt: Option<String>,
+}
+
+/// Input for `generation.audio.translate` (speech-to-English text).
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslateAudioInput {
+    /// Audio URL to translate.
+    pub audio_url: String,
+    /// Provider translation model id.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Optional target-language hint; the OpenAI-compatible surface translates
+    /// to English and rejects an explicit target language.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Optional context prompt passed to the provider.
+    #[serde(default)]
+    pub prompt: Option<String>,
+}
+
 /// Input for retrieval tools.
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]

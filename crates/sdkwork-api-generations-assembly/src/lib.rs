@@ -8,7 +8,8 @@ mod generated;
 pub use bootstrap::{
     app_api_route_manifest, assemble_api_router, assemble_api_router_with_pool,
     assemble_api_router_with_pool_and_pricing, assemble_app_api_contribution,
-    bootstrap_database_from_env, web_module, web_module_with_pool, ApiAssembly,
+    bootstrap_database_from_env, served_router_with_pool, web_module, web_module_with_pool,
+    ApiAssembly,
 };
 pub use bootstrap::{
     GenerationPricingError, GenerationPricingEstimate, GenerationPricingEstimateLine,
