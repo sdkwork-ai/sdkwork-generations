@@ -30,6 +30,22 @@ async fn assemble_business_routes(
             tracing::error!(error = %error, "generations providers disabled; creation endpoints will fail");
             Arc::new(Vec::new())
         });
+    // The registry is the first thing to check when a generation command answers
+    // `50201 provider error: no provider registered`: an empty set here means the
+    // media gateway target could not be resolved at composition time, so every
+    // modality-specific dispatch has nowhere to go.
+    if providers.is_empty() {
+        tracing::error!(
+            env = "SDKWORK_GENERATIONS_MEDIA_GATEWAY_BASE_URL",
+            "generations provider registry is EMPTY: image/video/music/voice/sfx commands will \
+             answer 50201 until a media gateway target is configured"
+        );
+    } else {
+        tracing::info!(
+            count = providers.len(),
+            "generations media providers registered"
+        );
+    }
     let asset_port: Arc<dyn sdkwork_intelligence_generations_service::ports::provider::AssetPort> =
         match sdkwork_generations_delivery_adapter::CloudRouterGenerationAssetPort::from_env() {
             Ok(port) => Arc::new(port),

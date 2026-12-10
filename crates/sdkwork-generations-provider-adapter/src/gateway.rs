@@ -723,6 +723,20 @@ fn normalize_non_empty(value: &str) -> Option<String> {
 ///
 /// `try_base_url` publishes the same value so a caller can log the provenance.
 fn resolve_media_base_url(configured_base_url: &str) -> Result<String, MediaClientError> {
+    resolve_media_base_url_with(
+        normalize_non_empty(configured_base_url),
+        authored_platform_gateway_url(),
+        declared_deployment_profile().as_deref(),
+    )
+}
+
+/// Pure form of [`resolve_media_base_url`]: the caller supplies the already-read
+/// environment so the decision is testable without mutating process state.
+fn resolve_media_base_url_with(
+    explicit: Option<String>,
+    authored: Option<String>,
+    deployment_profile: Option<&str>,
+) -> Result<String, MediaClientError> {
     use sdkwork_utils_rust::service_base_url::{
         is_standalone_profile, resolve, BaseUrlSource, ServiceBaseUrlRequest, ServiceMode,
     };
@@ -732,29 +746,43 @@ fn resolve_media_base_url(configured_base_url: &str) -> Result<String, MediaClie
     // defaults to standalone for *listener* purposes), but treating an unset
     // profile as embedded here would make every split deployment unresolvable
     // and disable the registry path entirely — the regression this change fixes.
-    let declared_standalone = declared_deployment_profile()
-        .as_deref()
-        .is_some_and(|value| is_standalone_profile(Some(value)));
+    let declared_standalone =
+        deployment_profile.is_some_and(|value| is_standalone_profile(Some(value)));
     let mode = if declared_standalone {
         ServiceMode::Embedded
     } else {
         ServiceMode::Split
     };
     // Precedence (§5.2): explicit per-surface override > healthy registry
-    // instance > authored topology URL. The dedicated gateway setting wins over
-    // the shared platform origin when both are present.
-    let authored = normalize_non_empty(configured_base_url).or_else(authored_platform_gateway_url);
+    // instance > authored topology URL.
+    //
+    // The dedicated media-gateway setting is an *explicit override*, not a
+    // topology authored URL, and that distinction decides whether an embedded
+    // deployment can dispatch at all: `resolve` stops at `EmbeddedInProcess`
+    // before it ever considers `authored_public_url`, so passing the dedicated
+    // setting as authored left every `standalone` composition with an empty
+    // provider registry and every generation command answering 50201 — even
+    // though the topology authored the media gateway origin and a dev gateway
+    // API key for exactly this hop. The override is the documented escape hatch
+    // for that case (`service_base_url` precedence tier 1, honored in both
+    // modes), so the operator's explicit value is what is passed here. The
+    // shared platform origin stays authored: it is a cloud topology value and
+    // must not masquerade as a per-surface override.
     let resolved = resolve(
-        &ServiceBaseUrlRequest::new("cloudrouter", mode).with_authored_public_url(authored),
+        &ServiceBaseUrlRequest::new("cloudrouter", mode)
+            .with_explicit_override(explicit)
+            .with_authored_public_url(authored),
     );
     // Classify the outcome before unwrapping: an in-process composition is a
     // distinct diagnosis from "nothing is configured", and collapsing both into
     // the generic message is what hides the standalone-profile case.
     if resolved.source() == BaseUrlSource::EmbeddedInProcess {
         return Err(MediaClientError::BaseUrlUnresolved(
-            "the standalone profile composes cloudrouter in-process, so no outbound \
-             open-api base URL exists; set SDKWORK_GENERATIONS_MEDIA_GATEWAY_BASE_URL to an \
-             explicit external upstream"
+            "the standalone profile composes cloudrouter in-process and no media gateway \
+             override is configured, so the media dispatch has no target; set \
+             SDKWORK_GENERATIONS_MEDIA_GATEWAY_BASE_URL to the open-api origin that serves \
+             this deployment's own ingress (the container's in-process listener, for example \
+             http://127.0.0.1:3900) together with SDKWORK_GENERATIONS_MEDIA_GATEWAY_API_KEY"
                 .to_owned(),
         ));
     }
@@ -2179,5 +2207,43 @@ mod caller_identity_tests {
             client_key("http://target:8080", &CallerCredentials::default()),
             "a service-identity client never mixes with a caller client"
         );
+    }
+
+    #[test]
+    fn a_standalone_deployment_dispatches_to_its_authored_media_gateway() {
+        // Regression: the dedicated media-gateway setting used to be passed as
+        // the *authored public URL*, which `resolve` ignores in embedded mode.
+        // Every `standalone` composition therefore booted with an empty provider
+        // registry and answered 50201 for every generation command, even with
+        // the origin authored in the topology.
+        let resolved = resolve_media_base_url_with(
+            Some("http://127.0.0.1:3900".to_owned()),
+            None,
+            Some("standalone"),
+        )
+        .expect("an authored media gateway override must survive the embedded short-circuit");
+        assert_eq!(resolved, "http://127.0.0.1:3900");
+    }
+
+    #[test]
+    fn a_standalone_deployment_without_an_override_reports_the_missing_setting() {
+        let error = resolve_media_base_url_with(None, None, Some("standalone"))
+            .expect_err("an embedded composition has no transport without an override");
+        let message = error.to_string();
+        assert!(
+            message.contains("SDKWORK_GENERATIONS_MEDIA_GATEWAY_BASE_URL"),
+            "the diagnostic must name the setting to configure: {message}"
+        );
+    }
+
+    #[test]
+    fn a_cloud_profile_still_prefers_the_explicit_override() {
+        let resolved = resolve_media_base_url_with(
+            Some("https://media.example".to_owned()),
+            Some("https://api.example".to_owned()),
+            Some("cloud"),
+        )
+        .expect("a split deployment resolves");
+        assert_eq!(resolved, "https://media.example");
     }
 }
