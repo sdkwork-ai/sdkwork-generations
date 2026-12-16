@@ -87,16 +87,16 @@ fn media_gateway_never_falls_back_to_a_loopback_origin() {
         CloudRouterMediaGateway::new(&empty_settings("")).expect("the registry target resolves");
     assert_eq!(via_registry.base_url(), "https://registry-only.example.com");
 
-    // 4. Registry precedence: a healthy registry instance wins over the authored
-    //    topology value (§5.2: `SDKWORK_GENERATIONS_MEDIA_GATEWAY_BASE_URL` is the
-    //    authored *degradation* value, not an explicit override). The authored
-    //    value only takes over when the registry has no healthy target — case 1.
+    // 4. Explicit override precedence: `SDKWORK_GENERATIONS_MEDIA_GATEWAY_BASE_URL`
+    //    is the documented per-surface escape hatch (§5.2 tier 1), so it wins
+    //    over a healthy registry target. The registry remains the production
+    //    path when no override is configured (case 3 above).
     let both = CloudRouterMediaGateway::new(&empty_settings("https://authored.example.com"))
         .expect("both sources resolve");
     assert_eq!(
         both.base_url(),
-        "https://registry-only.example.com",
-        "the registry is registry-first; authored topology is the fallback tier"
+        "https://authored.example.com",
+        "the explicit media gateway override wins over the registry"
     );
 
     // 5. Authored topology tier: `SDKWORK_GENERATIONS_PLATFORM_API_GATEWAY_HTTP_URL`
