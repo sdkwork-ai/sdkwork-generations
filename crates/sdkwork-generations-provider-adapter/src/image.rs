@@ -351,29 +351,32 @@ mod surfaces {
         _selection: &VendorSelection,
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
-        // Kling's two reference modes are mutually exclusive: a single
-        // reference rides `image` (image-to-image), while multi-reference
-        // models take `image_reference_list`. Mixing both is ambiguous
-        // upstream, and forwarding only the first reference silently dropped
-        // every additional one.
+        // The Kling image surface declares exactly one reference field
+        // (`image`); `image_reference` is a usage hint (subject|face) and
+        // `element_list` references the Kling element library. There is no
+        // multi-reference input on this endpoint. The previous
+        // `image_reference_list` extension was not in the vendor contract; refuse
+        // extra references honestly rather than silently dropping them.
         let references: Vec<&str> = inputs
             .reference_images
             .iter()
             .map(|value| value.trim())
             .filter(|value| !value.is_empty())
             .collect();
-        let request = crate::gateway::KlingImageGenerationRequest {
+        if references.len() > 1 {
+            return Err(GenerationsError::InvalidInput(format!(
+                "kling image generation accepts one reference image, got {}; \
+                 choose a model or vendor that supports multi-reference image editing",
+                references.len()
+            )));
+        }
+        let request = cloudrouter_open_sdk::models::KlingImageGenerationRequest {
             model_name: (!inputs.model.is_empty()).then(|| inputs.model.clone()),
             prompt: inputs.prompt.clone(),
-            image: (references.len() == 1).then(|| references[0].to_string()),
-            image_reference_list: (references.len() > 1).then(|| {
-                references
-                    .iter()
-                    .map(|url| serde_json::json!({ "url": url }))
-                    .collect()
-            }),
+            image: references.first().map(|value| (*value).to_string()),
             aspect_ratio: inputs.aspect_ratio.clone(),
             callback_url: None,
+            ..Default::default()
         };
         let task = adapter
             .gateway
@@ -845,10 +848,6 @@ mod tests {
             request.image.as_deref(),
             Some("https://cdn.example/ref.png")
         );
-        assert!(
-            request.image_reference_list.is_none(),
-            "single reference stays on image"
-        );
         assert_eq!(request.aspect_ratio.as_deref(), Some("1:1"));
         assert_eq!(outcome.record.status, GenerationStatus::Running);
         assert_eq!(
@@ -859,47 +858,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn kling_multi_reference_forwards_the_full_reference_list() {
+    async fn kling_multi_reference_is_rejected_honestly() {
         let gateway = Arc::new(ScriptedGateway::default());
-        *gateway.kling_image_create_task.lock().unwrap() =
-            Some(crate::gateway::ProviderImageGenerationTask {
-                task_id: Some("kling-task-2".to_string()),
-                ..crate::gateway::ProviderImageGenerationTask::default()
-            });
         let provider = ImageGenerationProviderAdapter::new(gateway.clone(), "openai");
 
+        // The Kling image contract accepts one reference (`image`); there is
+        // no multi-reference field. Sending the old `image_reference_list`
+        // extension was contract-invalid, so extra references must fail
+        // loudly instead of being silently dropped.
         let mut parameters = reference_parameters(serde_json::json!([
             { "url": "https://cdn.example/ref-1.png" },
             { "url": "https://cdn.example/ref-2.png" },
             { "url": "https://cdn.example/ref-3.png" }
         ]));
         parameters["vendor"] = serde_json::json!("kling");
-        provider
+        let error = provider
             .dispatch(
                 &sample_record("text_to_image"),
                 &command("kling/kling-v2-master", Some(parameters)),
                 &context(),
             )
             .await
-            .expect("kling dispatch succeeds");
-
-        let request = gateway
-            .last_kling_image_request
-            .lock()
-            .unwrap()
-            .clone()
-            .expect("kling request captured");
+            .expect_err("multiple references are not supported by the Kling image surface");
         assert!(
-            request.image.is_none(),
-            "multi-reference does not set the single image field"
+            error.to_string().contains("one reference image"),
+            "the rejection names the vendor limit: {error}"
         );
-        let list = request
-            .image_reference_list
-            .expect("multi-reference list is forwarded");
-        assert_eq!(list.len(), 3, "every reference is forwarded");
-        assert_eq!(
-            list[0].get("url").and_then(serde_json::Value::as_str),
-            Some("https://cdn.example/ref-1.png")
+        assert!(
+            gateway.last_kling_image_request.lock().unwrap().is_none(),
+            "no contract-invalid request reaches the vendor"
         );
     }
 

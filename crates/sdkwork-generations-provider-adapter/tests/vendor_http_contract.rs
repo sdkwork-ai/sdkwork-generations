@@ -1,0 +1,674 @@
+//! Vendor HTTP contract tests for the seven Playground generation types.
+//!
+//! The crate's unit tests drive a scripted `MediaSdkGateway` and assert the
+//! typed vendor requests. This suite closes the last gap: it runs the real
+//! `CloudRouterMediaGateway` (generated CloudRouter SDK + HTTP transport)
+//! against a local mock vendor server and asserts what actually crosses the
+//! wire — the vendor path, the vendor request parameters, and that the vendor
+//! response is parsed back into succeeded generation results.
+//!
+//! One case per creation type the Playground composer offers:
+//!   image         → POST /v1/images/generations                 (OpenAI)
+//!   video         → POST /kling/v1/videos/generations            (Kling)
+//!   digital human → POST /kling/v1/videos/avatar                 (Kling avatar)
+//!   motion        → POST /kling/v1/videos/motion-control         (Kling motion control)
+//!   music         → POST /minimax/v1/music_generation            (MiniMax)
+//!   voice         → POST /elevenlabs/v1/text-to-speech/{voice}   (ElevenLabs)
+//!   sfx           → POST /elevenlabs/v1/sound-generation         (ElevenLabs)
+//!
+//! No network, no credentials: every request is answered by the in-process
+//! mock server below.
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use sdkwork_generations_provider_adapter::{
+    CloudRouterMediaGateway, GatewaySettings, ImageGenerationProviderAdapter, MediaSdkGateway,
+    MusicGenerationProviderAdapter, SoundEffectGenerationProviderAdapter,
+    VideoGenerationProviderAdapter, VoiceGenerationProviderAdapter,
+};
+use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
+use sdkwork_intelligence_generations_service::domain::models::{
+    CreateGenerationCommandRequest, GenerationModality, GenerationRecord, GenerationStatus,
+};
+use sdkwork_intelligence_generations_service::ports::GenerationProvider;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+/// One HTTP request the mock vendor received, already split into wire parts.
+#[derive(Debug, Clone)]
+struct CapturedRequest {
+    method: String,
+    path: String,
+    headers: String,
+    body: serde_json::Value,
+}
+
+/// A local mock vendor that answers every request with `response_body`.
+struct MockVendor {
+    base_url: String,
+    requests: Arc<Mutex<Vec<CapturedRequest>>>,
+}
+
+impl MockVendor {
+    fn take(&self) -> CapturedRequest {
+        let mut requests = self.requests.lock().expect("mock vendor requests");
+        assert_eq!(
+            requests.len(),
+            1,
+            "one creation type must make exactly one vendor call, got {} requests",
+            requests.len()
+        );
+        requests.remove(0)
+    }
+}
+
+/// Start a local HTTP mock vendor answering each accepted connection with
+/// `response_body` as `application/json`.
+async fn start_mock_vendor(response_body: &'static str) -> MockVendor {
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind the mock vendor");
+    let addr: SocketAddr = listener.local_addr().expect("mock vendor address");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&requests);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let sink = Arc::clone(&sink);
+            tokio::spawn(async move {
+                let Some(captured) = read_request(&mut socket).await else {
+                    return;
+                };
+                sink.lock().expect("record the request").push(captured);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    response_body.len(),
+                    response_body,
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    MockVendor {
+        base_url: format!("http://{addr}"),
+        requests,
+    }
+}
+
+async fn read_request(socket: &mut tokio::net::TcpStream) -> Option<CapturedRequest> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        let read = socket.read(&mut chunk).await.ok()?;
+        if read == 0 {
+            return None;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            break position;
+        }
+    };
+    let head = String::from_utf8_lossy(&buffer[..header_end]).to_string();
+    let content_length = head
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.trim()
+                .eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())?
+        })
+        .unwrap_or(0);
+    let body_start = header_end + 4;
+    while buffer.len() < body_start + content_length {
+        let read = socket.read(&mut chunk).await.ok()?;
+        if read == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    }
+    let body_bytes = &buffer[body_start..(body_start + content_length).min(buffer.len())];
+    let body = if body_bytes.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(body_bytes).expect("mock vendor received a JSON body")
+    };
+    let mut request_line = head.lines().next().unwrap_or_default().split_whitespace();
+    Some(CapturedRequest {
+        method: request_line.next().unwrap_or_default().to_string(),
+        path: request_line.next().unwrap_or_default().to_string(),
+        headers: head.to_ascii_lowercase(),
+        body,
+    })
+}
+
+fn record(modality: GenerationModality, operation_type: &str) -> GenerationRecord {
+    GenerationRecord {
+        conversation_id: None,
+        id: "gen-http-1".to_string(),
+        tenant_id: "tenant-1".to_string(),
+        organization_id: None,
+        user_id: "user-1".to_string(),
+        modality,
+        operation_type: operation_type.to_string(),
+        source_provider: None,
+        source_job_id: None,
+        prompt_preview: Some("a vendor HTTP probe".to_string()),
+        status: GenerationStatus::Queued,
+        favorite: false,
+        result_count: 0,
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        updated_at: "2026-01-01T00:00:00Z".to_string(),
+    }
+}
+
+fn command(model: &str, parameters: serde_json::Value) -> CreateGenerationCommandRequest {
+    CreateGenerationCommandRequest {
+        tenant_id: "tenant-1".to_string(),
+        organization_id: None,
+        prompt: "a vendor HTTP probe".to_string(),
+        model: Some(model.to_string()),
+        input_asset_ids: None,
+        parameters: Some(parameters),
+        conversation_id: None,
+    }
+}
+
+fn context() -> GenerationsRequestContext {
+    GenerationsRequestContext::from_parts(
+        "tenant-1".to_string(),
+        "user-1".to_string(),
+        "trace-1".to_string(),
+    )
+}
+
+/// The gateway the production registry builds, pointed at `base_url`.
+fn gateway(base_url: &str) -> Arc<dyn MediaSdkGateway> {
+    Arc::new(
+        CloudRouterMediaGateway::new(&GatewaySettings {
+            base_url: base_url.to_string(),
+            api_key: Some("mock-vendor-api-key".to_string()),
+            auth_token: None,
+            access_token: None,
+        })
+        .expect("the explicit media gateway override must build a client"),
+    )
+}
+
+fn assert_service_identity(request: &CapturedRequest) {
+    assert!(
+        request.headers.contains("x-api-key: mock-vendor-api-key"),
+        "a caller-less dispatch authenticates with the declared service API key, headers: {}",
+        request.headers
+    );
+}
+
+// ---------------------------------------------------------------------------
+// image
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn image_generation_sends_the_vendor_image_request_and_parses_its_result() {
+    let vendor = start_mock_vendor(
+        r#"{"created":1,"data":[{"url":"https://cdn.example/vendor-image.png"}]}"#,
+    )
+    .await;
+    let provider = ImageGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Image, "text_to_image"),
+            &command(
+                "openai/gpt-image-2",
+                serde_json::json!({
+                    "vendor": "openai",
+                    "generationConfig": {
+                        "aspectRatio": "16:9",
+                        "resolution": "1K",
+                        "imageCount": 2,
+                        "size": "1344x768"
+                    }
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the image call");
+
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the vendor image url is parsed into a result");
+    assert_eq!(
+        snapshot.url.as_deref(),
+        Some("https://cdn.example/vendor-image.png")
+    );
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/v1/images/generations");
+    assert_service_identity(&request);
+    assert_eq!(
+        request.body["model"], "gpt-image-2",
+        "the vendor prefix is stripped"
+    );
+    assert_eq!(request.body["prompt"], "a vendor HTTP probe");
+    assert_eq!(request.body["n"], 2, "imageCount is the vendor's n");
+    assert_eq!(
+        request.body["size"], "1344x768",
+        "the explicit pixel size wins"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// video
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn video_generation_sends_the_kling_video_request_and_parses_its_task() {
+    let vendor = start_mock_vendor(
+        r#"{"task_id":"kling-task-1","status":"succeeded","videos":[{"url":"https://cdn.example/vendor-video.mp4"}]}"#,
+    )
+    .await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Video, "text_to_video"),
+            &command(
+                "kling/kling-v3",
+                serde_json::json!({
+                    "vendor": "kling",
+                    "generationConfig": {
+                        "aspectRatio": "16:9",
+                        "resolution": "720p",
+                        "durationSeconds": 5,
+                        "audio": true
+                    }
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the video call");
+
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(outcome.record.source_provider.as_deref(), Some("kling"));
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the vendor video url is parsed into a result");
+    assert_eq!(
+        snapshot.url.as_deref(),
+        Some("https://cdn.example/vendor-video.mp4")
+    );
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/kling/v1/videos/generations");
+    assert_service_identity(&request);
+    assert_eq!(request.body["model"], "kling-v3");
+    assert_eq!(request.body["prompt"], "a vendor HTTP probe");
+    assert_eq!(
+        request.body["duration"], 5,
+        "durationSeconds is the vendor's duration"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// digital human (avatar)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn digital_human_sends_the_kling_avatar_request_and_parses_its_task() {
+    let vendor = start_mock_vendor(
+        r#"{"task_id":"kling-avatar-1","status":"succeeded","videos":[{"url":"https://cdn.example/vendor-avatar.mp4"}]}"#,
+    )
+    .await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Video, "avatar_video"),
+            &command(
+                "kling/kling-ai-avatar-v2",
+                serde_json::json!({
+                    "vendor": "kling",
+                    "audioUrl": "https://cdn.example/driving.mp3",
+                    "voice": "voice-1",
+                    "referenceAssets": [
+                        { "url": "https://cdn.example/character.png", "kind": "image", "role": "reference_image" },
+                        { "url": "https://cdn.example/driving.mp3", "kind": "audio", "role": "reference_audio" }
+                    ]
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the avatar call");
+
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the vendor avatar video is parsed into a result");
+    assert_eq!(
+        snapshot.url.as_deref(),
+        Some("https://cdn.example/vendor-avatar.mp4")
+    );
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/kling/v1/videos/avatar");
+    assert_service_identity(&request);
+    assert_eq!(
+        request.body["human_image"], "https://cdn.example/character.png",
+        "the character reference image is the avatar's human_image"
+    );
+    assert_eq!(
+        request.body["audio_url"], "https://cdn.example/driving.mp3",
+        "the driving audio rides audio_url"
+    );
+    assert_eq!(request.body["model_name"], "kling-ai-avatar-v2");
+    assert_eq!(request.body["voice_mode"], "audio");
+}
+
+// ---------------------------------------------------------------------------
+// action / motion mimicry
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn motion_mimicry_sends_the_kling_motion_control_request_and_parses_its_task() {
+    let vendor = start_mock_vendor(
+        r#"{"task_id":"kling-motion-1","status":"succeeded","videos":[{"url":"https://cdn.example/vendor-motion.mp4"}]}"#,
+    )
+    .await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Video, "motion_mimicry"),
+            &command(
+                "kling/kling-v3",
+                serde_json::json!({
+                    "vendor": "kling",
+                    "referenceAssets": [
+                        { "url": "https://cdn.example/dancer.png", "kind": "image", "role": "first_frame" },
+                        { "url": "https://cdn.example/dance.mp4", "kind": "video", "role": "reference_video" }
+                    ]
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the motion-control call");
+
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the vendor motion video is parsed into a result");
+    assert_eq!(
+        snapshot.url.as_deref(),
+        Some("https://cdn.example/vendor-motion.mp4")
+    );
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/kling/v1/videos/motion-control");
+    assert_service_identity(&request);
+    assert_eq!(request.body["image"], "https://cdn.example/dancer.png");
+    assert_eq!(request.body["video"], "https://cdn.example/dance.mp4");
+    assert_eq!(request.body["model_name"], "kling-v3");
+}
+
+// ---------------------------------------------------------------------------
+// music
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn music_generation_sends_the_minimax_music_request_and_parses_its_audio() {
+    let vendor = start_mock_vendor(
+        r#"{"base_resp":{"status_code":0,"status_msg":"success"},"data":{"status":2,"audio":"https://cdn.example/vendor-song.wav","extra_info":{"music_duration":42.5}}}"#,
+    )
+    .await;
+    let provider = MusicGenerationProviderAdapter::new(gateway(&vendor.base_url), "suno");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Music, "lyrics_to_music"),
+            &command(
+                "minimax/music-3.0",
+                serde_json::json!({
+                    "vendor": "minimax",
+                    "lyrics": "[Verse]\nmoonlight",
+                    "audioFormat": "wav",
+                    "sampleRate": 44100,
+                    "isInstrumental": false
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the music call");
+
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(outcome.record.source_provider.as_deref(), Some("minimax"));
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the vendor audio url is parsed into a result");
+    assert_eq!(
+        snapshot.url.as_deref(),
+        Some("https://cdn.example/vendor-song.wav")
+    );
+    assert_eq!(snapshot.content_type.as_deref(), Some("audio/wav"));
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/minimax/v1/music_generation");
+    assert_service_identity(&request);
+    assert_eq!(request.body["model"], "music-3.0");
+    assert_eq!(request.body["lyrics"], "[Verse]\nmoonlight");
+    assert_eq!(request.body["output_format"], "url");
+    assert_eq!(request.body["audio_setting"]["sample_rate"], 44100);
+}
+
+// ---------------------------------------------------------------------------
+// voice
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn voice_generation_sends_the_elevenlabs_tts_request_and_parses_its_audio() {
+    let vendor = start_mock_vendor(
+        r#"{"audio_url":"https://cdn.example/vendor-speech.mp3","id":"tts-1","status":"succeeded"}"#,
+    )
+    .await;
+    let provider = VoiceGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Voice, "speech"),
+            &command(
+                "elevenlabs/eleven_flash_v2_5",
+                serde_json::json!({
+                    "vendor": "elevenlabs",
+                    "voice": "21m00Tcm4TlvDq8ikWAM",
+                    "stability": 0.4,
+                    "similarity": 0.8
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the speech call");
+
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the vendor speech url is parsed into a result");
+    assert_eq!(
+        snapshot.url.as_deref(),
+        Some("https://cdn.example/vendor-speech.mp3")
+    );
+    assert_eq!(snapshot.content_type.as_deref(), Some("audio/mpeg"));
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert!(
+        request
+            .path
+            .starts_with("/elevenlabs/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM"),
+        "the voice id is a path segment, got {}",
+        request.path
+    );
+    assert_service_identity(&request);
+    assert_eq!(request.body["text"], "a vendor HTTP probe");
+    assert_eq!(request.body["model_id"], "eleven_flash_v2_5");
+    assert_eq!(request.body["voice_settings"]["stability"], 0.4);
+    assert_eq!(request.body["voice_settings"]["similarity_boost"], 0.8);
+}
+
+// ---------------------------------------------------------------------------
+// sound effects
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn sound_effect_generation_sends_the_elevenlabs_sound_request_and_parses_its_audio() {
+    let vendor = start_mock_vendor(r#"{"audio_url":"https://cdn.example/vendor-sfx.mp3"}"#).await;
+    let provider =
+        SoundEffectGenerationProviderAdapter::new(gateway(&vendor.base_url), "elevenlabs");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Sfx, "sound_effects"),
+            &command(
+                "elevenlabs/eleven_text_to_sound_v2",
+                serde_json::json!({
+                    "vendor": "elevenlabs",
+                    "generationConfig": {
+                        "durationSeconds": 4,
+                        "loop": true,
+                        "promptInfluence": 0.6
+                    }
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the sound-effect call");
+
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the vendor sfx url is parsed into a result");
+    assert_eq!(
+        snapshot.url.as_deref(),
+        Some("https://cdn.example/vendor-sfx.mp3")
+    );
+    assert_eq!(snapshot.content_type.as_deref(), Some("audio/mpeg"));
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert!(
+        request.path.starts_with("/elevenlabs/v1/sound-generation"),
+        "got {}",
+        request.path
+    );
+    assert_service_identity(&request);
+    assert_eq!(request.body["text"], "a vendor HTTP probe");
+    assert_eq!(request.body["model_id"], "eleven_text_to_sound_v2");
+    assert_eq!(request.body["duration_seconds"], 4.0);
+    assert_eq!(request.body["loop"], true);
+    assert_eq!(request.body["prompt_influence"], 0.6);
+}
+
+// ---------------------------------------------------------------------------
+// Kling image (the contract wraps the task record in a `data` envelope)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn kling_image_generation_unwraps_the_wrapped_task_envelope() {
+    let vendor = start_mock_vendor(
+        r#"{"code":0,"message":"","request_id":"req-1","data":{"task_id":"kling-image-task-1","task_status":"succeed","task_status_msg":"","task_result":{"images":[{"index":0,"url":"https://cdn.example/vendor-kling-image.png"}]}}}"#,
+    )
+    .await;
+    let provider = ImageGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Image, "text_to_image"),
+            &command(
+                "kling/kling-image-3.0",
+                serde_json::json!({
+                    "vendor": "kling",
+                    "generationConfig": { "aspectRatio": "1:1" }
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the Kling image call");
+
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the wrapped Kling task images are parsed into a result");
+    assert_eq!(
+        snapshot.url.as_deref(),
+        Some("https://cdn.example/vendor-kling-image.png")
+    );
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/kling/v1/images/generations");
+    assert_service_identity(&request);
+    assert_eq!(request.body["model_name"], "kling-image-3.0");
+    assert_eq!(request.body["prompt"], "a vendor HTTP probe");
+    assert_eq!(request.body["aspect_ratio"], "1:1");
+    assert!(
+        request.body.get("image_reference_list").is_none(),
+        "the vendor contract has no multi-reference field: {}",
+        request.body
+    );
+}
+
+#[tokio::test]
+async fn kling_image_retrieve_reads_the_wrapped_query_envelope() {
+    let vendor = start_mock_vendor(
+        r#"{"code":0,"message":"","request_id":"req-2","data":{"task_id":"kling-image-task-1","task_status":"succeed","task_status_msg":"","task_result":{"images":[{"index":0,"url":"https://cdn.example/vendor-kling-image-2.png"}]}}}"#,
+    )
+    .await;
+    let provider = ImageGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let mut record = record(GenerationModality::Image, "text_to_image");
+    record.source_provider = Some("kling".to_string());
+    record.source_job_id = Some("kling-image-task-1".to_string());
+
+    let outcome = provider
+        .retrieve(&record, &context())
+        .await
+        .expect("the mock vendor answered the Kling image query")
+        .expect("the query produces an outcome");
+
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the queried Kling task images are parsed into a result");
+    assert_eq!(
+        snapshot.url.as_deref(),
+        Some("https://cdn.example/vendor-kling-image-2.png")
+    );
+
+    let request = vendor.take();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path, "/kling/v1/tasks/kling-image-task-1");
+    assert_service_identity(&request);
+}

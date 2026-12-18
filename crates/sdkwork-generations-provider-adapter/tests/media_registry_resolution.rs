@@ -51,6 +51,11 @@ fn media_gateway_follows_the_registry_target_and_online_failover() {
     // whatever the invoking shell happens to export.
     std::env::set_var("SDKWORK_GENERATIONS_DEPLOYMENT_PROFILE", "cloud");
     std::env::remove_var("SDKWORK_DEPLOYMENT_PROFILE");
+    // The registry is the production path only when no explicit per-surface
+    // override is configured (§5.2 precedence: explicit > registry > authored).
+    // Clear the authored topology tier and pass an empty override so this test
+    // still exercises the registry lookup and its online failover.
+    std::env::remove_var("SDKWORK_GENERATIONS_PLATFORM_API_GATEWAY_HTTP_URL");
 
     let registry = Arc::new(SwitchableRegistry {
         second: AtomicBool::new(false),
@@ -61,7 +66,7 @@ fn media_gateway_follows_the_registry_target_and_online_failover() {
     );
 
     let gateway = CloudRouterMediaGateway::new(&GatewaySettings {
-        base_url: "https://fallback.example.com".to_owned(),
+        base_url: String::new(),
         api_key: None,
         auth_token: None,
         access_token: None,

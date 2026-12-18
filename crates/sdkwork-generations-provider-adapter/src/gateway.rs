@@ -11,17 +11,18 @@ use async_trait::async_trait;
 use cloudrouter_open_sdk::models::{
     ElevenLabsSoundGenerationRequest, ElevenLabsSoundGenerationResponse,
     ElevenLabsTextToSpeechRequest, ElevenLabsTextToSpeechResponse, KlingAvatarCreateRequest,
-    KlingMotionControlRequest, KlingVideoGenerationRequest, KlingVideoGenerationTask,
-    MiniMaxMusicGenerationRequest, MiniMaxMusicGenerationResponse, OpenAiAudioTranscription,
-    OpenAiAudioTranscriptionRequest, OpenAiAudioTranslation, OpenAiAudioTranslationRequest,
-    OpenAiImageEditRequest, OpenAiImageGenerationRequest, OpenAiImageList,
-    OpenAiSpeechCreateRequest, OpenAiVideo, OpenAiVideoCreateRequest, OpenAiVideoExtendRequest,
-    ProviderGeneratedMedia, ProviderTaskError, SunoMusicGenerationRequest,
-    SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse, ViduImageGenerationTask,
-    ViduImageToVideoRequest, ViduReferenceToImageRequest, ViduReferenceToVideoRequest,
-    ViduStartEndToVideoRequest, ViduTaskCreationsResponse, ViduTemplateRequest, ViduTemplateTask,
-    ViduTextToVideoRequest, ViduVideoGenerationTask, VolcengineContentGenerationTask,
-    VolcengineContentGenerationTaskCreateRequest, VolcengineContentGenerationTaskCreateResponse,
+    KlingImageGenerationRequest, KlingImageGenerationTask, KlingMotionControlRequest,
+    KlingVideoGenerationRequest, KlingVideoGenerationTask, MiniMaxMusicGenerationRequest,
+    MiniMaxMusicGenerationResponse, OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest,
+    OpenAiAudioTranslation, OpenAiAudioTranslationRequest, OpenAiImageEditRequest,
+    OpenAiImageGenerationRequest, OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo,
+    OpenAiVideoCreateRequest, OpenAiVideoExtendRequest, ProviderGeneratedMedia, ProviderTaskError,
+    SunoMusicGenerationRequest, SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse,
+    ViduImageGenerationTask, ViduImageToVideoRequest, ViduReferenceToImageRequest,
+    ViduReferenceToVideoRequest, ViduStartEndToVideoRequest, ViduTaskCreationsResponse,
+    ViduTemplateRequest, ViduTemplateTask, ViduTextToVideoRequest, ViduVideoGenerationTask,
+    VolcengineContentGenerationTask, VolcengineContentGenerationTaskCreateRequest,
+    VolcengineContentGenerationTaskCreateResponse,
 };
 use cloudrouter_open_sdk::{SdkworkAiClient, SdkworkError};
 use sdkwork_utils_rust::caller_identity::CallerCredentials;
@@ -878,29 +879,26 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         &self,
         body: &KlingImageGenerationRequest,
     ) -> Result<ProviderImageGenerationTask, SdkworkError> {
-        // Vendor-native faces live under their own namespace (`/kling/...`),
-        // matching the open-api contract exactly; `ai_path` would prepend the
-        // OpenAI `/v1` prefix and land the call on the wrong pipeline face.
-        self.client()?
-            .http_client()
-            .post(
-                "/kling/v1/images/generations",
-                Some(body),
-                None,
-                None,
-                Some("application/json"),
-            )
-            .await
+        // The generated SDK owns the Kling image surface
+        // (`POST /kling/v1/images/generations`). It answers the contract's
+        // wrapped task envelope `{ code, data: { task_id, task_status,
+        // task_result } }`; the raw HTTP call previously returned that envelope
+        // as a flat `ProviderImageGenerationTask`, so `task_id`/`images` were
+        // always missing and every Kling image command failed.
+        let task = self
+            .client()?
+            .images_kling()
+            .create_v1_images_generation(body)
+            .await?;
+        Ok(provider_image_task_from_kling(task))
     }
 
     async fn kling_retrieve_image_generation(
         &self,
         task_id: &str,
     ) -> Result<ProviderImageGenerationTask, SdkworkError> {
-        self.client()?
-            .http_client()
-            .get(&format!("/kling/v1/tasks/{task_id}"), None, None)
-            .await
+        let task = self.client()?.images_kling().list_v1_tasks(task_id).await?;
+        Ok(provider_image_task_from_kling(task))
     }
 
     async fn volcengine_create_image_generation(
@@ -1472,22 +1470,6 @@ fn encode_path_segment(value: &str) -> String {
     encoded
 }
 
-/// Kling image generation request (native Kling open API shape).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct KlingImageGenerationRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_name: Option<String>,
-    pub prompt: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_reference_list: Option<Vec<serde_json::Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub aspect_ratio: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub callback_url: Option<String>,
-}
-
 /// Canonical provider image task envelope returned by the gateway for
 /// task-based image vendors (Kling). Mirrors the nano-banana task schema.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1508,6 +1490,51 @@ pub struct ProviderImageGenerationTask {
     pub images: Option<Vec<ProviderGeneratedMedia>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ProviderTaskError>,
+}
+
+/// Unwraps the contract's Kling image task envelope into the provider's
+/// canonical task shape.
+///
+/// The Kling image create/query endpoints answer
+/// `{ code, message, request_id, data: { task_id, task_status, task_result:
+/// { images: [{ url }] } } }` — unlike Kling's video endpoints, which answer a
+/// flat task record. The adapter polls `data.task_status` and reads result URLs
+/// from `data.task_result.images`, so reading the wrapper as a flat task loses
+/// both and fails the command.
+fn provider_image_task_from_kling(task: KlingImageGenerationTask) -> ProviderImageGenerationTask {
+    let data = task.data.unwrap_or_default();
+    let images = data
+        .task_result
+        .and_then(|result| result.images)
+        .map(|items| {
+            items
+                .into_iter()
+                .filter_map(|item| {
+                    let url = item.url.filter(|value| !value.trim().is_empty())?;
+                    Some(ProviderGeneratedMedia {
+                        url: Some(url),
+                        ..ProviderGeneratedMedia::default()
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+    let failed = data
+        .task_status
+        .as_deref()
+        .is_some_and(|status| status.eq_ignore_ascii_case("failed"))
+        || task.code.is_some_and(|code| code != 0);
+    let error = failed.then(|| ProviderTaskError {
+        code: task.code.map(|code| code.to_string()),
+        message: data.task_status_msg.or(task.message),
+        r#type: None,
+    });
+    ProviderImageGenerationTask {
+        task_id: data.task_id,
+        status: data.task_status,
+        images,
+        error,
+        ..ProviderImageGenerationTask::default()
+    }
 }
 
 /// Volcengine Ark image generation request (OpenAI-compatible shape).
