@@ -167,7 +167,7 @@ pub struct ListGenerationsQuery {
     #[serde(rename = "operation_type")]
     pub operation_type: Option<String>,
     pub q: Option<String>,
-    #[serde(rename = "conversationId")]
+    #[serde(rename = "conversation_id")]
     pub conversation_id: Option<String>,
 }
 
@@ -232,173 +232,63 @@ async fn estimate_generation_pricing(
     }
 }
 
-/// POST /app/v3/api/generations/images/text_to_image
+macro_rules! api_create {
+    ($name:ident, $operation:literal, $modality:ident) => {
+        async fn $name(
+            State(state): State<GenerationsServiceState>,
+            Extension(extension): Extension<GenerationsRequestContext>,
+            headers: axum::http::HeaderMap,
+            axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
+        ) -> axum::Json<Value> {
+            create_api(state, extension, headers, body, $operation, crate::domain::models::GenerationModality::$modality).await
+        }
+    };
+}
+
 async fn create_text_to_image(
     State(state): State<GenerationsServiceState>,
     Extension(extension): Extension<GenerationsRequestContext>,
+    headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
+) -> axum::Json<Value> { create_api(state, extension, headers, body, "text_to_image", crate::domain::models::GenerationModality::Image).await }
+api_create!(create_image_edit, "image_edit", Image);
+api_create!(create_text_to_video, "text_to_video", Video);
+api_create!(create_image_to_video, "image_to_video", Video);
+api_create!(create_video_extend, "video_extend", Video);
+api_create!(create_avatar_video, "avatar_video", Video);
+api_create!(create_motion_mimicry, "motion_mimicry", Video);
+api_create!(create_text_to_music, "text_to_music", Music);
+api_create!(create_lyrics_to_music, "lyrics_to_music", Music);
+api_create!(create_sound_effects, "sound_effects", Sfx);
+api_create!(create_speech, "speech", Voice);
+api_create!(create_transcription, "transcription", Voice);
+api_create!(create_translation, "translation", Voice);
+
+async fn create_api(
+    state: GenerationsServiceState,
+    extension: GenerationsRequestContext,
+    headers: axum::http::HeaderMap,
+    body: CreateGenerationCommandRequest,
+    operation: &str,
+    modality: crate::domain::models::GenerationModality,
 ) -> axum::Json<Value> {
+    let key = match require_idempotency_key(&headers) {
+        Ok(key) => key,
+        Err(error) => return failure(&error),
+    };
     let context = context_from_extension(&extension);
-    match GenerationsService::create_text_to_image(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
+    match GenerationsService::create_generation_for_key(&state, &context, modality, operation, &body, Some(key)).await {
+        Ok(resp) => success(serde_json::json!({ "item": resp })),
         Err(error) => failure(&error),
     }
 }
 
-/// POST /app/v3/api/generations/images/image_edit
-async fn create_image_edit(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_image_edit(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
-}
-
-/// POST /app/v3/api/generations/videos/text_to_video
-async fn create_text_to_video(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_text_to_video(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
-}
-
-/// POST /app/v3/api/generations/videos/image_to_video
-async fn create_image_to_video(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_image_to_video(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
-}
-
-/// POST /app/v3/api/generations/videos/video_extend
-async fn create_video_extend(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_video_extend(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
-}
-
-/// POST /app/v3/api/generations/videos/avatar
-async fn create_avatar_video(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_avatar_video(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
-}
-
-/// POST /app/v3/api/generations/videos/motion_mimicry
-async fn create_motion_mimicry(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_motion_mimicry(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
-}
-
-/// POST /app/v3/api/generations/music/text_to_music
-async fn create_text_to_music(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_text_to_music(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
-}
-
-/// POST /app/v3/api/generations/music/lyrics_to_music
-async fn create_lyrics_to_music(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_lyrics_to_music(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
-}
-
-/// POST /app/v3/api/generations/sound_effects
-async fn create_sound_effects(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_sound_effects(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
-}
-
-/// POST /app/v3/api/generations/voice/speech
-async fn create_speech(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_speech(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
-}
-
-/// POST /app/v3/api/generations/voice/transcription
-async fn create_transcription(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_transcription(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
-}
-
-/// POST /app/v3/api/generations/voice/translation
-async fn create_translation(
-    State(state): State<GenerationsServiceState>,
-    Extension(extension): Extension<GenerationsRequestContext>,
-    axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> {
-    let context = context_from_extension(&extension);
-    match GenerationsService::create_translation(&state, &context, &body).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp.generation })),
-        Err(error) => failure(&error),
-    }
+/// Every POST mutation declares a required protocol Idempotency-Key. Enforce
+/// the same bound at the HTTP edge for management actions as for creates.
+fn require_idempotency_key(headers: &axum::http::HeaderMap) -> Result<&str, GenerationsError> {
+    headers.get("idempotency-key").and_then(|value| value.to_str().ok()).map(str::trim)
+        .filter(|value| !value.is_empty() && value.chars().count() <= 128)
+        .ok_or_else(|| GenerationsError::InvalidInput("a non-empty Idempotency-Key of at most 128 characters is required".into()))
 }
 
 /// GET /app/v3/api/generations/{generationId}
@@ -463,14 +353,17 @@ async fn cancel_generation(
     State(state): State<GenerationsServiceState>,
     Extension(extension): Extension<GenerationsRequestContext>,
     Path(generation_id): Path<String>,
+    headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<GenerationActionRequest>,
 ) -> axum::Json<Value> {
+    let key = match require_idempotency_key(&headers) { Ok(key) => key, Err(error) => return failure(&error) };
     let context = context_from_extension(&extension);
-    match GenerationsService::cancel_generation(
+    match GenerationsService::cancel_generation_for_key(
         &state,
         &context,
         &generation_id,
         body.reason.as_deref(),
+        Some(key),
     )
     .await
     {
@@ -484,14 +377,17 @@ async fn retry_generation(
     State(state): State<GenerationsServiceState>,
     Extension(extension): Extension<GenerationsRequestContext>,
     Path(generation_id): Path<String>,
+    headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<GenerationActionRequest>,
 ) -> axum::Json<Value> {
+    let key = match require_idempotency_key(&headers) { Ok(key) => key, Err(error) => return failure(&error) };
     let context = context_from_extension(&extension);
-    match GenerationsService::retry_generation(
+    match GenerationsService::retry_generation_for_key(
         &state,
         &context,
         &generation_id,
         body.reason.as_deref(),
+        Some(key),
     )
     .await
     {
@@ -505,10 +401,12 @@ async fn favorite_generation(
     State(state): State<GenerationsServiceState>,
     Extension(extension): Extension<GenerationsRequestContext>,
     Path(generation_id): Path<String>,
+    headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<FavoriteGenerationRequest>,
 ) -> axum::Json<Value> {
+    let key = match require_idempotency_key(&headers) { Ok(key) => key, Err(error) => return failure(&error) };
     let context = context_from_extension(&extension);
-    match GenerationsService::favorite_generation(&state, &context, &generation_id, &body).await {
+    match GenerationsService::favorite_generation_for_key(&state, &context, &generation_id, &body, Some(key)).await {
         Ok(record) => success(serde_json::json!({ "item": record })),
         Err(error) => failure(&error),
     }
@@ -519,13 +417,32 @@ async fn save_to_assets(
     State(state): State<GenerationsServiceState>,
     Extension(extension): Extension<GenerationsRequestContext>,
     Path((generation_id, result_id)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<SaveGenerationResultToAssetsRequest>,
 ) -> axum::Json<Value> {
+    let key = match require_idempotency_key(&headers) { Ok(key) => key, Err(error) => return failure(&error) };
     let context = context_from_extension(&extension);
-    match GenerationsService::save_to_assets(&state, &context, &generation_id, &result_id, &body)
+    match GenerationsService::save_to_assets_for_key(&state, &context, &generation_id, &result_id, &body, Some(key))
         .await
     {
         Ok(result) => success(serde_json::json!({ "item": result })),
         Err(error) => failure(&error),
+    }
+}
+
+#[cfg(test)]
+mod idempotency_header_tests {
+    use super::require_idempotency_key;
+
+    #[test]
+    fn requires_a_non_empty_bounded_idempotency_key() {
+        let mut headers = axum::http::HeaderMap::new();
+        assert!(require_idempotency_key(&headers).is_err());
+        headers.insert("idempotency-key", "   ".parse().unwrap());
+        assert!(require_idempotency_key(&headers).is_err());
+        headers.insert("idempotency-key", "x".repeat(129).parse().unwrap());
+        assert!(require_idempotency_key(&headers).is_err());
+        headers.insert("idempotency-key", "  key-1  ".parse().unwrap());
+        assert_eq!(require_idempotency_key(&headers).unwrap(), "key-1");
     }
 }

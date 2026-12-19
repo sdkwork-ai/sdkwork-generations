@@ -1,7 +1,9 @@
 import { appApiPath } from './paths';
-import type { ApiRequestOptions, HttpClient } from '../http/client';
+import type { HttpClient } from '../http/client';
+import type { QueryParams, RetryConfig } from '@sdkwork/sdk-common';
+type ApiRequestOptions = { signal?: AbortSignal; timeout?: number; retry?: Partial<RetryConfig>; };
 
-import type { CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationActionRequest, GenerationCommandResponse, GenerationModality, GenerationPricingEstimate, GenerationPricingEstimateRequest, GenerationRecord, GenerationResult, GenerationStatus, GenerationTimelineEvent, SaveGenerationResultToAssetsRequest } from '../types';
+import type { CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationActionRequest, GenerationModality, GenerationPricingEstimate, GenerationPricingEstimateRequest, GenerationRecord, GenerationResult, GenerationStatus, GenerationTimelineEvent, SaveGenerationResultToAssetsRequest } from '../types';
 
 
 export class GenerationsPricingApi {
@@ -14,7 +16,7 @@ export class GenerationsPricingApi {
 
 /** Estimate generation credits. */
   async estimate(body: GenerationPricingEstimateRequest, requestOptions?: ApiRequestOptions): Promise<GenerationPricingEstimate> {
-    return this.client.request<GenerationPricingEstimate>(appApiPath(`/generations/pricing/estimate`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationPricingEstimate>(appApiPath(`/generations/pricing/estimate`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
   }
 }
 
@@ -72,7 +74,7 @@ async saveToAssets(generationId: string, resultId: string, body: SaveGenerationR
       },
       {}
     );
-    return this.client.request<GenerationResult>(appApiPath(`/generations/${serializePathParameter(generationId, { name: 'generationId', style: 'simple', explode: false })}/results/${serializePathParameter(resultId, { name: 'resultId', style: 'simple', explode: false })}/save_to_assets`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationResult>(appApiPath(`/generations/${serializePathParameter(generationId, { name: 'generationId', style: 'simple', explode: false })}/results/${serializePathParameter(resultId, { name: 'resultId', style: 'simple', explode: false })}/save_to_assets`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 }
 
@@ -96,34 +98,34 @@ export class GenerationsVoiceApi {
   }
 
 
-async speech(body: CreateGenerationCommandRequest, params: GenerationsVoiceSpeechParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async speech(body: CreateGenerationCommandRequest, params: GenerationsVoiceSpeechParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/voice/speech`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/voice/speech`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 
-async transcription(body: CreateGenerationCommandRequest, params: GenerationsVoiceTranscriptionParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async transcription(body: CreateGenerationCommandRequest, params: GenerationsVoiceTranscriptionParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/voice/transcription`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/voice/transcription`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 
-async translation(body: CreateGenerationCommandRequest, params: GenerationsVoiceTranslationParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async translation(body: CreateGenerationCommandRequest, params: GenerationsVoiceTranslationParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/voice/translation`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/voice/translation`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 }
 
@@ -139,14 +141,14 @@ export class GenerationsSoundEffectsApi {
   }
 
 
-async create(body: CreateGenerationCommandRequest, params: GenerationsSoundEffectsCreateParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async create(body: CreateGenerationCommandRequest, params: GenerationsSoundEffectsCreateParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/sound_effects`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/sound_effects`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 }
 
@@ -166,24 +168,24 @@ export class GenerationsMusicApi {
   }
 
 
-async textToMusic(body: CreateGenerationCommandRequest, params: GenerationsMusicTextToMusicParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async textToMusic(body: CreateGenerationCommandRequest, params: GenerationsMusicTextToMusicParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/music/text_to_music`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/music/text_to_music`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 
-async lyricsToMusic(body: CreateGenerationCommandRequest, params: GenerationsMusicLyricsToMusicParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async lyricsToMusic(body: CreateGenerationCommandRequest, params: GenerationsMusicLyricsToMusicParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/music/lyrics_to_music`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/music/lyrics_to_music`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 }
 
@@ -215,54 +217,54 @@ export class GenerationsVideosApi {
   }
 
 
-async textToVideo(body: CreateGenerationCommandRequest, params: GenerationsVideosTextToVideoParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async textToVideo(body: CreateGenerationCommandRequest, params: GenerationsVideosTextToVideoParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/videos/text_to_video`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/videos/text_to_video`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 
-async imageToVideo(body: CreateGenerationCommandRequest, params: GenerationsVideosImageToVideoParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async imageToVideo(body: CreateGenerationCommandRequest, params: GenerationsVideosImageToVideoParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/videos/image_to_video`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/videos/image_to_video`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 
-async videoExtend(body: CreateGenerationCommandRequest, params: GenerationsVideosVideoExtendParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async videoExtend(body: CreateGenerationCommandRequest, params: GenerationsVideosVideoExtendParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/videos/video_extend`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/videos/video_extend`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 
-async avatar(body: CreateGenerationCommandRequest, params: GenerationsVideosAvatarParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async avatar(body: CreateGenerationCommandRequest, params: GenerationsVideosAvatarParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/videos/avatar`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/videos/avatar`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 
-async motionMimicry(body: CreateGenerationCommandRequest, params: GenerationsVideosMotionMimicryParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async motionMimicry(body: CreateGenerationCommandRequest, params: GenerationsVideosMotionMimicryParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/videos/motion_mimicry`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/videos/motion_mimicry`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 }
 
@@ -282,24 +284,24 @@ export class GenerationsImagesApi {
   }
 
 
-async textToImage(body: CreateGenerationCommandRequest, params: GenerationsImagesTextToImageParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async textToImage(body: CreateGenerationCommandRequest, params: GenerationsImagesTextToImageParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/images/text_to_image`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/images/text_to_image`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 
-async imageEdit(body: CreateGenerationCommandRequest, params: GenerationsImagesImageEditParams, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async imageEdit(body: CreateGenerationCommandRequest, params: GenerationsImagesImageEditParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/images/image_edit`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/images/image_edit`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 }
 
@@ -357,7 +359,7 @@ async list(params?: GenerationsListParams, requestOptions?: ApiRequestOptions): 
       { name: 'modality', value: params?.modality, style: 'form', explode: true, allowReserved: false },
       { name: 'operation_type', value: params?.operationType, style: 'form', explode: true, allowReserved: false },
       { name: 'q', value: params?.q, style: 'form', explode: true, allowReserved: false },
-      { name: 'conversationId', value: params?.conversationId, style: 'form', explode: true, allowReserved: false },
+        { name: 'conversation_id', value: params?.conversationId, style: 'form', explode: true, allowReserved: false },
     ]);
     return this.client.request<{ items: GenerationRecord[]; pageInfo: { mode: 'cursor'; nextCursor?: string | null; hasMore: boolean; }; }>(appendQueryString(appApiPath(`/generations`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
   }
@@ -376,14 +378,14 @@ async cancel(generationId: string, params: GenerationsCancelParams, body?: Gener
     return this.client.request<GenerationRecord>(appApiPath(`/generations/${serializePathParameter(generationId, { name: 'generationId', style: 'simple', explode: false })}/cancel`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(body !== undefined ? { body, contentType: 'application/json' } : {}), ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 
-async retry(generationId: string, params: GenerationsRetryParams, body?: GenerationActionRequest, requestOptions?: ApiRequestOptions): Promise<GenerationCommandResponse> {
+async retry(generationId: string, params: GenerationsRetryParams, body?: GenerationActionRequest, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
     const requestHeaders = buildRequestHeaders(
       {
         'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
       },
       {}
     );
-    return this.client.request<GenerationCommandResponse>(appApiPath(`/generations/${serializePathParameter(generationId, { name: 'generationId', style: 'simple', explode: false })}/retry`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(body !== undefined ? { body, contentType: 'application/json' } : {}), ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/${serializePathParameter(generationId, { name: 'generationId', style: 'simple', explode: false })}/retry`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(body !== undefined ? { body, contentType: 'application/json' } : {}), ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 
 async favorite(generationId: string, body: FavoriteGenerationRequest, params: GenerationsFavoriteParams, requestOptions?: ApiRequestOptions): Promise<GenerationRecord> {
@@ -393,7 +395,7 @@ async favorite(generationId: string, body: FavoriteGenerationRequest, params: Ge
       },
       {}
     );
-    return this.client.request<GenerationRecord>(appApiPath(`/generations/${serializePathParameter(generationId, { name: 'generationId', style: 'simple', explode: false })}/favorite`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+    return this.client.request<GenerationRecord>(appApiPath(`/generations/${serializePathParameter(generationId, { name: 'generationId', style: 'simple', explode: false })}/favorite`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 }
 

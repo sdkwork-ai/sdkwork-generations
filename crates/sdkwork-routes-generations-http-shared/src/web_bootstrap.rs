@@ -148,6 +148,7 @@ fn generations_request_context_from_web_request(
             organization_id: principal.organization_id().map(str::to_string),
             user_id: principal.user_id().to_string(),
             trace_id: context.trace_id.as_deref().unwrap_or_default().to_string(),
+            idempotency_key: None,
             caller: sdkwork_web_core::CallerCredentials::default(),
         },
     })

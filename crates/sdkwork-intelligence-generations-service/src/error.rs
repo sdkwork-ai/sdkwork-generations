@@ -47,6 +47,10 @@ pub enum GenerationsError {
     #[error("generation delivery policy resolution is not configured on this deployment")]
     DeliveryNotConfigured,
 
+    /// The backend-operations repository is not wired on this deployment.
+    #[error("generation operations repository is not configured on this deployment")]
+    AdminNotConfigured,
+
     /// The storage center rejected or failed a delivery-policy resolution.
     #[error("delivery policy error: {0}")]
     Delivery(String),
@@ -71,6 +75,7 @@ impl GenerationsError {
             Self::Pricing(_) => 503,
             Self::DeliveryNotConfigured => 501,
             Self::Delivery(_) => 503,
+            Self::AdminNotConfigured => 501,
             Self::Internal(_) => 500,
         }
     }
@@ -89,6 +94,7 @@ impl GenerationsError {
             Self::Pricing(_) => 50301,
             Self::DeliveryNotConfigured => 50102,
             Self::Delivery(_) => 50302,
+            Self::AdminNotConfigured => 50103,
             Self::Internal(_) => 50001,
         }
     }

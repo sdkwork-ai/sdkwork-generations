@@ -87,7 +87,7 @@
             }
           },
           {
-            "name": "conversationId",
+            "name": "conversation_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -263,7 +263,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -376,7 +376,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -489,7 +489,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -602,7 +602,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -715,7 +715,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -828,7 +828,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -941,7 +941,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1054,7 +1054,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1167,7 +1167,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1280,7 +1280,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1393,7 +1393,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1506,7 +1506,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1619,7 +1619,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -2121,7 +2121,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -2587,7 +2587,7 @@
                       ],
                       "properties": {
                         "item": {
-                          "$ref": "#/components/schemas/GenerationCommandResponse"
+                          "$ref": "#/components/schemas/GenerationRecord"
                         }
                       }
                     }
@@ -3279,7 +3279,7 @@
               "text_to_video",
               "image_to_video",
               "video_extend",
-              "avatar",
+              "avatar_video",
               "motion_mimicry",
               "text_to_music",
               "lyrics_to_music",

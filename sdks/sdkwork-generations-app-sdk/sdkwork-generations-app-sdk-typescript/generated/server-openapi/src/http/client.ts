@@ -15,7 +15,7 @@ export type HttpRequestOptions = RequestOptions & {
   sdkworkUnwrapKind?: SdkworkV3UnwrapKind;
 };
 
-export type ApiRequestOptions = Pick<HttpRequestOptions, 'signal' | 'timeout'>;
+export type ApiRequestOptions = Pick<HttpRequestOptions, 'signal' | 'timeout' | 'retry'>;
 
 export class HttpClient extends BaseHttpClient {
   private static readonly ACCESS_TOKEN_HEADER: string = 'Access-Token';
@@ -475,7 +475,7 @@ export class HttpClient extends BaseHttpClient {
       // Per-request retry overrides (e.g. disabling 5xx retries for
       // idempotent-terminal operations like turn execution) flow through
       // options.retry; the default keeps maxRetries: 3.
-      { maxRetries: 3, ...options.retry }
+      { maxRetries: 3, ...(options.retry ?? {}) }
     );
     return this.unwrapSdkworkV3Payload<T>(payload, sdkworkUnwrapKind);
   }

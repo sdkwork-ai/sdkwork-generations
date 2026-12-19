@@ -226,7 +226,9 @@ export async function createAndWait({ operationId, body, idempotencyKey, poll })
     idempotencyKey,
   })
   if (created.status !== 'ok') return created
-  const generationId = created.result?.generation?.id
+  const result = created.result
+  const record = isObject(result?.generation) ? result.generation : isObject(result?.item) ? result.item : result
+  const generationId = record?.id
   if (typeof generationId !== 'string' || generationId === '') {
     return localError('failed', 'generation.invalid_create_response', 'The generation create response did not include a generation id.')
   }

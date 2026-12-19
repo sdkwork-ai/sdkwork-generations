@@ -14,8 +14,8 @@ use serde_json::Value;
 
 use crate::dto::{
     GenerateAvatarVideoInput, GenerateImageInput, GenerateMotionMimicryInput, GenerateMusicInput,
-    GenerateVideoInput, GenerationRetrieveInput, GenerationsMcpToolError, SynthesizeSpeechInput,
-    TranscribeAudioInput, TranslateAudioInput,
+    GenerateSoundEffectInput, GenerateVideoExtendInput, GenerateVideoInput, GenerationRetrieveInput,
+    GenerationsMcpToolError, SynthesizeSpeechInput, TranscribeAudioInput, TranslateAudioInput,
 };
 use crate::port::GenerationsMcpPort;
 use crate::{generation_payload, modality_or_image, tool_error};
@@ -209,6 +209,34 @@ impl GenerationsMcpService {
     }
 
     #[tool(
+        name = "generation.video.extend",
+        description = "Extend an existing video clip from supplied source video URLs."
+    )]
+    async fn video_extend(
+        &self,
+        Parameters(input): Parameters<GenerateVideoExtendInput>,
+    ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
+        let parameters = crate::video_extend_parameters(&input);
+        let command = crate::create_command(
+            &tenant_id(),
+            &input.prompt,
+            input.model.as_deref(),
+            parameters,
+            None,
+        );
+        let record = self
+            .port
+            .create_generation(modality_or_image("video"), "video_extend", &command)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        let results = self
+            .results(&record.id)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        Ok(Json(generation_payload(&record, &results)))
+    }
+
+    #[tool(
         name = "generation.video.avatar",
         description = "Generate a digital-human (lip-sync) video from a character image plus driving audio (audioUrl) or driving text (prompt)."
     )]
@@ -374,6 +402,34 @@ impl GenerationsMcpService {
     }
 
     #[tool(
+        name = "generation.sound-effect.generate",
+        description = "Generate one sound effect from a concrete description."
+    )]
+    async fn sound_effect_generate(
+        &self,
+        Parameters(input): Parameters<GenerateSoundEffectInput>,
+    ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
+        let parameters = crate::sound_effect_parameters(&input);
+        let command = crate::create_command(
+            &tenant_id(),
+            &input.prompt,
+            input.model.as_deref(),
+            parameters,
+            None,
+        );
+        let record = self
+            .port
+            .create_generation(modality_or_image("sfx"), "sound_effects", &command)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        let results = self
+            .results(&record.id)
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        Ok(Json(generation_payload(&record, &results)))
+    }
+
+    #[tool(
         name = "generation.music.create",
         description = "Generate music tracks (text-to-music or lyrics-to-music)."
     )]
@@ -517,7 +573,8 @@ impl ServerHandler for GenerationsMcpService {
             ))
             .with_instructions(
                 "Media generation tools: generation.image.create, generation.video.create, \
-                 generation.video.avatar, generation.video.motion, generation.speech.create, \
+                 generation.video.extend, generation.video.avatar, generation.video.motion, \
+                 generation.sound-effect.generate, generation.speech.create, \
                  generation.audio.transcribe, generation.audio.translate, \
                  generation.music.create. Async vendors return a generation id; the matching \
                  retrieve tool waits for completion by default and returns the finished \

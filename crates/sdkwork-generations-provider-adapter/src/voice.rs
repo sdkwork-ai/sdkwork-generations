@@ -378,10 +378,9 @@ fn audio_mime_from_format(response_format: Option<&str>) -> &'static str {
 }
 
 fn audio_reference(inputs: &GenerationCommandInputs) -> String {
-    inputs
-        .first_reference_image()
-        .or_else(|| inputs.input_asset_ids.first().cloned())
-        .unwrap_or_default()
+    // Transcription/translation accept audio only. A still image or an
+    // arbitrary non-audio asset is not a fallback for missing source audio.
+    inputs.audio_url.clone().unwrap_or_default()
 }
 
 fn audio_result(

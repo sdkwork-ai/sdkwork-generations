@@ -1,58 +1,48 @@
-import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import test from "node:test";
-import { fileURLToPath } from "node:url";
+// Canonical multimodal skill and wrapper contract tests. The bridge fixture is
+// intentionally local: it checks routing, argument mapping, and error handling,
+// not a vendor or real network account.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-const testDir = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(testDir, "..");
-const skillsRoot = path.join(repoRoot, "skills");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const skillRoot = path.join(root, 'skills', 'multimodal-generations');
 
-function createHarness() {
-  const root = mkdtempSync(path.join(os.tmpdir(), "sdkwork-generations-skills-"));
-  const bridge = path.join(root, "bridge.mjs");
-  const capture = path.join(root, "requests.jsonl");
+function fixture() {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'generations-multimodal-skill-'));
+  const bridge = path.join(directory, 'bridge.mjs');
+  const capture = path.join(directory, 'requests.jsonl');
   writeFileSync(bridge, [
     "import { appendFileSync } from 'node:fs'",
     "const chunks = []",
     "for await (const chunk of process.stdin) chunks.push(chunk)",
     "const request = JSON.parse(Buffer.concat(chunks).toString('utf8'))",
-    `if (process.env.SKILL_TEST_CAPTURE) appendFileSync(process.env.SKILL_TEST_CAPTURE, JSON.stringify(request) + '\\n')`,
-    "const operationId = request.target.operationId",
-    "if (process.env.SKILL_TEST_MODE === 'auth-required') {",
-    "  process.stdout.write(JSON.stringify({ protocolVersion: '1.0', requestId: request.requestId, status: 'auth-required', error: { code: 'iam.login_required', message: 'Sign in to continue.', retryable: false } }))",
-    "} else if (operationId === 'generations.retrieve') {",
-    "  const status = process.env.SKILL_TEST_MODE === 'running' ? 'queued' : 'succeeded'",
-    "  process.stdout.write(JSON.stringify({ protocolVersion: '1.0', requestId: request.requestId, status: 'ok', result: { id: request.input.path.generationId, status } }))",
-    "} else if (operationId === 'generations.results.list') {",
-    "  process.stdout.write(JSON.stringify({ protocolVersion: '1.0', requestId: request.requestId, status: 'ok', result: { items: [{ id: 'result-1', generationId: request.input.path.generationId, resultType: 'image', resourceSnapshot: { url: 'https://cdn.example.test/result.png', kind: 'image', contentType: 'image/png', width: 1024, height: 1024 } }], pageInfo: { mode: 'cursor', hasMore: false } } }))",
-    "} else {",
-    "  process.stdout.write(JSON.stringify({ protocolVersion: '1.0', requestId: request.requestId, status: 'ok', result: { generation: { id: 'generation-1', status: 'queued' } } }))",
-    "}",
-    "",
-  ].join("\n"), "utf8");
-  return { root, bridge, capture };
+    "appendFileSync(process.env.SKILL_TEST_CAPTURE, JSON.stringify(request) + '\\n')",
+    "const send = result => process.stdout.write(JSON.stringify({ protocolVersion: '1.0', requestId: request.requestId, ...result }))",
+    "const op = request.target.operationId",
+    "if (process.env.SKILL_TEST_MODE === 'auth-required') send({ status: 'auth-required', error: { code: 'iam.login_required', message: 'Sign in to continue.', retryable: false } });",
+    "else if (op === 'generations.retrieve') send({ status: 'ok', result: { id: request.input.path.generationId, status: process.env.SKILL_TEST_MODE === 'running' ? 'queued' : 'succeeded' } });",
+    "else if (op === 'generations.results.list') send({ status: 'ok', result: { items: [{ id: 'result-1', generationId: request.input.path.generationId, resultType: 'image', resourceSnapshot: { url: 'https://cdn.example.test/result.png', kind: 'image', contentType: 'image/png', width: 1024, height: 1024 } }], pageInfo: { mode: 'cursor', hasMore: false } } });",
+    "else send({ status: 'ok', result: { id: 'generation-1', status: 'queued' } });",
+  ].join('\n'));
+  return { directory, bridge, capture };
 }
 
-function run(harness, skill, script, input, extraEnv = {}) {
-  return spawnSync(process.execPath, [path.join(skillsRoot, skill, "scripts", script)], {
-    cwd: repoRoot,
-    encoding: "utf8",
-    input: JSON.stringify(input),
-    env: {
-      ...process.env,
-      SDKWORK_CAPABILITY_BIN: harness.bridge,
-      SKILL_TEST_CAPTURE: harness.capture,
-      ...extraEnv,
-    },
-    windowsHide: true,
+function run(context, script, input, extra = {}) {
+  return spawnSync(process.execPath, [path.join(skillRoot, 'scripts', script)], {
+    cwd: root, encoding: 'utf8', input: JSON.stringify(input), windowsHide: true,
+    env: { ...process.env, SDKWORK_CAPABILITY_BIN: context.bridge, SKILL_TEST_CAPTURE: context.capture, DSH_SDKWORK_CAPABILITY_URL: '', DSH_SDKWORK_CAPABILITY_TOKEN: '', ...extra },
   });
 }
 
-function captured(harness) {
-  return readFileSync(harness.capture, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+function captured(context) {
+  return existsSync(context.capture)
+    ? readFileSync(context.capture, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+    : [];
 }
 
 function output(result) {
@@ -60,261 +50,217 @@ function output(result) {
   return JSON.parse(result.stdout);
 }
 
-test("image-generation maps the owning app-api create and returns normalized results", () => {
-  const harness = createHarness();
-  try {
-    const response = output(run(harness, "image-generation", "run.mjs", {
-      prompt: "A blue ceramic teapot",
-      aspectRatio: "1:1",
-      size: "1024x1024",
-      imageCount: 2,
-      seed: 7,
-      idempotencyKey: "image-action-1",
-    }));
-    assert.equal(response.status, "ok");
-    assert.equal(response.result.completed, true);
-    assert.equal(response.result.generationId, "generation-1");
-    assert.equal(response.result.results[0].url, "https://cdn.example.test/result.png");
-    const requests = captured(harness);
-    assert.deepEqual(requests.map((request) => request.target.operationId), [
-      "generations.images.textToImage",
-      "generations.retrieve",
-      "generations.results.list",
-    ]);
-    assert.equal(requests[0].idempotencyKey, "image-action-1");
-    assert.deepEqual(requests[0].input.body, {
-      prompt: "A blue ceramic teapot",
-      parameters: {
-        size: "1024x1024",
-        seed: 7,
-        generationConfig: { aspectRatio: "1:1", imageCount: 2 },
-      },
-    });
-    assert.equal(requests[1].input.path.generationId, "generation-1");
-    assert.equal(requests[2].input.query.pageSize, 100);
-  } finally {
-    rmSync(harness.root, { recursive: true, force: true });
-  }
-});
+function withFixture(run) {
+  const context = fixture();
+  try { run(context); } finally { rmSync(context.directory, { recursive: true, force: true }); }
+}
 
-test("image-editing requires reference URLs and maps them in user order", () => {
-  const harness = createHarness();
-  try {
-    const invalid = output(run(harness, "image-editing", "run.mjs", { prompt: "Make the background blue" }));
-    assert.equal(invalid.status, "invalid-input");
-    assert.equal(invalid.error.code, "image.reference_images_required");
-
-    const response = output(run(harness, "image-editing", "run.mjs", {
-      prompt: "Keep the bottle and change the background",
-      referenceImages: ["https://example.test/one.png", "https://example.test/two.png"],
-    }));
-    assert.equal(response.status, "ok");
-    const create = captured(harness).find((request) => request.target.operationId === "generations.images.imageEdit");
-    assert.deepEqual(create.input.body.parameters.referenceImages, [
-      { url: "https://example.test/one.png" },
-      { url: "https://example.test/two.png" },
-    ]);
-  } finally {
-    rmSync(harness.root, { recursive: true, force: true });
-  }
-});
-
-test("video-generation selects text or image input and rejects an orphan last frame", () => {
-  const harness = createHarness();
-  try {
-    const text = output(run(harness, "video-generation", "run.mjs", {
-      prompt: "A slow dolly through a night market",
-      durationSeconds: 5,
-      aspectRatio: "16:9",
-    }));
-    assert.equal(text.status, "ok");
-    assert.equal(text.result.operationId, "generations.videos.textToVideo");
-
-    const orphan = output(run(harness, "video-generation", "run.mjs", {
-      prompt: "Move toward the product",
-      lastFrame: "https://example.test/last.png",
-    }));
-    assert.equal(orphan.status, "invalid-input");
-    assert.equal(orphan.error.code, "video.first_frame_required");
-
-    const image = output(run(harness, "video-generation", "run.mjs", {
-      prompt: "Move toward the product",
-      referenceImages: ["https://example.test/first.png"],
-      lastFrame: "https://example.test/last.png",
-      durationSeconds: 5,
-    }));
-    assert.equal(image.status, "ok");
-    assert.equal(image.result.operationId, "generations.videos.imageToVideo");
-    const create = captured(harness).filter((request) => request.target.operationId.startsWith("generations.videos.")).at(-1);
-    assert.deepEqual(create.input.body.parameters.referenceImages, [{ url: "https://example.test/first.png" }]);
-    assert.equal(create.input.body.parameters.imageTail, "https://example.test/last.png");
-  } finally {
-    rmSync(harness.root, { recursive: true, force: true });
-  }
-});
-
-test("retrieve continues the returned generation and never creates another one", () => {
-  const harness = createHarness();
-  try {
-    const response = output(run(harness, "image-generation", "retrieve.mjs", {
-      generationId: "generation-existing",
-      poll: { timeoutSeconds: 1, intervalSeconds: 0.5 },
-    }, { SKILL_TEST_MODE: "running" }));
-    assert.equal(response.status, "unavailable");
-    assert.equal(response.error.code, "generation.still_running");
-    assert.equal(response.error.retryable, true);
-    assert.equal(response.error.details.generationId, "generation-existing");
-    const requests = captured(harness);
-    assert.ok(requests.length >= 1);
-    assert.ok(requests.every((request) => request.target.operationId === "generations.retrieve"));
-  } finally {
-    rmSync(harness.root, { recursive: true, force: true });
-  }
-});
-
-test("authorization failures propagate once and are not converted into retries", () => {
-  const harness = createHarness();
-  try {
-    const response = output(run(harness, "image-generation", "run.mjs", {
-      prompt: "A blue ceramic teapot",
-    }, { SKILL_TEST_MODE: "auth-required" }));
-    assert.equal(response.status, "auth-required");
-    assert.equal(response.error.code, "iam.login_required");
-    const requests = captured(harness);
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].target.operationId, "generations.images.textToImage");
-    assert.equal(Object.hasOwn(requests[0], "Authorization"), false);
-  } finally {
-    rmSync(harness.root, { recursive: true, force: true });
-  }
-});
-
-test("validation rejects unknown fields before dispatch and a missing bridge still yields an envelope", () => {
-  const harness = createHarness();
-  try {
-    const extra = output(run(harness, "image-generation", "run.mjs", {
-      prompt: "A blue ceramic teapot",
-      Authorization: "must never be accepted",
-    }));
-    assert.equal(extra.status, "invalid-input");
-    assert.equal(extra.error.code, "skill.unknown_field");
-
-    const missing = output(run(harness, "image-generation", "run.mjs", {
-      prompt: "A blue ceramic teapot",
-    }, { SDKWORK_CAPABILITY_BIN: path.join(harness.root, "missing-bridge.mjs") }));
-    assert.equal(missing.status, "unavailable");
-    assert.equal(missing.error.code, "capability.bridge_unavailable");
-  } finally {
-    rmSync(harness.root, { recursive: true, force: true });
-  }
-});
-
-test("every generation skill ships an executable run script and request contract", () => {
-  const skills = readdirSync(skillsRoot, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name);
-  assert.ok(skills.length >= 4, "expected the three canonical skills and the legacy workflow");
-  for (const name of skills) {
-    const skillDir = path.join(skillsRoot, name);
-    const script = path.join(skillDir, "scripts", "run.mjs");
-    assert.ok(existsSync(script), `${name} must ship scripts/run.mjs`);
-    assert.ok(existsSync(path.join(skillDir, "references", "request-contract.md")), `${name} must ship references/request-contract.md`);
-    const instructions = readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
-    assert.match(instructions, /scripts\/run\.mjs/u, `${name} must document its executable entrypoint`);
-    assert.match(instructions, /references\/request-contract\.md/u, `${name} must reference its request contract`);
-    const help = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8", windowsHide: true });
+test('a standalone skill ships executable scripts, request contract, and manifest', () => {
+  assert.match(readFileSync(path.join(skillRoot, 'SKILL.md'), 'utf8'), /scripts\/run\.mjs/);
+  assert.match(readFileSync(path.join(skillRoot, 'SKILL.md'), 'utf8'), /scripts\/manage\.mjs/);
+  assert.match(readFileSync(path.join(skillRoot, 'SKILL.md'), 'utf8'), /references\/operations\.md/);
+  assert.match(readFileSync(path.join(skillRoot, 'references', 'request-contract.md'), 'utf8'), /image\.generate/);
+  const manifest = JSON.parse(readFileSync(path.join(skillRoot, 'skill.manifest.json'), 'utf8'));
+  assert.equal(manifest.scope, 'product');
+  assert.ok(manifest.files.some(file => file.path === 'references/poster.md'));
+  assert.ok(manifest.files.some(file => file.path === 'references/operations.md'));
+  for (const script of ['run.mjs', 'retrieve.mjs', 'manage.mjs']) {
+    const help = spawnSync(process.execPath, [path.join(skillRoot, 'scripts', script), '--help'], { encoding: 'utf8' });
     assert.equal(help.status, 0, help.stderr || help.stdout);
-    assert.match(help.stdout, /JSON/u);
   }
 });
 
-test("the existing series and e-commerce workflow uses the same executable create and edit operations", () => {
-  const harness = createHarness();
-  try {
-    const text = output(run(harness, "generations-image-generation", "run.mjs", {
-      prompt: "A coherent product hero image",
-    }));
-    assert.equal(text.status, "ok");
-    assert.equal(text.result.operationId, "generations.images.textToImage");
-    const edit = output(run(harness, "generations-image-generation", "run.mjs", {
-      prompt: "Use the same product, change only the background",
-      referenceImages: ["https://example.test/hero.png"],
-    }));
-    assert.equal(edit.status, "ok");
-    assert.equal(edit.result.operationId, "generations.images.imageEdit");
-  } finally {
-    rmSync(harness.root, { recursive: true, force: true });
-  }
-});
-
-test("multimodal-generations routes every modality to the expected owning operation", () => {
-  const harness = createHarness();
-  const cases = [
-    ["image.generate", { prompt: "A lighthouse at dawn" }, "generations.images.textToImage"],
-    ["image.edit", { prompt: "Change the sky", referenceImages: ["https://example.test/a.png"] }, "generations.images.imageEdit"],
-    ["video.generate", { prompt: "A slow push toward the lighthouse" }, "generations.videos.textToVideo"],
-    ["video.generate", { prompt: "Animate this frame", referenceImages: ["https://example.test/a.png"] }, "generations.videos.imageToVideo"],
-    ["video.avatar", { audioUrl: "https://example.test/voice.mp3", referenceImages: ["https://example.test/face.png"] }, "generations.videos.avatar"],
-    ["video.motion", { referenceImages: ["https://example.test/face.png"], referenceVideos: ["https://example.test/motion.mp4"] }, "generations.videos.motionMimicry"],
-    ["music.generate", { prompt: "Warm acoustic folk with brushed drums" }, "generations.music.textToMusic"],
-    ["music.generate", { lyrics: "One line of a supplied song" }, "generations.music.lyricsToMusic"],
-    ["soundEffect.generate", { prompt: "A single wooden door closing", durationSeconds: 1.5 }, "generations.soundEffects.create"],
-    ["speech.generate", { text: "Welcome to the studio", voice: "warm" }, "generations.voice.speech"],
-    ["audio.transcribe", { audioUrl: "https://example.test/interview.mp3", language: "en" }, "generations.voice.transcription"],
-    ["audio.translate", { audioUrl: "https://example.test/interview.mp3" }, "generations.voice.translation"],
-  ];
-  try {
+test('all eleven multimodal creation actions select the exact owning operation and carry their parameters', () => {
+  withFixture(context => {
+    const cases = [
+      ['image.generate', { prompt: 'Poster', aspectRatio: '4:5', imageCount: 2, size: '1024x1024', quality: 'high', seed: 7 }, 'generations.images.textToImage'],
+      ['image.edit', { prompt: 'Change the sky', referenceImages: ['https://example.test/a.png', 'https://example.test/b.png'], imageCount: 2, quality: 'high', seed: 7 }, 'generations.images.imageEdit'],
+      ['video.generate', { prompt: 'A slow push', resolution: '1080p' }, 'generations.videos.textToVideo'],
+      ['video.generate', { prompt: 'Animate a frame', referenceImages: ['https://example.test/a.png'], lastFrame: 'https://example.test/b.png', generationMode: 'first_last_frame', audio: false }, 'generations.videos.imageToVideo'],
+      ['video.extend', { prompt: 'Continue the scene', referenceVideos: ['https://example.test/source.mp4'], referenceImages: ['https://example.test/frame.png'], durationSeconds: 4, aspectRatio: '16:9' }, 'generations.videos.videoExtend'],
+      ['video.avatar', { audioUrl: 'https://example.test/voice.mp3', referenceImages: ['https://example.test/face.png'], language: 'en' }, 'generations.videos.avatar'],
+      ['video.motion', { referenceImages: ['https://example.test/face.png'], referenceVideos: ['https://example.test/motion.mp4'] }, 'generations.videos.motionMimicry'],
+      ['music.generate', { prompt: 'Warm folk', tags: 'acoustic', durationSeconds: 20, isInstrumental: false, lyricsOptimizer: true }, 'generations.music.textToMusic'],
+      ['music.generate', { lyrics: 'One line of a supplied song', title: 'Song' }, 'generations.music.lyricsToMusic'],
+      ['soundEffect.generate', { prompt: 'A door closing', durationSeconds: 1.5, loop: true, promptInfluence: 0.4 }, 'generations.soundEffects.create'],
+      ['speech.generate', { text: 'Welcome', voice: 'warm', voiceId: 'voice-id', speed: 1.1, responseFormat: 'wav' }, 'generations.voice.speech'],
+      ['audio.transcribe', { audioUrl: 'https://example.test/interview.mp3', language: 'en', prompt: 'Names: BirdCoder' }, 'generations.voice.transcription'],
+      ['audio.translate', { audioUrl: 'https://example.test/interview.mp3', language: 'en' }, 'generations.voice.translation'],
+    ];
     for (const [action, fields, operationId] of cases) {
-      const before = existsSync(harness.capture) ? captured(harness).length : 0;
-      const response = output(run(harness, "multimodal-generations", "run.mjs", { action, ...fields }));
-      assert.equal(response.status, "ok", action);
+      const before = captured(context).length;
+      const response = output(run(context, 'run.mjs', { action, ...fields }));
+      assert.equal(response.status, 'ok', action);
       assert.equal(response.result.action, action);
-      const requests = captured(harness).slice(before);
-      const create = requests.find((request) => !["generations.retrieve", "generations.results.list"].includes(request.target.operationId));
+      assert.equal(response.result.idempotencyKey === undefined, false, action);
+      const requests = captured(context).slice(before);
+      const create = requests.find(request => !['generations.retrieve', 'generations.results.list'].includes(request.target.operationId));
       assert.equal(create.target.operationId, operationId, action);
+      assert.deepEqual(requests.map(request => request.target.operationId), [operationId, 'generations.retrieve', 'generations.results.list'], action);
     }
-  } finally {
-    rmSync(harness.root, { recursive: true, force: true });
-  }
+  });
 });
 
-test("multimodal-generations rejects cross-modality fields and invalid modality inputs", () => {
-  const harness = createHarness();
-  try {
-    const cross = output(run(harness, "multimodal-generations", "run.mjs", {
-      action: "image.generate",
-      prompt: "A lighthouse",
-      referenceImages: ["https://example.test/a.png"],
-    }));
-    assert.equal(cross.status, "invalid-input");
-    assert.equal(cross.error.code, "multimodal.field_not_supported");
+test('translation carries the provided audio URL and optional format to the correct mutation', () => {
+  withFixture(context => {
+    const reply = output(run(context, 'run.mjs', { action: 'audio.translate', audioUrl: 'https://example.test/clip.wav', language: 'zh', prompt: 'Names', responseFormat: 'json' }));
+    assert.equal(reply.result.operationId, 'generations.voice.translation');
+    const create = captured(context)[0];
+    assert.equal(create.input.body.prompt, 'Names');
+    assert.deepEqual(create.input.body.parameters, { audioUrl: 'https://example.test/clip.wav', language: 'zh', responseFormat: 'json' });
+  });
+});
 
-    const editMissing = output(run(harness, "multimodal-generations", "run.mjs", {
-      action: "image.edit",
-      prompt: "Change the sky",
-    }));
-    assert.equal(editMissing.status, "invalid-input");
-    assert.equal(editMissing.error.code, "image.reference_images_required");
+test('video structured references preserve their user order and audio role', () => {
+  withFixture(context => {
+    const response = output(run(context, 'run.mjs', { action: 'video.generate', prompt: 'A campfire', referenceAssets: ['video', 'https://example.test/motion.mp4', 'audio', 'https://example.test/speech.mp3', 'last_frame', 'https://example.test/end.png', 'first_frame', 'https://example.test/start.png'] }));
+    assert.equal(response.status, 'ok');
+    const create = captured(context)[0].input.body.parameters;
+    assert.deepEqual(create.referenceAssets, [{ role: 'video', url: 'https://example.test/motion.mp4' }, { role: 'audio', url: 'https://example.test/speech.mp3' }, { role: 'last_frame', url: 'https://example.test/end.png' }, { role: 'first_frame', url: 'https://example.test/start.png' }]);
+    assert.equal(create.imageTail, 'https://example.test/end.png');
+  });
+});
 
-    const avatarConflict = output(run(harness, "multimodal-generations", "run.mjs", {
-      action: "video.avatar",
-      prompt: "Say hello",
-      audioUrl: "https://example.test/voice.mp3",
-      referenceImages: ["https://example.test/face.png"],
+test('sound effect parameters use the generationConfig keys the adapters read', () => {
+  withFixture(context => {
+    const response = output(run(context, 'run.mjs', {
+      action: 'soundEffect.generate',
+      prompt: 'Rain on a tin roof',
+      durationSeconds: 1.5,
+      loop: true,
+      promptInfluence: 0.4,
+      responseFormat: 'mp3',
+      vendor: 'elevenlabs',
     }));
-    assert.equal(avatarConflict.status, "invalid-input");
-    assert.equal(avatarConflict.error.code, "video.avatar_driver_required");
+    assert.equal(response.status, 'ok');
+    const create = captured(context)[0];
+    assert.equal(create.target.operationId, 'generations.soundEffects.create');
+    assert.deepEqual(create.input.body.parameters, {
+      vendor: 'elevenlabs',
+      responseFormat: 'mp3',
+      generationConfig: { durationSeconds: 1.5, loop: true, promptInfluence: 0.4 },
+    });
+  });
+});
 
-    const musicMissing = output(run(harness, "multimodal-generations", "run.mjs", {
-      action: "music.generate",
-    }));
-    assert.equal(musicMissing.status, "invalid-input");
-    assert.equal(musicMissing.error.code, "music.prompt_or_lyrics_required");
+test('validation happens before dispatch; only the explicit actions are available', () => {
+  withFixture(context => {
+    for (const [fields, code] of [
+      [{ action: 'image.generate', prompt: 'Lighthouse', referenceImages: ['https://example.test/a.png'] }, 'multimodal.field_not_supported'],
+      [{ action: 'image.edit', prompt: 'Change the sky' }, 'image.reference_images_required'],
+      [{ action: 'video.avatar', prompt: 'Say hello', audioUrl: 'https://example.test/voice.mp3', referenceImages: ['https://example.test/face.png'] }, 'video.avatar_driver_required'],
+      [{ action: 'music.generate' }, 'music.prompt_or_lyrics_required'],
+      [{ action: 'video.generate', prompt: 'Lighthouse', lastFrame: 'https://example.test/end.png' }, 'video.first_frame_required'],
+      [{ action: 'video.extend', prompt: 'Continue the scene' }, 'video.reference_videos_required'],
+      [{ action: 'video.extend', prompt: 'Continue the scene', referenceVideos: ['https://example.test/source.mp4'], lastFrame: 'https://example.test/end.png' }, 'multimodal.field_not_supported'],
+      [{ action: 'video.generate', prompt: 'Lighthouse', referenceAssets: ['audio'] }, 'multimodal.invalid_field'],
+      [{ action: '3d.generate' }, 'multimodal.unknown_action'],
+      [{ action: 'image.generate', prompt: 'Lighthouse', idempotencyKey: 'x'.repeat(129) }, 'multimodal.invalid_idempotency_key'],
+    ]) {
+      const response = output(run(context, 'run.mjs', fields));
+      assert.equal(response.status, 'invalid-input');
+      assert.equal(response.error.code, code);
+    }
+    assert.equal(captured(context).length, 0);
+  });
+});
 
-    const unknown = output(run(harness, "multimodal-generations", "run.mjs", { action: "3d.generate" }));
-    assert.equal(unknown.status, "invalid-input");
-    assert.equal(unknown.error.code, "multimodal.unknown_action");
-  } finally {
-    rmSync(harness.root, { recursive: true, force: true });
-  }
+test('management actions map to every remaining app-api operation', () => {
+  withFixture(context => {
+    const read = [
+      ['generation.list', { pageSize: 20, status: 'failed', modality: 'video', operationType: 'video_extend', q: 'lighthouse', conversationId: 'conversation-1' }, 'generations.list', request => {
+        assert.deepEqual(request.input, { query: { pageSize: 20, status: 'failed', modality: 'video', operationType: 'video_extend', q: 'lighthouse', conversationId: 'conversation-1' } });
+      }],
+      ['generation.timeline', { generationId: 'generation-1', pageSize: 10, cursor: 'cursor-1' }, 'generations.timeline.list', request => {
+        assert.deepEqual(request.input, { path: { generationId: 'generation-1' }, query: { cursor: 'cursor-1', pageSize: 10 } });
+      }],
+      ['pricing.estimate', { modality: 'image', operationType: 'text_to_image', model: 'gpt-image-2', prompt: 'A lighthouse', parameters: { generationConfig: { aspectRatio: '1:1' } } }, 'generations.pricing.estimate', request => {
+        assert.deepEqual(request.input, { body: { modality: 'image', operationType: 'text_to_image', model: 'gpt-image-2', prompt: 'A lighthouse', parameters: { generationConfig: { aspectRatio: '1:1' } } } });
+      }],
+    ];
+    for (const [action, fields, operationId, inspect] of read) {
+      const before = captured(context).length;
+      const response = output(run(context, 'manage.mjs', { action, ...fields }));
+      assert.equal(response.status, 'ok', action);
+      const requests = captured(context).slice(before);
+      assert.equal(requests.length, 1, action);
+      assert.equal(requests[0].target.operationId, operationId, action);
+      assert.equal(Object.hasOwn(requests[0], 'idempotencyKey'), false, action);
+      inspect(requests[0]);
+    }
+
+    const mutations = [
+      ['generation.cancel', { generationId: 'generation-1', reason: 'No longer needed' }, 'generations.cancel', request => {
+        assert.deepEqual(request.input, { path: { generationId: 'generation-1' }, body: { reason: 'No longer needed' } });
+      }],
+      ['generation.retry', { generationId: 'generation-1' }, 'generations.retry', request => {
+        assert.deepEqual(request.input, { path: { generationId: 'generation-1' } });
+      }],
+      ['generation.favorite', { generationId: 'generation-1', favorite: true }, 'generations.favorite', request => {
+        assert.deepEqual(request.input, { path: { generationId: 'generation-1' }, body: { favorite: true } });
+      }],
+      ['generation.saveToAssets', { generationId: 'generation-1', resultId: 'result-1', collectionId: 'collection-1', title: 'Poster', tags: ['launch'] }, 'generations.results.saveToAssets', request => {
+        assert.deepEqual(request.input, { path: { generationId: 'generation-1', resultId: 'result-1' }, body: { collectionId: 'collection-1', title: 'Poster', tags: ['launch'] } });
+      }],
+    ];
+    for (const [action, fields, operationId, inspect] of mutations) {
+      const before = captured(context).length;
+      const response = output(run(context, 'manage.mjs', { action, ...fields }));
+      assert.equal(response.status, 'ok', action);
+      const requests = captured(context).slice(before);
+      assert.equal(requests.length, 1, action);
+      assert.equal(requests[0].target.operationId, operationId, action);
+      assert.ok(typeof requests[0].idempotencyKey === 'string' && requests[0].idempotencyKey.length > 0, action);
+      inspect(requests[0]);
+    }
+  });
+});
+
+test('management validation and idempotency stay local', () => {
+  withFixture(context => {
+    for (const [fields, code] of [
+      [{ action: 'generation.favorite', generationId: 'generation-1' }, 'skill.missing_field'],
+      [{ action: 'generation.list', idempotencyKey: 'key-1' }, 'multimodal.field_not_supported'],
+      [{ action: 'generation.timeline' }, 'generation.id_required'],
+      [{ action: 'generation.saveToAssets', generationId: 'generation-1' }, 'generation.result_id_required'],
+      [{ action: 'pricing.estimate' }, 'pricing.modality_required'],
+      [{ action: 'generation.unknown' }, 'multimodal.unknown_action'],
+    ]) {
+      const response = output(run(context, 'manage.mjs', fields));
+      assert.equal(response.status, 'invalid-input');
+      assert.equal(response.error.code, code);
+    }
+    assert.equal(captured(context).length, 0);
+  });
+});
+
+test('retrieve continues the original generation and does not create another job', () => {
+  withFixture(context => {
+    const response = output(run(context, 'retrieve.mjs', { generationId: 'existing', poll: { timeoutSeconds: 1, intervalSeconds: 0.5 } }, { SKILL_TEST_MODE: 'running' }));
+    assert.equal(response.status, 'unavailable');
+    assert.equal(response.error.code, 'generation.still_running');
+    assert.equal(response.error.retryable, true);
+    assert.equal(response.error.details.generationId, 'existing');
+    assert.ok(captured(context).length >= 1);
+    assert.ok(captured(context).every(request => request.target.operationId === 'generations.retrieve'));
+  });
+});
+
+test('authorization failure is reported once with no automatic retry', () => {
+  withFixture(context => {
+    const response = output(run(context, 'run.mjs', { action: 'image.generate', prompt: 'Ceramic teapot' }, { SKILL_TEST_MODE: 'auth-required' }));
+    assert.equal(response.status, 'auth-required');
+    assert.equal(response.error.code, 'iam.login_required');
+    assert.equal(captured(context).length, 1);
+    assert.equal(Object.hasOwn(captured(context)[0], 'Authorization'), false);
+  });
+});
+
+test('missing bridge produces a typed failure and the delivered artifact is not invented', () => {
+  withFixture(context => {
+    const response = output(run(context, 'run.mjs', { action: 'image.generate', prompt: 'Ceramic teapot' }, { SDKWORK_CAPABILITY_BIN: path.join(context.directory, 'missing.mjs') }));
+    assert.equal(response.status, 'unavailable');
+    assert.equal(response.error.code, 'capability.bridge_unavailable');
+    assert.equal(captured(context).length, 0);
+  });
 });

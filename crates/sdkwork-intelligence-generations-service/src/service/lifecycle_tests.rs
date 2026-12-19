@@ -46,6 +46,18 @@ impl InMemoryGenerationRepository {
 
 #[async_trait]
 impl GenerationRepository for InMemoryGenerationRepository {
+    async fn reserve_creation(&self, scope: &GenerationOwnerScope, _key: &str, fingerprint: &str, _modality: &str, _operation_type: &str)
+        -> Result<crate::ports::CreationReservation, GenerationsError> {
+        let created = self.create(CreateGenerationParams {
+            tenant_id: scope.tenant_id.clone(), user_id: scope.user_id.clone(),
+            organization_id: scope.organization_id.clone(), conversation_id: None,
+            modality: "image".to_owned(), operation_type: "text_to_image".to_owned(),
+            source_provider: None, source_job_id: None, prompt_preview: Some(fingerprint.to_owned()),
+            metadata: serde_json::Value::Null, input_asset_ids: Vec::new(),
+        }).await?;
+        Ok(crate::ports::CreationReservation::Create { id: created.id })
+    }
+
     async fn create(
         &self,
         params: CreateGenerationParams,
@@ -635,6 +647,7 @@ fn owner() -> GenerationOwnerScope {
     GenerationOwnerScope {
         tenant_id: "tenant-1".to_string(),
         user_id: "user-1".to_string(),
+        organization_id: None,
     }
 }
 

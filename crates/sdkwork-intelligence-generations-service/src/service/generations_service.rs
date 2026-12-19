@@ -15,7 +15,7 @@ use crate::domain::pricing::{
 };
 use crate::error::GenerationsError;
 use crate::ports::{
-    AssetPort, CreateGenerationParams, GenerationDispatchOutcome, GenerationOwnerScope,
+    ActionReservation, AssetPort, CreationReservation, GenerationAdminRepository, GenerationDispatchOutcome, GenerationOwnerScope,
     GenerationProvider, GenerationRepository, GenerationResultRepository, GenerationUsageFact,
     GenerationUsagePort, GenerationUsageSource, ListGenerationsParams, ListResultsParams,
     ListTimelineParams, TimelineRepository, UpdateGenerationProviderStateParams,
@@ -41,6 +41,7 @@ pub struct GenerationsServiceState {
     asset_port: Arc<dyn AssetPort>,
     usage_port: Arc<dyn GenerationUsagePort>,
     pricing_port: Arc<dyn GenerationPricingPort>,
+    admin_repository: Option<Arc<dyn GenerationAdminRepository>>,
 }
 
 impl GenerationsServiceState {
@@ -67,6 +68,7 @@ impl GenerationsServiceState {
             asset_port,
             usage_port,
             pricing_port: Arc::new(UnconfiguredGenerationPricingPort),
+            admin_repository: None,
         }
     }
 
@@ -75,6 +77,20 @@ impl GenerationsServiceState {
     pub fn with_pricing_port(mut self, pricing_port: Arc<dyn GenerationPricingPort>) -> Self {
         self.pricing_port = pricing_port;
         self
+    }
+
+    /// Wire the operator-facing dispatch/source-event/reconciliation repository.
+    pub fn with_admin_repository(
+        mut self,
+        admin_repository: Arc<dyn GenerationAdminRepository>,
+    ) -> Self {
+        self.admin_repository = Some(admin_repository);
+        self
+    }
+
+    /// Get the operator repository, when this deployment mounted the backend API.
+    pub fn admin_repository(&self) -> Option<&Arc<dyn GenerationAdminRepository>> {
+        self.admin_repository.as_ref()
     }
 
     /// Get a reference to the pricing port.
@@ -134,8 +150,8 @@ impl GenerationsService {
     /// Estimate the credit consumption of one generation command.
     ///
     /// Delegates to the state's pricing port; the port's error taxonomy maps
-    /// onto HTTP semantics in the handler (`NotConfigured` → 501, `Backend`
-    /// → 503). Unpriced commands are a successful response with
+    /// onto HTTP semantics in the handler (`NotConfigured` 闁?501, `Backend`
+    /// 闁?503). Unpriced commands are a successful response with
     /// `priced: false`, not an error: the estimate is advisory and a pricing
     /// gap is a diagnosis, not a server fault.
     pub async fn estimate_pricing(
@@ -173,71 +189,88 @@ impl GenerationsService {
         operation_type: &str,
         command: &CreateGenerationCommandRequest,
     ) -> Result<GenerationCommandResponse, GenerationsError> {
+        Self::create_generation_for_key(state, context, modality, operation_type, command, None).await
+    }
+
+    /// Atomically reserve an API create before any billable provider dispatch.
+    /// A replay only resolves the existing owned record; it never resubmits the
+    /// operation. Scope comes solely from the authenticated request context.
+    pub async fn create_generation_for_key(
+        state: &GenerationsServiceState,
+        context: &GenerationsRequestContext,
+        modality: GenerationModality,
+        operation_type: &str,
+        command: &CreateGenerationCommandRequest,
+        key: Option<&str>,
+    ) -> Result<GenerationCommandResponse, GenerationsError> {
         validate_creation_parameters(&command.parameters)?;
+        validate_operation_inputs(modality.clone(), operation_type, command)?;
+        // Validate provider availability before reserving an idempotency key.
+        // A deployment without this capability must not leave a phantom owned
+        // generation behind which future retries can only replay.
+        let vendor = resolve_provider(state, &modality, operation_type)?
+            .vendor()
+            .to_string();
+        if key.is_some_and(|value| value.trim().is_empty() || value.chars().count() > 128) {
+            return Err(GenerationsError::InvalidInput("idempotencyKey must contain 1 to 128 characters".into()));
+        }
+        if let Some(key) = key {
+            let scope = owner_scope(context);
+            let fingerprint = serde_json::to_string(&(modality.to_string(), operation_type, &command.tenant_id, &command.organization_id, &command.prompt, &command.model, &command.parameters, &command.conversation_id, &command.input_asset_ids))
+                .map_err(|error| GenerationsError::InvalidInput(format!("cannot fingerprint generation command: {error}")))?;
+            let modality_name = modality.to_string();
+            let reservation = state
+                .repository
+                .reserve_creation(&scope, key.trim(), &fingerprint, &modality_name, operation_type)
+                .await?;
+            match reservation {
+                CreationReservation::Replay(record) => return Ok(GenerationCommandResponse { generation: record }),
+                CreationReservation::Conflict => return Err(GenerationsError::Conflict("idempotency key was already used for a different request".into())),
+                CreationReservation::Create { id } => {
+                    let params = command.scoped_create_params(&scope, modality.clone(), operation_type, Some(vendor.clone()),
+                        Some(truncate_preview(&command.prompt)), command_metadata(command));
+                    let mut created = state.repository.create_scoped(&scope, id, params).await?;
+                    return Self::dispatch_reserved(state, context, modality, operation_type, command, &mut created).await;
+                }
+            }
+        }
+        let scope = owner_scope(context);
+        let params = command.scoped_create_params(&scope, modality.clone(), operation_type, Some(vendor),
+            Some(truncate_preview(&command.prompt)), command_metadata(command));
+        let mut created = state.repository.create_scoped(&scope, format!("generation:{}", uuid::Uuid::new_v4()), params).await?;
+        Self::dispatch_reserved(state, context, modality, operation_type, command, &mut created).await
+    }
+
+    async fn dispatch_reserved(
+        state: &GenerationsServiceState,
+        context: &GenerationsRequestContext,
+        modality: GenerationModality,
+        operation_type: &str,
+        command: &CreateGenerationCommandRequest,
+        created: &mut GenerationRecord,
+    ) -> Result<GenerationCommandResponse, GenerationsError> {
         let provider = resolve_provider(state, &modality, operation_type)?;
-
-        let created = state
-            .repository
-            .create(CreateGenerationParams {
-                // Server-authoritative: the authenticated session tenant, never
-                // a client-supplied context selector (API_SPEC §10.0/§14).
-                tenant_id: context.http.tenant_id.clone(),
-                user_id: context.http.user_id.clone(),
-                conversation_id: normalize_conversation_id(&command.conversation_id),
-                modality: modality.to_string(),
-                operation_type: operation_type.to_string(),
-                source_provider: Some(provider.vendor().to_string()),
-                source_job_id: None,
-                prompt_preview: Some(truncate_preview(&command.prompt)),
-                organization_id: command.organization_id.clone(),
-                metadata: command_metadata(command),
-                input_asset_ids: command.input_asset_ids.clone().unwrap_or_default(),
-            })
-            .await?;
-
-        state
-            .timeline_repository
-            .append(&GenerationTimelineEvent {
-                id: format!("{id}:dispatch", id = created.id),
-                generation_id: created.id.clone(),
-                event_type: "generation.dispatched".to_string(),
-                message: Some(format!(
-                    "generation dispatched to provider {vendor}",
-                    vendor = provider.vendor()
-                )),
-                payload: Some(serde_json::json!({
-                    "vendor": provider.vendor(),
-                    "operationType": operation_type,
-                    "modality": modality.to_string(),
-                })),
-                created_at: now_iso(),
-            })
-            .await
-            .ok();
-
+        created.source_provider = Some(provider.vendor().to_string());
+        state.repository.update_provider_state(UpdateGenerationProviderStateParams { id: created.id.clone(), source_provider: created.source_provider.clone(), ..Default::default() }).await?;
+        let created = created.clone();
+        state.timeline_repository.append(&GenerationTimelineEvent {
+            id: format!("{id}:dispatch", id = created.id), generation_id: created.id.clone(),
+            event_type: "generation.dispatched".to_string(), message: Some(format!("generation dispatched to provider {vendor}", vendor = provider.vendor())),
+            payload: Some(serde_json::json!({ "vendor": provider.vendor(), "operationType": operation_type, "modality": modality.to_string() })),
+            created_at: now_iso(),
+        }).await.ok();
         let outcome = match provider.dispatch(&created, command, context).await {
             Ok(outcome) => outcome,
             Err(error) => {
-                state
-                    .repository
-                    .update_provider_state(UpdateGenerationProviderStateParams {
-                        id: created.id.clone(),
-                        status: Some(GenerationStatus::Failed.to_string()),
-                        error_code: Some(error.platform_code().to_string()),
-                        error_message: Some(error.to_string()),
-                        ..Default::default()
-                    })
-                    .await
-                    .ok();
+                state.repository.update_provider_state(UpdateGenerationProviderStateParams {
+                    id: created.id.clone(), status: Some(GenerationStatus::Failed.to_string()), error_code: Some(error.platform_code().to_string()), error_message: Some(error.to_string()), ..Default::default()
+                }).await.ok();
                 return Err(error);
             }
         };
-
         let final_record = persist_outcome(state, outcome, GenerationUsageSource::Dispatch).await?;
         Self::auto_save_results(state, context, &final_record).await;
-        Ok(GenerationCommandResponse {
-            generation: final_record,
-        })
+        Ok(GenerationCommandResponse { generation: final_record })
     }
 
     /// Convenience entry for text-to-image.
@@ -542,12 +575,44 @@ impl GenerationsService {
         id: &str,
         reason: Option<&str>,
     ) -> Result<GenerationRecord, GenerationsError> {
+        Self::cancel_generation_for_key(state, context, id, reason, None).await
+    }
+
+    /// Cancel with the protocol idempotency key. A replay of the same key and
+    /// request returns the originally recorded result without mutating again.
+    pub async fn cancel_generation_for_key(
+        state: &GenerationsServiceState,
+        context: &GenerationsRequestContext,
+        id: &str,
+        reason: Option<&str>,
+        key: Option<&str>,
+    ) -> Result<GenerationRecord, GenerationsError> {
         let scope = owner_scope(context);
-        state
-            .repository
-            .cancel(&scope, id, reason)
-            .await?
-            .ok_or_else(|| GenerationsError::NotFound(id.to_string()))
+        state.repository.get_for_owner(&scope, id).await?
+            .ok_or_else(|| GenerationsError::NotFound(id.to_string()))?;
+        let key = normalize_action_key(key)?;
+        if let Some(key) = key {
+            let fingerprint = action_fingerprint(&serde_json::json!({
+                "operation": "cancel", "generationId": id, "reason": reason
+            }))?;
+            if let Some(value) = claim_action(state, &scope, Some(key), "cancel", id, &fingerprint).await? {
+                return decode_action_replay(value, "cancel");
+            }
+        }
+        match state.repository.cancel(&scope, id, reason).await {
+            Ok(Some(record)) => {
+                remember_action(state, &scope, key, "cancel", &record).await?;
+                Ok(record)
+            }
+            Ok(None) => {
+                abandon_action(state, &scope, key, "cancel").await;
+                Err(GenerationsError::NotFound(id.to_string()))
+            }
+            Err(error) => {
+                abandon_action(state, &scope, key, "cancel").await;
+                Err(error)
+            }
+        }
     }
 
     /// Retry a generation owned by the authenticated user.
@@ -557,12 +622,101 @@ impl GenerationsService {
         id: &str,
         reason: Option<&str>,
     ) -> Result<GenerationRecord, GenerationsError> {
+        Self::retry_generation_for_key(state, context, id, reason, None).await
+    }
+
+    /// Retry with the protocol idempotency key and a proper conflict for a
+    /// generation that is not in a retryable terminal state.
+    pub async fn retry_generation_for_key(
+        state: &GenerationsServiceState,
+        context: &GenerationsRequestContext,
+        id: &str,
+        reason: Option<&str>,
+        key: Option<&str>,
+    ) -> Result<GenerationRecord, GenerationsError> {
         let scope = owner_scope(context);
-        state
-            .repository
-            .retry(&scope, id, reason)
-            .await?
-            .ok_or_else(|| GenerationsError::NotFound(id.to_string()))
+        let current = state.repository.get_for_owner(&scope, id).await?
+            .ok_or_else(|| GenerationsError::NotFound(id.to_string()))?;
+        let key = normalize_action_key(key)?;
+        if let Some(key) = key {
+            let fingerprint = action_fingerprint(&serde_json::json!({
+                "operation": "retry", "generationId": id, "reason": reason
+            }))?;
+            if let Some(value) = claim_action(state, &scope, Some(key), "retry", id, &fingerprint).await? {
+                return decode_action_replay(value, "retry");
+            }
+        }
+        if !matches!(current.status, GenerationStatus::Failed | GenerationStatus::Canceled) {
+            abandon_action(state, &scope, key, "retry").await;
+            return Err(GenerationsError::Conflict(
+                "only a failed or canceled generation can be retried".to_string(),
+            ));
+        }
+        let provider = match resolve_provider(state, &current.modality, &current.operation_type) {
+            Ok(provider) => provider,
+            Err(error) => {
+                abandon_action(state, &scope, key, "retry").await;
+                return Err(error);
+            }
+        };
+        let snapshot = match state.repository.retry_snapshot(&scope, id).await {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                abandon_action(state, &scope, key, "retry").await;
+                return Err(error);
+            }
+        };
+        let command = retry_command(&current, context, snapshot);
+        match state.repository.retry(&scope, id, reason).await {
+            Ok(Some(record)) => {
+                state.timeline_repository.append(&GenerationTimelineEvent {
+                    id: format!("{}:retry:{}", record.id, uuid::Uuid::new_v4()),
+                    generation_id: record.id.clone(),
+                    event_type: "generation.retried".to_string(),
+                    message: reason.map(str::to_owned),
+                    payload: None,
+                    created_at: now_iso(),
+                }).await.ok();
+                let outcome = match provider.dispatch(&record, &command, context).await {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        let failed = state.repository.update_provider_state(
+                            UpdateGenerationProviderStateParams {
+                                id: record.id.clone(),
+                                status: Some(GenerationStatus::Failed.to_string()),
+                                error_code: Some(error.platform_code().to_string()),
+                                error_message: Some(error.to_string()),
+                                ..Default::default()
+                            },
+                        ).await.ok().flatten();
+                        if let (Some(key), Some(failed)) = (key, failed.as_ref()) {
+                            let _ = remember_action(state, &scope, Some(key), "retry", failed).await;
+                        }
+                        return Err(error);
+                    }
+                };
+                let final_record = match persist_outcome(state, outcome, GenerationUsageSource::Dispatch).await {
+                    Ok(record) => record,
+                    Err(error) => {
+                        abandon_action(state, &scope, key, "retry").await;
+                        return Err(error);
+                    }
+                };
+                Self::auto_save_results(state, context, &final_record).await;
+                remember_action(state, &scope, key, "retry", &final_record).await?;
+                Ok(final_record)
+            }
+            Ok(None) => {
+                abandon_action(state, &scope, key, "retry").await;
+                Err(GenerationsError::Conflict(
+                    "the generation is no longer retryable".to_string(),
+                ))
+            }
+            Err(error) => {
+                abandon_action(state, &scope, key, "retry").await;
+                Err(error)
+            }
+        }
     }
 
     /// Set the favorite flag on a generation owned by the authenticated user.
@@ -572,12 +726,43 @@ impl GenerationsService {
         id: &str,
         request: &FavoriteGenerationRequest,
     ) -> Result<GenerationRecord, GenerationsError> {
+        Self::favorite_generation_for_key(state, context, id, request, None).await
+    }
+
+    /// Favorite/unfavorite with the protocol idempotency key.
+    pub async fn favorite_generation_for_key(
+        state: &GenerationsServiceState,
+        context: &GenerationsRequestContext,
+        id: &str,
+        request: &FavoriteGenerationRequest,
+        key: Option<&str>,
+    ) -> Result<GenerationRecord, GenerationsError> {
         let scope = owner_scope(context);
-        state
-            .repository
-            .set_favorite(&scope, id, request.favorite)
-            .await?
-            .ok_or_else(|| GenerationsError::NotFound(id.to_string()))
+        state.repository.get_for_owner(&scope, id).await?
+            .ok_or_else(|| GenerationsError::NotFound(id.to_string()))?;
+        let key = normalize_action_key(key)?;
+        if let Some(key) = key {
+            let fingerprint = action_fingerprint(&serde_json::json!({
+                "operation": "favorite", "generationId": id, "favorite": request.favorite
+            }))?;
+            if let Some(value) = claim_action(state, &scope, Some(key), "favorite", id, &fingerprint).await? {
+                return decode_action_replay(value, "favorite");
+            }
+        }
+        match state.repository.set_favorite(&scope, id, request.favorite).await {
+            Ok(Some(record)) => {
+                remember_action(state, &scope, key, "favorite", &record).await?;
+                Ok(record)
+            }
+            Ok(None) => {
+                abandon_action(state, &scope, key, "favorite").await;
+                Err(GenerationsError::NotFound(id.to_string()))
+            }
+            Err(error) => {
+                abandon_action(state, &scope, key, "favorite").await;
+                Err(error)
+            }
+        }
     }
 
     // -- Asset integration --------------------------------------------------
@@ -594,6 +779,18 @@ impl GenerationsService {
         result_id: &str,
         request: &SaveGenerationResultToAssetsRequest,
     ) -> Result<GenerationResult, GenerationsError> {
+        Self::save_to_assets_for_key(state, context, generation_id, result_id, request, None).await
+    }
+
+    /// Save a result to assets with the protocol idempotency key.
+    pub async fn save_to_assets_for_key(
+        state: &GenerationsServiceState,
+        context: &GenerationsRequestContext,
+        generation_id: &str,
+        result_id: &str,
+        request: &SaveGenerationResultToAssetsRequest,
+        key: Option<&str>,
+    ) -> Result<GenerationResult, GenerationsError> {
         let scope = owner_scope(context);
         let generation = state
             .repository
@@ -605,11 +802,47 @@ impl GenerationsService {
             .get(generation_id, result_id)
             .await?
             .ok_or_else(|| GenerationsError::NotFound(result_id.to_string()))?;
-        let result = state
+        let key = normalize_action_key(key)?;
+        if let Some(key) = key {
+            let fingerprint = action_fingerprint(&serde_json::json!({
+                "operation": "saveToAssets",
+                "generationId": generation_id,
+                "resultId": result_id,
+                "collectionId": request.collection_id,
+                "title": request.title,
+                "tags": request.tags
+            }))?;
+            if let Some(value) = claim_action(state, &scope, Some(key), "saveToAssets", generation_id, &fingerprint).await? {
+                return serde_json::from_value(value).map_err(|error| {
+                    GenerationsError::Internal(format!("stored idempotent saveToAssets response is invalid: {error}"))
+                });
+            }
+        }
+        let saved = match state
             .asset_port
             .save_generation_result(&generation, &result, request, context)
-            .await?;
-        state.result_repository.update(&result).await
+            .await
+        {
+            Ok(saved) => saved,
+            Err(error) => {
+                abandon_action(state, &scope, key, "saveToAssets").await;
+                return Err(error);
+            }
+        };
+        let updated = match state.result_repository.update(&saved).await {
+            Ok(updated) => updated,
+            Err(error) => {
+                abandon_action(state, &scope, key, "saveToAssets").await;
+                return Err(error);
+            }
+        };
+        if let Some(key) = key {
+            let value = serde_json::to_value(&updated).map_err(|error| {
+                GenerationsError::Internal(format!("cannot encode idempotent saveToAssets response: {error}"))
+            })?;
+            state.repository.complete_action(&scope, key, "saveToAssets", &value).await?;
+        }
+        Ok(updated)
     }
 
     // -- Auto-save ---------------------------------------------------------
@@ -700,6 +933,139 @@ fn owner_scope(context: &GenerationsRequestContext) -> GenerationOwnerScope {
     GenerationOwnerScope {
         tenant_id: context.http.tenant_id.clone(),
         user_id: context.http.user_id.clone(),
+        organization_id: context.http.organization_id.clone().or_else(|| Some("0".to_string())),
+    }
+}
+
+/// Validate and normalize the protocol idempotency key of a management action.
+fn normalize_action_key(key: Option<&str>) -> Result<Option<&str>, GenerationsError> {
+    match key {
+        None => Ok(None),
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() || trimmed.chars().count() > 128 {
+                Err(GenerationsError::InvalidInput(
+                    "idempotencyKey must contain 1 to 128 characters".to_string(),
+                ))
+            } else {
+                Ok(Some(trimmed))
+            }
+        }
+    }
+}
+
+/// Stable fingerprint of one management request's semantic inputs.
+fn action_fingerprint(value: &serde_json::Value) -> Result<String, GenerationsError> {
+    serde_json::to_string(value).map_err(|error| {
+        GenerationsError::InvalidInput(format!("cannot fingerprint generation action: {error}"))
+    })
+}
+
+/// Rebuild the original creation command for a retry from its persisted
+/// snapshot. Records created before the snapshot carried a prompt fall back
+/// to the stored preview.
+fn retry_command(
+    current: &GenerationRecord,
+    context: &GenerationsRequestContext,
+    snapshot: Option<serde_json::Value>,
+) -> CreateGenerationCommandRequest {
+    let snapshot = snapshot.unwrap_or(serde_json::Value::Null);
+    CreateGenerationCommandRequest {
+        tenant_id: context.http.tenant_id.clone(),
+        organization_id: context.http.organization_id.clone(),
+        prompt: snapshot
+            .get("prompt")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| current.prompt_preview.clone())
+            .unwrap_or_default(),
+        model: snapshot
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        input_asset_ids: snapshot.get("inputAssetIds").and_then(|values| {
+            values.as_array().map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+        }),
+        parameters: snapshot
+            .get("parameters")
+            .filter(|value| !value.is_null())
+            .cloned(),
+        conversation_id: current.conversation_id.clone(),
+    }
+}
+
+/// Claim an action key. `None` means the caller may execute the action;
+/// `Some(value)` is the stored response to return without executing again.
+async fn claim_action(
+    state: &GenerationsServiceState,
+    scope: &GenerationOwnerScope,
+    key: Option<&str>,
+    operation: &str,
+    generation_id: &str,
+    fingerprint: &str,
+) -> Result<Option<serde_json::Value>, GenerationsError> {
+    let Some(key) = key else {
+        return Ok(None);
+    };
+    match state
+        .repository
+        .reserve_action(scope, key, operation, generation_id, fingerprint)
+        .await?
+    {
+        ActionReservation::Proceed => Ok(None),
+        ActionReservation::Replay(value) => Ok(Some(value)),
+        ActionReservation::Conflict => Err(GenerationsError::Conflict(format!(
+            "idempotency key was already used for a different {operation} request"
+        ))),
+    }
+}
+
+fn decode_action_replay(
+    value: serde_json::Value,
+    operation: &str,
+) -> Result<GenerationRecord, GenerationsError> {
+    serde_json::from_value(value).map_err(|error| {
+        GenerationsError::Internal(format!(
+            "stored idempotent {operation} response is invalid: {error}"
+        ))
+    })
+}
+
+async fn remember_action(
+    state: &GenerationsServiceState,
+    scope: &GenerationOwnerScope,
+    key: Option<&str>,
+    operation: &str,
+    record: &GenerationRecord,
+) -> Result<(), GenerationsError> {
+    let Some(key) = key else {
+        return Ok(());
+    };
+    let value = serde_json::to_value(record).map_err(|error| {
+        GenerationsError::Internal(format!(
+            "cannot encode idempotent {operation} response: {error}"
+        ))
+    })?;
+    state
+        .repository
+        .complete_action(scope, key, operation, &value)
+        .await
+}
+
+async fn abandon_action(
+    state: &GenerationsServiceState,
+    scope: &GenerationOwnerScope,
+    key: Option<&str>,
+    operation: &str,
+) {
+    if let Some(key) = key {
+        let _ = state.repository.release_action(scope, key, operation).await;
     }
 }
 
@@ -733,8 +1099,8 @@ fn resolve_provider<'a>(
 /// while `record.source_provider` holds the vendor that actually served the
 /// task, which the adapter writes back after dispatch (see
 /// `with_resolved_vendor`). A vendor-keyed lookup therefore misses for every
-/// non-default vendor — `nano-banana` images, `kling` video, `elevenlabs`
-/// speech, `minimax` music — and polling stops without reporting anything.
+/// non-default vendor 闁?`nano-banana` images, `kling` video, `elevenlabs`
+/// speech, `minimax` music 闁?and polling stops without reporting anything.
 ///
 /// Prefer an exact `(modality, vendor)` match so a registry that ever carries
 /// several providers for one modality still routes to the right one, then
@@ -841,8 +1207,8 @@ async fn record_usage(state: &GenerationsServiceState, fact: GenerationUsageFact
 /// nothing to apply: a terminal status, no provider able to poll the modality,
 /// a vendor that reports no update yet, or a failed persist.
 ///
-/// `None` means "no such generation" to the callers — `get_generation` turns
-/// it into a 404 — so "nothing to do yet" must hand the stored record back.
+/// `None` means "no such generation" to the callers 闁?`get_generation` turns
+/// it into a 404 闁?so "nothing to do yet" must hand the stored record back.
 /// Returning `None` for an empty or failed poll reported a live, successfully
 /// created task as missing on the next read.
 pub async fn refresh_pending_generation(
@@ -1014,6 +1380,11 @@ fn validate_creation_parameters(
             }
         }
     }
+    if let Some(ratio) = string_from(&["aspectRatio", "aspect_ratio"]) {
+        if ratio.trim().split(':').any(|part| part.trim().parse::<u32>().ok() == Some(0)) {
+            return Err(invalid("aspectRatio sides must be positive"));
+        }
+    }
     if let Some(speed) = number_from(&["speed"]) {
         if !(0.1..=10.0).contains(&speed) {
             return Err(invalid("speed must be between 0.1 and 10"));
@@ -1027,6 +1398,110 @@ fn validate_creation_parameters(
     if let Some(cfg) = number_from(&["cfgScale", "cfg_scale", "promptInfluence"]) {
         if !(0.0..=10.0).contains(&cfg) {
             return Err(invalid("cfgScale must be between 0 and 10"));
+        }
+    }
+    Ok(())
+}
+
+/// Validate operation-specific source inputs before reserving a paid job.
+pub(super) fn validate_operation_inputs(
+    _modality: GenerationModality,
+    operation_type: &str,
+    command: &CreateGenerationCommandRequest,
+) -> Result<(), GenerationsError> {
+    use serde_json::Value;
+    let params = command.parameters.as_ref().and_then(Value::as_object);
+    let text = |keys: &[&str]| {
+        params.and_then(|values| keys.iter().find_map(|key| values.get(*key).and_then(Value::as_str)))
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let references = |keys: &[&str]| -> bool {
+        params
+            .and_then(|values| keys.iter().find_map(|key| values.get(*key)))
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty())
+    };
+    let has_prompt = !command.prompt.trim().is_empty();
+    let require_prompt = |message: &str| -> Result<(), GenerationsError> {
+        if has_prompt {
+            Ok(())
+        } else {
+            Err(GenerationsError::InvalidInput(message.to_string()))
+        }
+    };
+    let public_audio = |url: Option<&str>| -> Result<(), GenerationsError> {
+        if url.is_some_and(|value| value.starts_with("https://") || value.starts_with("http://")) {
+            Ok(())
+        } else {
+            Err(GenerationsError::InvalidInput("audioUrl must be an accessible HTTP(S) URL".to_string()))
+        }
+    };
+    match operation_type {
+        "transcription" | "translation" => {
+            public_audio(text(&["audioUrl", "audio_url"]))?;
+        }
+        "image_edit" => {
+            require_prompt("image edit requires a prompt")?;
+            if !references(&["referenceImages", "reference_images"]) {
+                return Err(GenerationsError::InvalidInput(
+                    "image edit requires a reference image".to_string(),
+                ));
+            }
+        }
+        "image_to_video" => {
+            require_prompt("image-to-video requires a prompt")?;
+            if !references(&["referenceImages", "reference_images"]) {
+                return Err(GenerationsError::InvalidInput(
+                    "image_to_video requires a reference image".to_string(),
+                ));
+            }
+        }
+        "video_extend" => {
+            require_prompt("video extend requires a prompt")?;
+            if !references(&["referenceVideos", "reference_videos", "videoUrls", "drivingVideos"]) {
+                return Err(GenerationsError::InvalidInput(
+                    "video_extend requires a source video reference".to_string(),
+                ));
+            }
+        }
+        "avatar_video" => {
+            let audio = text(&["audioUrl", "audio_url", "audio"]);
+            if !has_prompt && audio.is_none() {
+                return Err(GenerationsError::InvalidInput(
+                    "prompt or driving audio is required".to_string(),
+                ));
+            }
+            if audio.is_some() {
+                public_audio(audio)?;
+            }
+            if !references(&["referenceImages", "reference_images"]) {
+                return Err(GenerationsError::InvalidInput(
+                    "avatar requires a portrait reference".to_string(),
+                ));
+            }
+        }
+        "motion_mimicry" => {
+            if !references(&["referenceImages", "reference_images"]) {
+                return Err(GenerationsError::InvalidInput(
+                    "motion mimicry requires a character reference image".to_string(),
+                ));
+            }
+            if !references(&["referenceVideos", "reference_videos"]) {
+                return Err(GenerationsError::InvalidInput(
+                    "motion mimicry requires a reference video".to_string(),
+                ));
+            }
+        }
+        "lyrics_to_music" => {
+            if text(&["lyrics"]).is_none() && !has_prompt {
+                return Err(GenerationsError::InvalidInput(
+                    "lyrics or prompt is required".to_string(),
+                ));
+            }
+        }
+        _ => {
+            require_prompt("prompt is required")?;
         }
     }
     Ok(())
@@ -1133,23 +1608,6 @@ mod validation_tests {
     }
 }
 
-/// Normalizes the client conversation grouping key: trimmed, capped at 128
-/// characters, empty means absent. The key is opaque grouping metadata, never
-/// a context selector.
-fn normalize_conversation_id(value: &Option<String>) -> Option<String> {
-    value
-        .as_deref()
-        .map(str::trim)
-        .filter(|trimmed| !trimmed.is_empty())
-        .map(|trimmed| {
-            if trimmed.chars().count() > 128 {
-                trimmed.chars().take(128).collect()
-            } else {
-                trimmed.to_owned()
-            }
-        })
-}
-
 /// Truncate a prompt to the persisted preview length.
 fn truncate_preview(prompt: &str) -> String {
     prompt.chars().take(PROMPT_PREVIEW_MAX_CHARS).collect()
@@ -1158,8 +1616,13 @@ fn truncate_preview(prompt: &str) -> String {
 /// Build the persisted parameter snapshot for a generation command.
 fn command_metadata(command: &CreateGenerationCommandRequest) -> serde_json::Value {
     serde_json::json!({
+        // Stored only for an owned retry re-dispatch; never returned by the
+        // record API. Without the original prompt a retry cannot reproduce the
+        // paid command faithfully.
+        "prompt": command.prompt,
         "model": command.model,
         "parameters": command.parameters,
+        "inputAssetIds": command.input_asset_ids,
     })
 }
 

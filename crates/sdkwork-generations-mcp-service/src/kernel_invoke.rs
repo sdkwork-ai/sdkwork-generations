@@ -8,8 +8,8 @@ use sdkwork_intelligence_generations_service::domain::models::{
 
 use crate::dto::{
     GenerateAvatarVideoInput, GenerateImageInput, GenerateMotionMimicryInput, GenerateMusicInput,
-    GenerateVideoInput, GenerationRetrieveInput, SynthesizeSpeechInput, TranscribeAudioInput,
-    TranslateAudioInput,
+    GenerateSoundEffectInput, GenerateVideoExtendInput, GenerateVideoInput,
+    GenerationRetrieveInput, SynthesizeSpeechInput, TranscribeAudioInput, TranslateAudioInput,
 };
 use crate::port::GenerationsMcpPort;
 
@@ -24,6 +24,7 @@ volcengine (seedance); digital-human lip-sync (avatar, kling) and motion mimicry
 (kling/vidu) use the same generation record pipeline.
 Speech synthesis: openai (gpt-4o-mini-tts), transcription and translation via whisper.
 Music generation: suno (text-to-music and lyrics-to-music).
+Sound effects: elevenlabs. Video extension: the same video surfaces accept a source video.
 
 Vendor dispatch happens through the cloudrouter media gateway (account-pool routed).
 Async vendors expose generation.retrieve tools; a retrieve waits for completion \
@@ -40,6 +41,7 @@ pub fn invoke(
         "image.create" => create_image(port, arguments_json),
         "image.retrieve" => retrieve(port, arguments_json),
         "video.create" => create_video(port, arguments_json),
+        "video.extend" => create_video_extend(port, arguments_json),
         "video.avatar" => create_avatar_video(port, arguments_json),
         "video.motion" => create_motion_mimicry(port, arguments_json),
         "video.retrieve" => retrieve(port, arguments_json),
@@ -48,6 +50,7 @@ pub fn invoke(
         "audio.translate" => create_translation(port, arguments_json),
         "music.create" => create_music(port, arguments_json),
         "music.retrieve" => retrieve(port, arguments_json),
+        "sound-effect.generate" => create_sound_effect(port, arguments_json),
         other => Err(format!("generations tool {other:?} is not implemented")),
     }
 }
@@ -164,6 +167,36 @@ fn create_speech(
         None,
     );
     run_create(port, GenerationModality::Voice, "speech", &command)
+}
+
+fn create_video_extend(
+    port: &Arc<dyn GenerationsMcpPort>,
+    arguments_json: &str,
+) -> Result<String, String> {
+    let input: GenerateVideoExtendInput = parse_arguments(arguments_json)?;
+    let command = crate::create_command(
+        &tenant_id(),
+        &input.prompt,
+        input.model.as_deref(),
+        crate::video_extend_parameters(&input),
+        None,
+    );
+    run_create(port, GenerationModality::Video, "video_extend", &command)
+}
+
+fn create_sound_effect(
+    port: &Arc<dyn GenerationsMcpPort>,
+    arguments_json: &str,
+) -> Result<String, String> {
+    let input: GenerateSoundEffectInput = parse_arguments(arguments_json)?;
+    let command = crate::create_command(
+        &tenant_id(),
+        &input.prompt,
+        input.model.as_deref(),
+        crate::sound_effect_parameters(&input),
+        None,
+    );
+    run_create(port, GenerationModality::Sfx, "sound_effects", &command)
 }
 
 fn create_avatar_video(

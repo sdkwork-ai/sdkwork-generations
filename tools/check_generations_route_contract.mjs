@@ -103,6 +103,7 @@ async function main() {
   );
   const source = await readFile(handlersPath, "utf8");
   const { registered, body } = collectRegisteredRoutes(source);
+  const generated = new Set([...source.matchAll(/^\s*api_create!\(\s*([A-Za-z0-9_]+)\s*,\s*"[^"]+"\s*,\s*[A-Za-z0-9_]+\s*\);/gm)].map(match => match[1]));
 
   const problems = [];
 
@@ -114,7 +115,7 @@ async function main() {
           "`route is not registered in the gateway route manifest` before the handler runs.",
       );
     }
-    if (!body.includes(`async fn ${entry.handler}(`)) {
+    if (!body.includes(`async fn ${entry.handler}(`) && !generated.has(entry.handler)) {
       problems.push(
         `${key} references handler \`${entry.handler}\`, which has no \`async fn ${entry.handler}(\` definition.`,
       );

@@ -159,7 +159,7 @@ pub enum GenerationPricingError {
 
 /// The estimation seam every host serving the generations app surface must
 /// implement (or leave unconfigured and answer 501).
-#[cfg_attr(feature = "http-axum", async_trait::async_trait)]
+#[async_trait::async_trait]
 pub trait GenerationPricingPort: Send + Sync {
     /// Estimate the credit consumption of one generation command.
     async fn estimate(
@@ -173,7 +173,7 @@ pub trait GenerationPricingPort: Send + Sync {
 /// `NotConfigured` so the HTTP surface fails loud instead of inventing a cost.
 pub struct UnconfiguredGenerationPricingPort;
 
-#[cfg_attr(feature = "http-axum", async_trait::async_trait)]
+#[async_trait::async_trait]
 impl GenerationPricingPort for UnconfiguredGenerationPricingPort {
     async fn estimate(
         &self,

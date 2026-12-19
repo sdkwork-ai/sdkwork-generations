@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ports::{CreateGenerationParams, GenerationOwnerScope};
+
 // ---------------------------------------------------------------------------
 // Enums
 // ---------------------------------------------------------------------------
@@ -236,6 +238,34 @@ pub struct CreateGenerationCommandRequest {
     pub conversation_id: Option<String>,
 }
 
+impl CreateGenerationCommandRequest {
+    /// Server-authoritative scope: client-supplied tenant and organization
+    /// selectors are never forwarded into persistence.
+    pub fn scoped_create_params(
+        &self,
+        scope: &GenerationOwnerScope,
+        modality: GenerationModality,
+        operation_type: &str,
+        provider: Option<String>,
+        preview: Option<String>,
+        metadata: serde_json::Value,
+    ) -> CreateGenerationParams {
+        CreateGenerationParams {
+            tenant_id: scope.tenant_id.clone(),
+            user_id: scope.user_id.clone(),
+            organization_id: scope.organization_id.clone(),
+            conversation_id: self.conversation_id.as_deref().map(str::trim).filter(|id| !id.is_empty()).map(|id| id.chars().take(128).collect()),
+            modality: modality.to_string(),
+            operation_type: operation_type.to_owned(),
+            source_provider: provider,
+            source_job_id: None,
+            prompt_preview: preview,
+            metadata,
+            input_asset_ids: self.input_asset_ids.clone().unwrap_or_default(),
+        }
+    }
+}
+
 /// Request body for generation actions (cancel / retry).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GenerationActionRequest {
@@ -266,6 +296,7 @@ pub struct SaveGenerationResultToAssetsRequest {
 /// Response returned when a generation command is accepted.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GenerationCommandResponse {
+    #[serde(flatten)]
     pub generation: GenerationRecord,
 }
 
@@ -329,6 +360,8 @@ pub struct ListGenerationsQuery {
     #[serde(rename = "operation_type")]
     pub operation_type: Option<String>,
     pub q: Option<String>,
+    #[serde(rename = "conversationId")]
+    pub conversation_id: Option<String>,
 }
 
 /// Query parameters for listing generation results.

@@ -49,3 +49,11 @@ notes:
       - ux_generation_delivery_generation
       - idx_generation_delivery_state_expiry
       - idx_generation_delivery_tenant_state
+  - table: generation_reconciliation_run
+    purpose: Persisted operator reconciliation-run registrations for the backend API.
+    indexes:
+      - idx_generation_reconciliation_run_tenant_created
+  - table: generation_action_receipt
+    purpose: Completed responses for idempotent management actions keyed by owner, request fingerprint, and protocol Idempotency-Key.
+    indexes:
+      - idx_generation_action_receipt_generation

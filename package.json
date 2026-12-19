@@ -14,7 +14,7 @@
     "check": "pnpm exec sdkwork-app check",
     "verify": "pnpm exec sdkwork-app verify",
     "clean": "pnpm exec sdkwork-app clean",
-    "sdk:generate": "node tools/generations_sdk_generate.mjs",
+    "sdk:generate": "node tools/generations_sdk_generate.mjs && node scripts/patch-generations-sdk-contract.mjs",
     "db:validate": "node ../sdkwork-specs/tools/check-database-framework-standard.mjs --root .",
     "db:materialize:contract": "node ../sdkwork-specs/tools/materialize-database-contract-from-baseline.mjs --root . --baseline database/ddl/baseline/postgres/0001_generations_baseline.sql --module-id generations --owner generations-platform --prefixes generation_ --engines postgres",
     "db:plan": "cargo run --manifest-path ../sdkwork-database/Cargo.toml -p sdkwork-database-cli -- --app-root . plan",

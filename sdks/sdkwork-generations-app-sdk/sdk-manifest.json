@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "sdkName": "sdkwork-generations-app-sdk",
+  "workspace": "sdkwork-generations-app-sdk",
   "sdkOwner": "sdkwork-generations",
   "sdkFamily": "sdkwork-generations-app-sdk",
   "apiAuthority": "sdkwork-generations-app-api",

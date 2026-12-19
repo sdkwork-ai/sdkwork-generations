@@ -3,6 +3,7 @@
 // SDKWORK-ASSEMBLY-LIB-CUSTOM
 
 mod bootstrap;
+mod admin_repository;
 mod generated;
 
 pub use bootstrap::{

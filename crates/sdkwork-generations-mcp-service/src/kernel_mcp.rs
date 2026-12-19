@@ -17,8 +17,8 @@ use sdkwork_agent_kernel::{
 
 use crate::dto::{
     GenerateAvatarVideoInput, GenerateImageInput, GenerateMotionMimicryInput, GenerateMusicInput,
-    GenerateVideoInput, GenerationRetrieveInput, SynthesizeSpeechInput, TranscribeAudioInput,
-    TranslateAudioInput,
+    GenerateSoundEffectInput, GenerateVideoExtendInput, GenerateVideoInput,
+    GenerationRetrieveInput, SynthesizeSpeechInput, TranscribeAudioInput, TranslateAudioInput,
 };
 use crate::port::GenerationsMcpPort;
 
@@ -80,6 +80,12 @@ impl GenerationsMcpProvider {
                 "media.generation.video",
             ),
             self.descriptor(
+                "video.extend",
+                "Extend an existing video clip from supplied source video URLs.",
+                serde_json::to_value(schemars::schema_for!(GenerateVideoExtendInput)).expect("video extend schema serializes"),
+                "media.generation.video",
+            ),
+            self.descriptor(
                 "video.retrieve",
                 "Retrieve a video generation by generation id. Waits for completion by default (up to the waitTimeoutSeconds budget).",
                 serde_json::to_value(schemars::schema_for!(GenerationRetrieveInput)).expect("retrieve schema serializes"),
@@ -120,6 +126,12 @@ impl GenerationsMcpProvider {
                 "Generate music tracks (text-to-music or lyrics-to-music).",
                 serde_json::to_value(schemars::schema_for!(GenerateMusicInput)).expect("music schema serializes"),
                 "media.generation.music",
+            ),
+            self.descriptor(
+                "sound-effect.generate",
+                "Generate one sound effect from a concrete description.",
+                serde_json::to_value(schemars::schema_for!(GenerateSoundEffectInput)).expect("sound effect schema serializes"),
+                "media.generation.audio",
             ),
             self.descriptor(
                 "music.retrieve",

@@ -4,10 +4,14 @@
 //! infrastructure (persistence, AI providers, asset catalog). Concrete
 //! implementations are injected at the assembly layer.
 
+pub mod admin;
 pub mod delivery;
 pub mod provider;
 pub mod repository;
 
+pub use admin::{
+    GenerationAdminRepository, ListDispatchJobsParams, ListSourceEventsParams,
+};
 pub use delivery::{
     DefaultRemoteOnlyDeliveryResolver, GenerationDeliveryFuture, GenerationDeliveryResolveRequest,
     GenerationDeliveryResolver,
@@ -17,7 +21,7 @@ pub use provider::{
     GenerationUsagePort, GenerationUsageSource,
 };
 pub use repository::{
-    CreateGenerationParams, GenerationOwnerScope, GenerationRepository, GenerationResultRepository,
+    ActionReservation, CreationReservation, CreateGenerationParams, GenerationOwnerScope, GenerationRepository, GenerationResultRepository,
     ListGenerationsParams, ListResultsParams, ListTimelineParams, TimelineRepository,
     UpdateGenerationProviderStateParams,
 };

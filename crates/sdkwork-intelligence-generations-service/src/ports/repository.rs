@@ -46,6 +46,25 @@ pub struct GenerationOwnerScope {
     pub tenant_id: String,
     /// Authenticated user id.
     pub user_id: String,
+    /// Authenticated organization boundary; tenant-global access is `"0"`.
+    pub organization_id: Option<String>,
+}
+
+/// Result of atomically claiming a caller's creation key.
+pub enum CreationReservation {
+    Create { id: String },
+    Replay(GenerationRecord),
+    Conflict,
+}
+
+/// Result of claiming an idempotent management-action key.
+pub enum ActionReservation {
+    /// The caller owns the key and may execute the action.
+    Proceed,
+    /// The same request already completed; return the stored response.
+    Replay(Value),
+    /// The key was used for a different request or is still in flight.
+    Conflict,
 }
 
 /// Parameters for listing generation records.
@@ -72,6 +91,31 @@ pub trait GenerationRepository: Send + Sync {
         &self,
         params: CreateGenerationParams,
     ) -> Result<GenerationRecord, GenerationsError>;
+
+    /// Insert a generation with a preallocated id, scoped to its authenticated
+    /// owner. The default preserves test-only implementations; production
+    /// overrides this to ensure the reservation and row share its idempotency key.
+    async fn create_scoped(
+        &self,
+        _scope: &GenerationOwnerScope,
+        id: String,
+        params: CreateGenerationParams,
+    ) -> Result<GenerationRecord, GenerationsError> {
+        let _ = id;
+        self.create(params).await
+    }
+
+    /// Atomically reserve a request key in the caller's tenant/user/org scope,
+    /// with an exact command fingerprint. Implementations must not dispatch and
+    /// must return the existing record for the same request.
+    async fn reserve_creation(
+        &self,
+        scope: &GenerationOwnerScope,
+        key: &str,
+        fingerprint: &str,
+        modality: &str,
+        operation_type: &str,
+    ) -> Result<CreationReservation, GenerationsError>;
 
     /// Retrieve one record owned by the scoped tenant and user.
     async fn get_for_owner(
@@ -103,6 +147,16 @@ pub trait GenerationRepository: Send + Sync {
         reason: Option<&str>,
     ) -> Result<Option<GenerationRecord>, GenerationsError>;
 
+    /// Load the creation command snapshot needed to re-dispatch a retry.
+    /// Test-only repositories may omit it; production stores it at creation.
+    async fn retry_snapshot(
+        &self,
+        _scope: &GenerationOwnerScope,
+        _id: &str,
+    ) -> Result<Option<Value>, GenerationsError> {
+        Ok(None)
+    }
+
     /// Set the favorite flag on a generation owned by the scoped tenant and user.
     async fn set_favorite(
         &self,
@@ -120,6 +174,41 @@ pub trait GenerationRepository: Send + Sync {
         &self,
         params: UpdateGenerationProviderStateParams,
     ) -> Result<Option<GenerationRecord>, GenerationsError>;
+
+    /// Atomically claim a management-action idempotency key for one owner and
+    /// request fingerprint. Implementations must not execute the action.
+    async fn reserve_action(
+        &self,
+        _scope: &GenerationOwnerScope,
+        _key: &str,
+        _operation: &str,
+        _generation_id: &str,
+        _fingerprint: &str,
+    ) -> Result<ActionReservation, GenerationsError> {
+        Ok(ActionReservation::Proceed)
+    }
+
+    /// Store the completed response so later replays return the same value.
+    async fn complete_action(
+        &self,
+        _scope: &GenerationOwnerScope,
+        _key: &str,
+        _operation: &str,
+        _response: &Value,
+    ) -> Result<(), GenerationsError> {
+        Ok(())
+    }
+
+    /// Release a pending claim after the action failed before producing a
+    /// response, so a retry with the same key may proceed.
+    async fn release_action(
+        &self,
+        _scope: &GenerationOwnerScope,
+        _key: &str,
+        _operation: &str,
+    ) -> Result<(), GenerationsError> {
+        Ok(())
+    }
 }
 
 /// Provider-assigned state to persist on a generation record.

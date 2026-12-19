@@ -66,6 +66,84 @@ pub(crate) fn create_command(
     }
 }
 
+/// Map the sound-effect tool input to the command parameter snapshot the
+/// provider adapters read (`generationConfig.loop` and friends).
+pub(crate) fn sound_effect_parameters(
+    input: &GenerateSoundEffectInput,
+) -> serde_json::Value {
+    let mut parameters = serde_json::Map::new();
+    if let Some(vendor) = input.vendor.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        parameters.insert("vendor".to_string(), serde_json::json!(vendor));
+    }
+    if let Some(format) = input.response_format.as_deref() {
+        parameters.insert("responseFormat".to_string(), serde_json::json!(format));
+    }
+    let mut generation_config = serde_json::Map::new();
+    if let Some(duration) = input.duration_seconds {
+        generation_config.insert("durationSeconds".to_string(), serde_json::json!(duration));
+    }
+    if let Some(loop_enabled) = input.loop_enabled {
+        generation_config.insert("loop".to_string(), serde_json::json!(loop_enabled));
+    }
+    if let Some(prompt_influence) = input.prompt_influence {
+        generation_config.insert("promptInfluence".to_string(), serde_json::json!(prompt_influence));
+    }
+    if !generation_config.is_empty() {
+        parameters.insert("generationConfig".to_string(), serde_json::Value::Object(generation_config));
+    }
+    serde_json::Value::Object(parameters)
+}
+
+/// Map the video-extension tool input to command parameters, preserving the
+/// ordered source-video URLs the adapters consume.
+pub(crate) fn video_extend_parameters(
+    input: &GenerateVideoExtendInput,
+) -> serde_json::Value {
+    let mut parameters = serde_json::Map::new();
+    if let Some(vendor) = input.vendor.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        parameters.insert("vendor".to_string(), serde_json::json!(vendor));
+    }
+    let mut generation_config = serde_json::Map::new();
+    if let Some(duration) = input.duration_seconds {
+        generation_config.insert("durationSeconds".to_string(), serde_json::json!(duration));
+    }
+    if let Some(aspect_ratio) = input.aspect_ratio.as_deref() {
+        generation_config.insert("aspectRatio".to_string(), serde_json::json!(aspect_ratio));
+    }
+    if let Some(resolution) = input.resolution.as_deref() {
+        generation_config.insert("resolution".to_string(), serde_json::json!(resolution));
+    }
+    if !generation_config.is_empty() {
+        parameters.insert("generationConfig".to_string(), serde_json::Value::Object(generation_config));
+    }
+    if let Some(seed) = input.seed {
+        parameters.insert("seed".to_string(), serde_json::json!(seed));
+    }
+    if let Some(negative_prompt) = input.negative_prompt.as_deref() {
+        parameters.insert("negativePrompt".to_string(), serde_json::json!(negative_prompt));
+    }
+    if let Some(mode) = input.mode.as_deref() {
+        parameters.insert("mode".to_string(), serde_json::json!(mode));
+    }
+    if let Some(cfg_scale) = input.cfg_scale {
+        parameters.insert("cfgScale".to_string(), serde_json::json!(cfg_scale));
+    }
+    if let Some(images) = reference_image_entries(&input.reference_images, &[]) {
+        parameters.insert("referenceImages".to_string(), serde_json::json!(images));
+    }
+    let videos = input
+        .reference_videos
+        .iter()
+        .map(|url| url.trim())
+        .filter(|url| !url.is_empty())
+        .map(|url| serde_json::json!({ "url": url }))
+        .collect::<Vec<_>>();
+    if !videos.is_empty() {
+        parameters.insert("referenceVideos".to_string(), serde_json::json!(videos));
+    }
+    serde_json::Value::Object(parameters)
+}
+
 /// Serialize a generation record and its results for MCP tool output.
 pub(crate) fn generation_payload(
     record: &GenerationRecord,
@@ -216,11 +294,12 @@ mod tests {
             .iter()
             .map(|tool| tool.name.to_string())
             .collect::<Vec<_>>();
-        assert_eq!(names.len(), 11);
+        assert_eq!(names.len(), 13);
         for expected in [
             "generation.image.create",
             "generation.image.retrieve",
             "generation.video.create",
+            "generation.video.extend",
             "generation.video.retrieve",
             "generation.video.avatar",
             "generation.video.motion",
@@ -229,6 +308,7 @@ mod tests {
             "generation.audio.translate",
             "generation.music.create",
             "generation.music.retrieve",
+            "generation.sound-effect.generate",
         ] {
             assert!(names.contains(&expected.to_string()), "missing {expected}");
         }
@@ -292,7 +372,7 @@ mod kernel_mcp_tests {
             .list_tools(GENERATIONS_MCP_SERVER_ID)
             .expect("tools list");
 
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 13);
         for tool in &tools {
             assert!(
                 tool.tool_id.starts_with("mcp__generations__"),
@@ -320,6 +400,8 @@ mod kernel_mcp_tests {
         for tool_id in [
             "mcp__generations__video.avatar",
             "mcp__generations__video.motion",
+            "mcp__generations__video.extend",
+            "mcp__generations__sound-effect.generate",
             "mcp__generations__audio.transcribe",
             "mcp__generations__audio.translate",
         ] {
@@ -364,5 +446,44 @@ mod kernel_mcp_tests {
             .expect("invoke returns a failed result");
         assert_eq!(result.status, "failed");
         assert!(result.error.is_some());
+    }
+
+    #[test]
+    fn invoke_routes_video_extend_and_sound_effects_to_their_operations() {
+        let port: Arc<dyn crate::port::GenerationsMcpPort> =
+            Arc::new(InMemoryGenerationsMcpPort::new());
+        let provider = GenerationsMcpProvider::new(Arc::clone(&port));
+
+        let extended = provider
+            .invoke_tool(
+                GENERATIONS_MCP_SERVER_ID,
+                ToolCall::new(
+                    "call-extend",
+                    "mcp__generations__video.extend",
+                    r#"{"prompt": "Continue the shot", "referenceVideos": ["https://cdn.example/source.mp4"], "durationSeconds": 4}"#,
+                ),
+            )
+            .expect("invoke succeeds");
+        assert_eq!(extended.status, "succeeded", "{:?}", extended.error);
+        let output: serde_json::Value =
+            serde_json::from_str(&extended.output).expect("output parses");
+        assert_eq!(output["generation"]["modality"], "video");
+        assert_eq!(output["generation"]["operationType"], "video_extend");
+
+        let sound = provider
+            .invoke_tool(
+                GENERATIONS_MCP_SERVER_ID,
+                ToolCall::new(
+                    "call-sound",
+                    "mcp__generations__sound-effect.generate",
+                    r#"{"prompt": "Rain on a tin roof", "durationSeconds": 3, "loop": true, "promptInfluence": 0.4}"#,
+                ),
+            )
+            .expect("invoke succeeds");
+        assert_eq!(sound.status, "succeeded", "{:?}", sound.error);
+        let output: serde_json::Value =
+            serde_json::from_str(&sound.output).expect("output parses");
+        assert_eq!(output["generation"]["modality"], "sfx");
+        assert_eq!(output["generation"]["operationType"], "sound_effects");
     }
 }

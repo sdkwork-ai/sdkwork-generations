@@ -60,6 +60,9 @@ async fn assemble_business_routes(
     let usage_port = Arc::new(repository::PostgresGenerationUsageRecorder::new(
         pool.clone(),
     ));
+    let admin_repository = Arc::new(
+        crate::admin_repository::PostgresGenerationAdminRepository::new(pool.clone()),
+    );
 
     let state = sdkwork_intelligence_generations_service::GenerationsServiceState::new(
         generation_repo,
@@ -72,7 +75,8 @@ async fn assemble_business_routes(
     )
     .with_pricing_port(pricing_port.unwrap_or_else(|| {
         Arc::new(sdkwork_intelligence_generations_service::UnconfiguredGenerationPricingPort)
-    }));
+    }))
+    .with_admin_repository(admin_repository);
 
     let app_router = sdkwork_routes_generations_app_api::build_router().with_state(state.clone());
     let backend_router = sdkwork_routes_generations_backend_api::build_router().with_state(state);
@@ -244,15 +248,13 @@ pub fn app_api_route_manifest() -> HttpRouteManifest {
 /// Repository module.
 mod repository {
     use async_trait::async_trait;
-    use serde_json::Value;
-
     use sdkwork_intelligence_generations_service::domain::models::{
         GenerationModality, GenerationRecord, GenerationResult, GenerationStatus,
         GenerationTimelineEvent,
     };
     use sdkwork_intelligence_generations_service::error::GenerationsError;
     use sdkwork_intelligence_generations_service::ports::{
-        CreateGenerationParams, GenerationOwnerScope, GenerationRepository,
+        ActionReservation, CreateGenerationParams, CreationReservation, GenerationOwnerScope, GenerationRepository,
         GenerationResultRepository, GenerationUsageFact, GenerationUsagePort,
         ListGenerationsParams, ListResultsParams, ListTimelineParams, TimelineRepository,
         UpdateGenerationProviderStateParams,
@@ -285,16 +287,12 @@ mod repository {
 
             Ok(row.map(|r| r.into_record()))
         }
-    }
 
-    #[async_trait]
-    impl GenerationRepository for PostgresGenerationRepository {
-        async fn create(
-            &self,
-            params: CreateGenerationParams,
-        ) -> Result<GenerationRecord, GenerationsError> {
-            let id = uuid::Uuid::new_v4().to_string();
-            let now = chrono::Utc::now().to_rfc3339();
+        async fn insert_record(&self, id: &str, params: &CreateGenerationParams) -> Result<GenerationRecord, GenerationsError> {
+            self.insert_record_keyed(id, params, None).await
+        }
+
+        async fn insert_record_keyed(&self, id: &str, params: &CreateGenerationParams, key: Option<(&str, &str)>) -> Result<GenerationRecord, GenerationsError> {
             let input_refs = serde_json::to_value(&params.input_asset_ids).map_err(|e| {
                 GenerationsError::Internal(format!("failed to serialize input refs: {e}"))
             })?;
@@ -304,10 +302,11 @@ mod repository {
                 INSERT INTO generation_record (
                     id, tenant_id, organization_id, user_id, conversation_id, modality, status,
                     operation_type, source_provider, source_job_id, prompt_preview,
-                    parameter_snapshot, input_refs_json, created_at, updated_at
+                    parameter_snapshot, input_refs_json, idempotency_key, prompt_hash, created_at, updated_at
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, $8, $9, $10, $11, $12,
-                        CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                VALUES ($1, $2, $3, $4, $5, $6, $15, $7, $8, $9, $10, $11, $12,
+                        $13, $14, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT DO NOTHING
                 "#,
             )
             .bind(&id)
@@ -326,27 +325,107 @@ mod repository {
             .bind(&params.prompt_preview)
             .bind(&params.metadata)
             .bind(&input_refs)
+            .bind(key.map(|entry| entry.0))
+            .bind(key.map(|entry| entry.1))
+            .bind(if params.operation_type == "reservation" { "running" } else { "queued" })
             .execute(&self.pool)
             .await?;
 
-            Ok(GenerationRecord {
-                id,
-                tenant_id: params.tenant_id,
-                organization_id: params.organization_id,
-                conversation_id: params.conversation_id,
-                user_id: params.user_id,
-                modality: GenerationModality::parse(&params.modality)
-                    .unwrap_or(GenerationModality::Image),
-                status: GenerationStatus::Queued,
-                operation_type: params.operation_type,
-                source_provider: params.source_provider,
-                source_job_id: params.source_job_id,
-                prompt_preview: params.prompt_preview,
-                favorite: false,
-                result_count: 0,
-                created_at: now.clone(),
-                updated_at: now,
-            })
+            let row = sqlx::query_as::<_, GenerationRecordRow>(
+                "SELECT id, tenant_id, organization_id, conversation_id, user_id, modality, status, operation_type, source_provider, source_job_id, prompt_preview, favorite, result_count, created_at, updated_at FROM generation_record WHERE id = $1",
+            ).bind(id).fetch_one(&self.pool).await?;
+            Ok(row.into_record())
+        }
+
+    }
+
+    #[async_trait]
+    impl GenerationRepository for PostgresGenerationRepository {
+        async fn create(
+            &self,
+            params: CreateGenerationParams,
+        ) -> Result<GenerationRecord, GenerationsError> {
+            let id = uuid::Uuid::new_v4().to_string();
+            self.insert_record(&id, &params).await
+        }
+
+        async fn create_scoped(
+            &self,
+            scope: &GenerationOwnerScope,
+            id: String,
+            mut params: CreateGenerationParams,
+        ) -> Result<GenerationRecord, GenerationsError> {
+            params.tenant_id = scope.tenant_id.clone();
+            params.organization_id = Some(scope.organization_id.clone().unwrap_or_else(|| "0".into()));
+            params.user_id = scope.user_id.clone();
+            let organization_id = scope.organization_id.as_deref().unwrap_or("0");
+            let existing = sqlx::query_as::<_, (String, String)>(
+                "SELECT operation_type, status FROM generation_record WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND user_id = $4",
+            ).bind(&id).bind(&scope.tenant_id).bind(organization_id).bind(&scope.user_id)
+                .fetch_optional(&self.pool).await?;
+            match existing {
+                None => self.insert_record(&id, &params).await,
+                Some((operation, status)) if operation == "reservation" && status == "queued" => {
+                    let refs = serde_json::to_value(&params.input_asset_ids)?;
+                    let result = sqlx::query(
+                        "UPDATE generation_record SET conversation_id = $2, modality = $3, operation_type = $4, source_provider = $5, prompt_preview = $6, parameter_snapshot = $7, input_refs_json = $8, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND user_id = $9 AND tenant_id = $10 AND organization_id = $11 AND operation_type = 'reservation' AND status = 'queued'",
+                    ).bind(&id).bind(&params.conversation_id).bind(&params.modality).bind(&params.operation_type)
+                        .bind(&params.source_provider).bind(&params.prompt_preview).bind(&params.metadata).bind(refs)
+                        .bind(&scope.user_id).bind(&scope.tenant_id).bind(organization_id)
+                        .execute(&self.pool).await?;
+                    if result.rows_affected() != 1 {
+                        return Err(GenerationsError::Conflict("generation claim is no longer active".into()));
+                    }
+                    self.get_for_owner(scope, &id).await?.ok_or_else(|| GenerationsError::NotFound(id))
+                }
+                Some(_) => Err(GenerationsError::Conflict("generation id was already used".into())),
+            }
+        }
+
+        async fn reserve_creation(
+            &self,
+            scope: &GenerationOwnerScope,
+            key: &str,
+            fingerprint: &str,
+            modality: &str,
+            _operation_type: &str,
+        ) -> Result<CreationReservation, GenerationsError> {
+            let mut tx = self.pool.begin().await?;
+            let candidate = uuid::Uuid::new_v4().to_string();
+            let organization_id = scope.organization_id.as_deref().unwrap_or("0");
+            // Serialize first claims per caller without locking unrelated
+            // requests. A pending claim is hidden from owner reads/listings.
+            // Advisory locks take a bigint key. Build one unambiguous text key
+            // with json_build_array instead of a NUL separator: PostgreSQL
+            // rejects the NUL character in text values.
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(json_build_array($1::text, $2::text, $3::text, $4::text)::text, 0))")
+                .bind(&scope.tenant_id).bind(organization_id).bind(&scope.user_id).bind(key)
+                .execute(&mut *tx).await?;
+            let existing = sqlx::query_as::<_, (String, Option<String>, String, bool, String)>(
+                "SELECT id, prompt_hash, operation_type, (updated_at > CURRENT_TIMESTAMP - INTERVAL '120 seconds') AS fresh, modality FROM generation_record WHERE tenant_id = $1 AND organization_id = $2 AND user_id = $3 AND idempotency_key = $4 FOR UPDATE",
+            ).bind(&scope.tenant_id).bind(organization_id).bind(&scope.user_id).bind(key)
+                .fetch_optional(&mut *tx).await?;
+            let outcome = match existing {
+                Some((_, Some(stored), _, _, _)) if stored != fingerprint => CreationReservation::Conflict,
+                Some((_, _, operation, fresh, _)) if operation == "reservation" && fresh => CreationReservation::Conflict,
+                Some((id, _, operation, false, _)) if operation == "reservation" => {
+                    sqlx::query("UPDATE generation_record SET updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND operation_type = 'reservation' AND status = 'queued'")
+                        .bind(&id).execute(&mut *tx).await?;
+                    CreationReservation::Create { id }
+                }
+                Some((id, _, _, _, _)) => self.get_for_owner(scope, &id).await?
+                    .map_or(CreationReservation::Conflict, CreationReservation::Replay),
+                None if modality.is_empty() => CreationReservation::Conflict,
+                None => {
+                    sqlx::query("INSERT INTO generation_record (id, tenant_id, organization_id, user_id, modality, operation_type, source_provider, status, idempotency_key, prompt_hash, input_refs_json, parameter_snapshot) VALUES ($1, $2, $3, $4, $5, 'reservation', '', 'queued', $6, $7, '[]'::jsonb, '{}'::jsonb)")
+                        .bind(&candidate).bind(&scope.tenant_id).bind(organization_id).bind(&scope.user_id)
+                        .bind(modality).bind(key).bind(fingerprint)
+                        .execute(&mut *tx).await?;
+                    CreationReservation::Create { id: candidate }
+                }
+            };
+            tx.commit().await?;
+            Ok(outcome)
         }
 
         async fn get_for_owner(
@@ -355,11 +434,12 @@ mod repository {
             id: &str,
         ) -> Result<Option<GenerationRecord>, GenerationsError> {
             let row = sqlx::query_as::<_, GenerationRecordRow>(
-                "SELECT id, tenant_id, organization_id, conversation_id, user_id, modality, status, operation_type, source_provider, source_job_id, prompt_preview, favorite, result_count, created_at, updated_at FROM generation_record WHERE id = $1 AND tenant_id = $2 AND user_id = $3",
+                "SELECT id, tenant_id, organization_id, conversation_id, user_id, modality, status, operation_type, source_provider, source_job_id, prompt_preview, favorite, result_count, created_at, updated_at FROM generation_record WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND organization_id = $4 AND operation_type <> 'reservation'",
             )
             .bind(id)
             .bind(&scope.tenant_id)
             .bind(&scope.user_id)
+            .bind(scope.organization_id.as_deref().unwrap_or("0"))
             .fetch_optional(&self.pool)
             .await?;
 
@@ -423,7 +503,8 @@ mod repository {
             // no injection surface (the audit `AssertSqlSafe` asserts).
             let mut query = sqlx::query_as::<_, GenerationRecordRow>(sqlx::AssertSqlSafe(sql))
                 .bind(&scope.tenant_id)
-                .bind(&scope.user_id);
+                .bind(&scope.user_id)
+                .bind(scope.organization_id.as_deref().unwrap_or("0"));
             if let Some(value) = binds.conversation_id.as_deref() {
                 query = query.bind(value);
             }
@@ -469,14 +550,15 @@ mod repository {
             _reason: Option<&str>,
         ) -> Result<Option<GenerationRecord>, GenerationsError> {
             sqlx::query(
-                "UPDATE generation_record SET status = 'canceled', updated_at = $4 WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND status NOT IN ('succeeded', 'failed', 'canceled')"
+                "UPDATE generation_record SET status = 'canceled', updated_at = $5 WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND organization_id = $4 AND status NOT IN ('succeeded', 'failed', 'canceled')"
             )
             .bind(id)
-            .bind(&scope.tenant_id)
-            .bind(&scope.user_id)
-            .bind(chrono::Utc::now())
-            .execute(&self.pool)
-            .await?;
+                .bind(&scope.tenant_id)
+                .bind(&scope.user_id)
+                .bind(scope.organization_id.as_deref().unwrap_or("0"))
+                .bind(chrono::Utc::now())
+                .execute(&self.pool)
+                .await?;
 
             // Returns the record whether the transition applied or the record
             // was already terminal; a record outside the scope resolves to None.
@@ -490,14 +572,15 @@ mod repository {
             _reason: Option<&str>,
         ) -> Result<Option<GenerationRecord>, GenerationsError> {
             let rows_affected = sqlx::query(
-                "UPDATE generation_record SET status = 'queued', updated_at = $4 WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND status IN ('failed', 'canceled')"
+                "UPDATE generation_record SET status = 'queued', updated_at = $5 WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND organization_id = $4 AND status IN ('failed', 'canceled')"
             )
             .bind(id)
-            .bind(&scope.tenant_id)
-            .bind(&scope.user_id)
-            .bind(chrono::Utc::now())
-            .execute(&self.pool)
-            .await?
+                .bind(&scope.tenant_id)
+                .bind(&scope.user_id)
+                .bind(scope.organization_id.as_deref().unwrap_or("0"))
+                .bind(chrono::Utc::now())
+                .execute(&self.pool)
+                .await?
             .rows_affected();
 
             if rows_affected == 0 {
@@ -507,6 +590,23 @@ mod repository {
             self.get_for_owner(scope, id).await
         }
 
+        async fn retry_snapshot(
+            &self,
+            scope: &GenerationOwnerScope,
+            id: &str,
+        ) -> Result<Option<serde_json::Value>, GenerationsError> {
+            let snapshot = sqlx::query_scalar::<_, serde_json::Value>(
+                "SELECT parameter_snapshot FROM generation_record WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND user_id = $4 AND operation_type <> 'reservation'",
+            )
+            .bind(id)
+            .bind(&scope.tenant_id)
+            .bind(scope.organization_id.as_deref().unwrap_or("0"))
+            .bind(&scope.user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(snapshot)
+        }
+
         async fn set_favorite(
             &self,
             scope: &GenerationOwnerScope,
@@ -514,13 +614,14 @@ mod repository {
             favorite: bool,
         ) -> Result<Option<GenerationRecord>, GenerationsError> {
             let rows_affected = sqlx::query(
-                "UPDATE generation_record SET favorite = $4, updated_at = $5 WHERE id = $1 AND tenant_id = $2 AND user_id = $3"
+                "UPDATE generation_record SET favorite = $5, updated_at = $6 WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND organization_id = $4"
             )
             .bind(id)
-            .bind(&scope.tenant_id)
-            .bind(&scope.user_id)
-            .bind(favorite)
-            .bind(chrono::Utc::now())
+                .bind(&scope.tenant_id)
+                .bind(&scope.user_id)
+                .bind(scope.organization_id.as_deref().unwrap_or("0"))
+                .bind(favorite)
+                .bind(chrono::Utc::now())
             .execute(&self.pool)
             .await?
             .rows_affected();
@@ -569,6 +670,94 @@ mod repository {
             }
             self.get_record(&params.id).await
         }
+
+        async fn reserve_action(
+            &self,
+            scope: &GenerationOwnerScope,
+            key: &str,
+            operation: &str,
+            generation_id: &str,
+            fingerprint: &str,
+        ) -> Result<ActionReservation, GenerationsError> {
+            let mut tx = self.pool.begin().await?;
+            let organization_id = scope.organization_id.as_deref().unwrap_or("0");
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(json_build_array($1::text, $2::text, $3::text, $4::text)::text, 0))")
+                .bind(&scope.tenant_id).bind(organization_id).bind(&scope.user_id).bind(key)
+                .execute(&mut *tx).await?;
+            let existing = sqlx::query_as::<_, (String, String, Option<serde_json::Value>, bool)>(
+                "SELECT operation_type, request_hash, response_json, (updated_at > CURRENT_TIMESTAMP - INTERVAL '120 seconds') AS fresh FROM generation_action_receipt WHERE tenant_id = $1 AND organization_id = $2 AND user_id = $3 AND idempotency_key = $4 FOR UPDATE",
+            ).bind(&scope.tenant_id).bind(organization_id).bind(&scope.user_id).bind(key)
+                .fetch_optional(&mut *tx).await?;
+            let outcome = match existing {
+                Some((stored_operation, stored_hash, _, _))
+                    if stored_operation != operation || stored_hash != fingerprint =>
+                {
+                    ActionReservation::Conflict
+                }
+                Some((_, _, Some(response), _)) => ActionReservation::Replay(response),
+                Some((_, _, None, true)) => ActionReservation::Conflict,
+                Some((_, _, None, false)) => {
+                    sqlx::query(
+                        "UPDATE generation_action_receipt SET operation_type = $5, generation_id = $6, request_hash = $7, updated_at = CURRENT_TIMESTAMP WHERE tenant_id = $1 AND organization_id = $2 AND user_id = $3 AND idempotency_key = $4 AND response_json IS NULL",
+                    )
+                    .bind(&scope.tenant_id).bind(organization_id).bind(&scope.user_id).bind(key)
+                    .bind(operation).bind(generation_id).bind(fingerprint)
+                    .execute(&mut *tx).await?;
+                    ActionReservation::Proceed
+                }
+                None => {
+                    sqlx::query(
+                        "INSERT INTO generation_action_receipt (tenant_id, organization_id, user_id, idempotency_key, operation_type, generation_id, request_hash, response_json) VALUES ($1, $2, $3, $4, $5, $6, $7, NULL)",
+                    )
+                    .bind(&scope.tenant_id).bind(organization_id).bind(&scope.user_id).bind(key)
+                    .bind(operation).bind(generation_id).bind(fingerprint)
+                    .execute(&mut *tx).await?;
+                    ActionReservation::Proceed
+                }
+            };
+            tx.commit().await?;
+            Ok(outcome)
+        }
+
+        async fn complete_action(
+            &self,
+            scope: &GenerationOwnerScope,
+            key: &str,
+            operation: &str,
+            response: &serde_json::Value,
+        ) -> Result<(), GenerationsError> {
+            sqlx::query(
+                "UPDATE generation_action_receipt SET response_json = $5, updated_at = CURRENT_TIMESTAMP WHERE tenant_id = $1 AND organization_id = $2 AND user_id = $3 AND idempotency_key = $4 AND operation_type = $6",
+            )
+            .bind(&scope.tenant_id)
+            .bind(scope.organization_id.as_deref().unwrap_or("0"))
+            .bind(&scope.user_id)
+            .bind(key)
+            .bind(response)
+            .bind(operation)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn release_action(
+            &self,
+            scope: &GenerationOwnerScope,
+            key: &str,
+            operation: &str,
+        ) -> Result<(), GenerationsError> {
+            sqlx::query(
+                "DELETE FROM generation_action_receipt WHERE tenant_id = $1 AND organization_id = $2 AND user_id = $3 AND idempotency_key = $4 AND operation_type = $5 AND response_json IS NULL",
+            )
+            .bind(&scope.tenant_id)
+            .bind(scope.organization_id.as_deref().unwrap_or("0"))
+            .bind(&scope.user_id)
+            .bind(key)
+            .bind(operation)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
     }
 
     #[derive(sqlx::FromRow)]
@@ -604,9 +793,9 @@ mod repository {
         cursor: bool,
     ) -> String {
         let mut sql = String::from(
-            "SELECT id, tenant_id, organization_id, conversation_id, user_id, modality, status, operation_type, source_provider, source_job_id, prompt_preview, favorite, result_count, created_at, updated_at FROM generation_record WHERE tenant_id = $1 AND user_id = $2",
+            "SELECT id, tenant_id, organization_id, conversation_id, user_id, modality, status, operation_type, source_provider, source_job_id, prompt_preview, favorite, result_count, created_at, updated_at FROM generation_record WHERE tenant_id = $1 AND user_id = $2 AND organization_id = $3 AND operation_type <> 'reservation'",
         );
-        let mut placeholder = 3usize;
+        let mut placeholder = 4usize;
         if conversation_id {
             sql.push_str(&format!(" AND conversation_id = ${placeholder}"));
             placeholder += 1;
@@ -699,8 +888,8 @@ mod repository {
     #[test]
     fn list_sql_without_filters_binds_owner_and_limit_only() {
         let sql = assemble_generation_list_sql(false, false, false, false, false, false);
-        assert!(sql.contains("WHERE tenant_id = $1 AND user_id = $2"));
-        assert!(sql.ends_with("ORDER BY created_at DESC, id DESC LIMIT $3"));
+        assert!(sql.contains("WHERE tenant_id = $1 AND user_id = $2 AND organization_id = $3"));
+        assert!(sql.ends_with("ORDER BY created_at DESC, id DESC LIMIT $4"));
         assert!(!sql.contains("conversation_id ="));
         assert!(!sql.contains(" AND status ="));
         assert!(!sql.contains(" AND modality ="));
@@ -711,23 +900,24 @@ mod repository {
     #[test]
     fn list_sql_numbers_every_filter_clause_in_bind_order() {
         let sql = assemble_generation_list_sql(true, true, true, true, true, true);
-        assert!(sql.contains(" AND conversation_id = $3"));
-        assert!(sql.contains(" AND status = $4"));
-        assert!(sql.contains(" AND modality = $5"));
-        assert!(sql.contains(" AND operation_type = $6"));
-        assert!(sql.contains(" AND prompt_preview ILIKE $7"));
-        assert!(sql.contains(" AND (created_at, id) < ($8::timestamptz, $9)"));
-        assert!(sql.ends_with("ORDER BY created_at DESC, id DESC LIMIT $10"));
+        assert!(sql.contains(" AND organization_id = $3"));
+        assert!(sql.contains(" AND conversation_id = $4"));
+        assert!(sql.contains(" AND status = $5"));
+        assert!(sql.contains(" AND modality = $6"));
+        assert!(sql.contains(" AND operation_type = $7"));
+        assert!(sql.contains(" AND prompt_preview ILIKE $8"));
+        assert!(sql.contains(" AND (created_at, id) < ($9::timestamptz, $10)"));
+        assert!(sql.ends_with("ORDER BY created_at DESC, id DESC LIMIT $11"));
     }
 
     #[test]
     fn list_sql_keeps_clauses_absent_when_their_filter_is_off() {
         let sql = assemble_generation_list_sql(false, true, false, false, true, false);
         assert!(!sql.contains("conversation_id ="));
-        assert!(sql.contains(" AND status = $3"));
+        assert!(sql.contains(" AND status = $4"));
         assert!(!sql.contains(" AND modality"));
-        assert!(sql.contains(" AND prompt_preview ILIKE $4"));
-        assert!(sql.ends_with("LIMIT $5"));
+        assert!(sql.contains(" AND prompt_preview ILIKE $5"));
+        assert!(sql.ends_with("LIMIT $6"));
     }
 
     // -----------------------------------------------------------------------

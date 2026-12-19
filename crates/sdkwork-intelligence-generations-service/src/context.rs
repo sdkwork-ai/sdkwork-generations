@@ -15,6 +15,8 @@ pub struct GenerationsHttpRequestContext {
     pub user_id: String,
     /// Request correlation id.
     pub trace_id: String,
+    /// Protocol Idempotency-Key header; none for background workers.
+    pub idempotency_key: Option<String>,
     /// Verified caller credentials for the outbound provider call
     /// (`APP_SDK_INTEGRATION_SPEC.md` §5.2.1). Never serialized, never logged;
     /// empty on a background/worker path that uses a declared service identity.
@@ -67,6 +69,7 @@ impl GenerationsRequestContext {
                 organization_id,
                 user_id,
                 trace_id,
+                idempotency_key: None,
                 caller: CallerCredentials::default(),
             },
         }

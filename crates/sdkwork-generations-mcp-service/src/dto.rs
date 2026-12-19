@@ -87,6 +87,46 @@ pub struct GenerateVideoInput {
     pub last_frame: Option<String>,
 }
 
+/// Input for `generation.video.extend`.
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateVideoExtendInput {
+    /// Prompt describing how the source clip should continue.
+    pub prompt: String,
+    /// Supplied source video URLs to extend.
+    pub reference_videos: Vec<String>,
+    /// Optional companion reference image URLs.
+    #[serde(default)]
+    pub reference_images: Vec<String>,
+    /// Vendor slug (`openai`, `kling`, `vidu`, `volcengine`).
+    #[serde(default)]
+    pub vendor: Option<String>,
+    /// Provider model id or catalog key.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Requested extension duration in seconds.
+    #[serde(default)]
+    pub duration_seconds: Option<i64>,
+    /// Requested aspect ratio, for example `16:9`.
+    #[serde(default)]
+    pub aspect_ratio: Option<String>,
+    /// Requested resolution, for example `1080p`.
+    #[serde(default)]
+    pub resolution: Option<String>,
+    /// Reproducibility seed consumed by vendors that support one.
+    #[serde(default)]
+    pub seed: Option<i64>,
+    /// Negative prompt steering the vendor away from content.
+    #[serde(default)]
+    pub negative_prompt: Option<String>,
+    /// Generation quality mode.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Prompt adherence scale.
+    #[serde(default)]
+    pub cfg_scale: Option<f64>,
+}
+
 /// Input for `generation.speech.create`.
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -161,6 +201,12 @@ pub struct GenerateSoundEffectInput {
     /// Audio response format, for example `mp3` or `wav`.
     #[serde(default)]
     pub response_format: Option<String>,
+    /// Whether an ambience/effect should loop when the vendor supports it.
+    #[serde(default, alias = "loop")]
+    pub loop_enabled: Option<bool>,
+    /// Prompt adherence scale for the sound effect.
+    #[serde(default)]
+    pub prompt_influence: Option<f64>,
 }
 
 /// Input for `generation.video.avatar`.

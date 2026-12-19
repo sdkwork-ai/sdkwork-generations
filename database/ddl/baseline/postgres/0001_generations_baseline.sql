@@ -559,4 +559,34 @@ CREATE INDEX IF NOT EXISTS idx_generation_delivery_state_expiry
 CREATE INDEX IF NOT EXISTS idx_generation_delivery_tenant_state
     ON generation_delivery (tenant_id, delivery_state);
 
+CREATE TABLE IF NOT EXISTS generation_reconciliation_run (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    source_provider TEXT,
+    operator_id TEXT NOT NULL,
+    dry_run BOOLEAN NOT NULL DEFAULT FALSE,
+    status TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_generation_reconciliation_run_tenant_created
+    ON generation_reconciliation_run (tenant_id, created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS generation_action_receipt (
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    user_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    operation_type TEXT NOT NULL,
+    generation_id TEXT NOT NULL REFERENCES generation_record(id) ON DELETE CASCADE,
+    request_hash TEXT NOT NULL,
+    response_json JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tenant_id, organization_id, user_id, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_generation_action_receipt_generation
+    ON generation_action_receipt (generation_id);
+
 COMMIT;
