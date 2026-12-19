@@ -590,6 +590,79 @@ async fn sound_effect_generation_sends_the_elevenlabs_sound_request_and_parses_i
 }
 
 // ---------------------------------------------------------------------------
+// Distributed login state: the caller's dual tokens cross the service hop
+// ---------------------------------------------------------------------------
+
+/// A caller-bound dispatch keeps the user's login state across the distributed
+/// call: the verified `auth_token` and `access_token` (the dual-token pair
+/// every SDKWork service resolves tenant / organization scope from) travel as
+/// `Authorization: Bearer <auth_token>` + `Access-Token: <access_token>` to
+/// the next service, replacing the declared service API key.
+///
+/// The client never projects tenant / organization identity onto the wire:
+/// no `x-sdkwork-tenant-id` / `x-tenant-id` / `x-user-id` / `x-platform`
+/// header is forged from the credentials. Scope stays server-resolved from
+/// the verified token pair (TENANT → organization 0, ORGANIZATION → its own
+/// organization).
+#[tokio::test]
+async fn caller_dual_tokens_reach_the_vendor_and_no_tenant_projection_header_is_forged() {
+    let vendor = start_mock_vendor(
+        r#"{"created":1,"data":[{"url":"https://cdn.example/dual-token.png"}]}"#,
+    )
+    .await;
+    let provider = ImageGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let caller = sdkwork_utils_rust::caller_identity::CallerCredentials::new(
+        Some("caller-auth-token".to_string()),
+        Some("caller-access-token".to_string()),
+    );
+    let caller_context = GenerationsRequestContext::from_parts(
+        "tenant-1".to_string(),
+        "user-1".to_string(),
+        "trace-1".to_string(),
+    )
+    .with_caller(caller);
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Image, "text_to_image"),
+            &command(
+                "openai/gpt-image-2",
+                serde_json::json!({ "vendor": "openai" }),
+            ),
+            &caller_context,
+        )
+        .await
+        .expect("the mock vendor answered the caller-bound image call");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+
+    let request = vendor.take();
+    let headers = &request.headers;
+    assert!(
+        headers.contains("authorization: bearer caller-auth-token"),
+        "the user's auth token must cross the service hop, headers: {headers}"
+    );
+    assert!(
+        headers.contains("access-token: caller-access-token"),
+        "the user's session access token must cross the service hop, headers: {headers}"
+    );
+    assert!(
+        !headers.contains("x-api-key: mock-vendor-api-key"),
+        "a caller-bound dispatch uses the caller's dual tokens, not the declared service key: {headers}"
+    );
+    for forbidden in [
+        "x-sdkwork-tenant-id",
+        "x-tenant-id",
+        "x-user-id",
+        "x-platform",
+    ] {
+        assert!(
+            !headers.contains(forbidden),
+            "identity must stay server-resolved from the verified tokens; {forbidden} must not be projected: {headers}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Kling image (the contract wraps the task record in a `data` envelope)
 // ---------------------------------------------------------------------------
 

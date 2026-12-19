@@ -1,6 +1,6 @@
 ---
 name: generations-image-generation
-description: Use when a request produces or edits a static image through SDKWork Generations — a single image, a variant derived from supplied references, a coherent series, or an e-commerce detail module set — to fix the deliverable set and its specs with the user, build one prompt per request, map the aspect ratio and size, carry references and anchors, call generation.image.create and generation.image.retrieve, and review each result before delivery.
+description: Use when a request produces or edits a static image through SDKWork Generations — a single image, a variant derived from supplied references, a coherent series, or an e-commerce detail module set — to fix the deliverable set and its specs with the user, build one prompt per request, map the aspect ratio and size, carry references and anchors, run the executable Generations app-api workflow, and review each result before delivery.
 license: AGPL-3.0-or-later
 owner: sdkwork-generations
 module: sdkwork-generations
@@ -22,9 +22,9 @@ runs the workflow without reading them.
 
 ## When to use
 
-Use this skill when the user asks for an image and the session exposes the Generations MCP image
-tools (`mcp__generations__image.create` / `mcp__generations__image.retrieve`, advertised by the
-`generations` server as `generation.image.create` / `generation.image.retrieve`):
+Use this skill when the user asks for an image and the runtime exposes the Generations capability
+bridge for `generations.images.textToImage`, `generations.images.imageEdit`,
+`generations.retrieve`, and `generations.results.list`:
 
 - a new image from a description, including a poster, illustration, app icon, product scene, or
   game asset;
@@ -42,7 +42,7 @@ Do not use this skill for:
 - a brand identity system where one image is not the deliverable: a logo family, a mascot
   turnaround, or a full visual-identity package needs its own design workflow;
 - prompt writing with no generation request;
-- a session with no reachable image generation tool — stop and report the missing capability
+- a runtime with no reachable Generations capability bridge — stop and report the missing capability
   instead of substituting a description or a placeholder graphic.
 
 ## Inputs
@@ -56,10 +56,13 @@ Do not use this skill for:
   description frozen beside it.
 - The batch spec confirmed before generation: count, aspect ratio, pixel size, reference roles,
   language, and whether the batch is one piece or a set.
-- Tool arguments: `generation.image.create` takes `prompt`, `vendor`, `model`, `size`,
-  `aspectRatio`, `imageCount`, `quality`, `seed`, `referenceImages`, `referenceAssetIds`;
-  `generation.image.retrieve` takes `generationId`, `wait`, and `waitTimeoutSeconds` (clamped to
-  1–120, default 90).
+- Executable inputs: `scripts/run.mjs` takes `prompt` and optional `referenceImages` (ordered image
+  URLs; a non-empty list selects `generations.images.imageEdit`, otherwise
+  `generations.images.textToImage`), `vendor`, `model`, `size`, `aspectRatio`, `imageCount`,
+  `quality`, `seed`, `conversationId`, `idempotencyKey`, and `poll`. `scripts/retrieve.mjs` takes
+  `generationId` and `poll`.
+- `references/request-contract.md` for the exact script fields, app-api operation mapping,
+  idempotency, polling, and normalized output.
 - `references/series-consistency.md`, beside this `SKILL.md`, when the deliverable is a set.
 - `references/ecommerce-detail.md`, beside this `SKILL.md`, when the deliverable is an e-commerce
   detail page or Amazon A+ module stack.
@@ -86,7 +89,7 @@ Do not use this skill for:
    - with references, describe what changes, not the whole picture again;
    - write the exact pixel size into the prompt as well as into `size`, because a size written in
      the prompt is followed more reliably than a ratio argument alone.
-5. Map the spec to the tool arguments: `aspectRatio` from `1:1`, `4:3`, `3:4`, `16:9`, `9:16`,
+5. Map the spec to the script fields: `aspectRatio` from `1:1`, `4:3`, `3:4`, `16:9`, `9:16`,
    `3:2`, `2:3`; `size` as `WxH`; `imageCount` as the confirmed count; `quality` only when the
    vendor supports it; `seed` only when reproducibility or a deliberate variation is wanted;
    `referenceImages` with one URL per image in user-visible order. When the user named no ratio,
@@ -97,11 +100,11 @@ Do not use this skill for:
    first, get it accepted, then derive each remaining piece from the anchor as a reference image,
    one request per semantic role, in sequence. Do not fan out independent text-to-image requests
    for a set.
-7. Call `generation.image.create` once per prompt. Read `generation.status`, `results`, and
-   `mediaUrls`. When the generation is not terminal or `mediaUrls` is empty, call
-   `generation.image.retrieve` with the returned `generationId`; its default wait blocks until
-   settlement or the wait budget expires. Retrieve the same generation again within that budget;
-   never resubmit the prompt.
+7. Run `node scripts/run.mjs` with one JSON object on standard input for each prompt. The script
+   makes one create call through the runtime capability bridge and waits for settlement using the
+   returned `generationId`. When it reports `generation.still_running`, run
+   `node scripts/retrieve.mjs` with the same `generationId`; never resubmit the prompt. Read the
+   returned `status`, `completed`, and `results` before reviewing.
 8. Review each result from the returned image, not from the prompt: the named subject and elements
    are present, the actual size matches the confirmed spec, no specification text is rendered, and
    on-image copy is readable at display size. Review a set for frame uniformity, preserved
@@ -131,8 +134,8 @@ Do not use this skill for:
 - Frame lock: every piece in one set uses the same aspect ratio and size. A piece that drifted is
   regenerated, not accepted with an explanation.
 - Reference images are hard constraints. Pass all of them; never silently drop, sample, or dedupe.
-  Above the tool's reference limit, state the limit and keep the first N in user-visible order, or
-  ask which to keep.
+  Above the service's reference limit, state the limit and keep the first N in user-visible order,
+  or ask which to keep.
 - When references carry different jobs, say so in the prompt: image 1 subject reference, image 2
   style reference, image 3 composition reference.
 - Keep the deliverable classes apart: an app icon is a square, single-focus system asset; a logo,
@@ -158,9 +161,9 @@ Do not use this skill for:
   `generationId`. A transport failure that never returned an id is an unknown outcome and is
   reported, not retried as a new generation.
 - Do not auto-redo a result the user rejected. Ask what to change first.
-- Never fabricate a URL, a result, or a success. Without a `mediaUrls` entry there is no delivered
+- Never fabricate a URL, a result, or a success. Without a non-null `results[].url` entry there is no delivered
   image.
-- User-facing copy says "generate an image" and never exposes vendor slugs, model ids, tool names,
+- User-facing copy says "generate an image" and never exposes vendor slugs, model ids, operation names,
   generation ids, wait budgets, or queue mechanics. Answer in the user's language unless the
   request fixed another one.
 - No secrets, no machine-absolute paths, and no generated output inside this skill package.
@@ -175,7 +178,7 @@ node ../sdkwork-specs/tools/check-agent-skills.mjs --root .
 
 A completed generation satisfies all of these — this is the check an installed copy runs:
 
-- every `mediaUrls` entry is returned by the same `generationId` and belongs to the confirmed batch;
+- every non-null `results[].url` entry is returned by the same `generationId` and belongs to the confirmed batch;
 - the delivered count equals the confirmed count;
 - each actual pixel size equals the confirmed aspect ratio and size;
 - the prompt recorded for each semantic role is the prompt that produced the accepted result;

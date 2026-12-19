@@ -167,7 +167,7 @@ async fn install_http_service_registry() {
     let identity = sdkwork_discovery_client::registry_identity_from_env();
     match sdkwork_discovery_client::install_resolver_from_env(
         identity,
-        sdkwork_discovery_client::HttpRegistryConfig::default(),
+        sdkwork_discovery_client::HttpRegistryConfig::from_env(),
     )
     .await
     {
