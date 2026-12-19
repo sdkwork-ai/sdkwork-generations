@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
 
 export const PROTOCOL_VERSION = '1.0'
 
@@ -54,7 +56,9 @@ function validResponse(response, requestId) {
 
 function bridgeProcess() {
   const configured = process.env.SDKWORK_CAPABILITY_BIN?.trim()
-  const executable = configured || 'sdkwork-capability'
+  const bundled = fileURLToPath(new URL('../runtime/sdkwork-capability.mjs', import.meta.url))
+  const executable = configured
+    || (existsSync(bundled) ? bundled : 'sdkwork-capability')
   if (/\.(?:mjs|js|cjs)$/iu.test(executable)) {
     return { command: process.execPath, args: [executable, 'invoke'] }
   }
