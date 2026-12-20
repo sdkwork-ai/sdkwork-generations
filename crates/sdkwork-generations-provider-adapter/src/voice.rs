@@ -12,8 +12,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use cloudrouter_open_sdk::models::{
     ElevenLabsTextToSpeechRequest, ElevenLabsVoiceSettings, MinimaxTextToSpeechRequest,
-    MinimaxTextToSpeechResponse, OpenAiAudioTranscriptionRequest, OpenAiAudioTranslationRequest,
-    OpenAiFileReferenceInput, OpenAiSpeechCreateRequest,
+    OpenAiAudioTranscriptionRequest, OpenAiAudioTranslationRequest, OpenAiFileReferenceInput,
+    OpenAiSpeechCreateRequest,
 };
 use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
 use sdkwork_intelligence_generations_service::domain::models::{

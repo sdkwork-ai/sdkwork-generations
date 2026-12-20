@@ -81,7 +81,7 @@ fn context() -> GenerationsRequestContext {
 const REJECTION_CASES: &[RejectionCase] = &[
     RejectionCase {
         label: "image",
-        unwired_vendors: &["suno", "minimax", "elevenlabs"],
+        unwired_vendors: &["suno", "elevenlabs"],
     },
     RejectionCase {
         label: "video",

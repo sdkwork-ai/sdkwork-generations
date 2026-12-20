@@ -67,6 +67,11 @@ Target: `generations.images.imageEdit`. It accepts `prompt`, `vendor`, `size`, `
 instead of silently dropping them; omit them or select the OpenAI vendor. `background` and
 `outputFormat` are forwarded to the vendors that expose those controls.
 
+`minimax` Image-01 maps `aspectRatio`, `imageCount`, `seed`, and `responseFormat`; without an
+aspect ratio a `size` such as `1024x1024` maps to `width`/`height`. Image editing accepts exactly
+one `referenceImages` entry as the MiniMax `subject_reference` character image; multiple
+references, quality, outputFormat, background, moderation, and negativePrompt are rejected.
+
 ### `video.generate`
 
 Target: `generations.videos.textToVideo` when `referenceImages` is absent or empty, otherwise

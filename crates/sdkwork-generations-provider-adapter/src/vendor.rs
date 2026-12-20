@@ -1043,6 +1043,7 @@ mod tests {
                     "kling",
                     "volcengine",
                     "jimeng",
+                    "minimax",
                 ],
             ),
             (

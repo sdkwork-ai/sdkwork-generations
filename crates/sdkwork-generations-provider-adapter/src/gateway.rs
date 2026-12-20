@@ -14,11 +14,12 @@ use cloudrouter_open_sdk::models::{
     ElevenLabsTextToSpeechResponse, KlingAvatarCreateRequest, KlingImageGenerationRequest,
     KlingImageGenerationTask, KlingMotionControlRequest, KlingVideoGenerationRequest,
     KlingVideoGenerationTask, MiniMaxMusicGenerationRequest, MiniMaxMusicGenerationResponse,
-    MinimaxTextToSpeechRequest, MinimaxTextToSpeechResponse, MurekaMusicGenerationRequest,
-    MurekaMusicGenerationTask, OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest,
-    OpenAiAudioTranslation, OpenAiAudioTranslationRequest, OpenAiImageEditRequest,
-    OpenAiImageGenerationRequest, OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo,
-    OpenAiVideoCreateRequest, OpenAiVideoExtendRequest, ProviderGeneratedMedia, ProviderTaskError,
+    MinimaxImageGenerationRequest, MinimaxImageGenerationResponse, MinimaxTextToSpeechRequest,
+    MinimaxTextToSpeechResponse, MurekaMusicGenerationRequest, MurekaMusicGenerationTask,
+    OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest, OpenAiAudioTranslation,
+    OpenAiAudioTranslationRequest, OpenAiImageEditRequest, OpenAiImageGenerationRequest,
+    OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo, OpenAiVideoCreateRequest,
+    OpenAiVideoExtendRequest, ProviderGeneratedMedia, ProviderTaskError,
     SunoMusicGenerationRequest, SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse,
     ViduImageGenerationTask, ViduImageToVideoRequest, ViduReferenceToImageRequest,
     ViduReferenceToVideoRequest, ViduStartEndToVideoRequest, ViduTaskCreationsResponse,
@@ -136,6 +137,17 @@ pub trait MediaSdkGateway: Send + Sync {
         body: &GeminiImageGenerationRequest,
     ) -> Result<GeminiImageGenerationResponse, SdkworkError> {
         let _ = (model, body);
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn minimax_create_image_generation(
+        &self,
+        body: &MinimaxImageGenerationRequest,
+    ) -> Result<MinimaxImageGenerationResponse, SdkworkError> {
+        let _ = body;
         Err(SdkworkError::HttpStatus {
             status: 599,
             body: "gateway method not wired in this test double".to_string(),
@@ -899,6 +911,16 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         self.client()?
             .http_client()
             .post(&path, Some(body), None, None, Some("application/json"))
+            .await
+    }
+
+    async fn minimax_create_image_generation(
+        &self,
+        body: &MinimaxImageGenerationRequest,
+    ) -> Result<MinimaxImageGenerationResponse, SdkworkError> {
+        self.client()?
+            .images_minimax()
+            .create_v1_image_generation(body)
             .await
     }
 
@@ -1696,6 +1718,8 @@ pub mod test_support {
     pub struct ScriptedGateway {
         pub openai_image_generation: Mutex<Option<OpenAiImageList>>,
         pub last_openai_image_request: Mutex<Option<OpenAiImageGenerationRequest>>,
+        pub minimax_image_generation: Mutex<Option<MinimaxImageGenerationResponse>>,
+        pub last_minimax_image_request: Mutex<Option<MinimaxImageGenerationRequest>>,
         pub elevenlabs_sound_generation: Mutex<Option<ElevenLabsSoundGenerationResponse>>,
         pub last_elevenlabs_sound_request: Mutex<Option<ElevenLabsSoundGenerationRequest>>,
         pub elevenlabs_text_to_speech: Mutex<Option<ElevenLabsTextToSpeechResponse>>,
@@ -1766,6 +1790,8 @@ pub mod test_support {
             Self {
                 openai_image_generation: Mutex::new(None),
                 last_openai_image_request: Mutex::new(None),
+                minimax_image_generation: Mutex::new(None),
+                last_minimax_image_request: Mutex::new(None),
                 elevenlabs_sound_generation: Mutex::new(None),
                 last_elevenlabs_sound_request: Mutex::new(None),
                 elevenlabs_text_to_speech: Mutex::new(None),
@@ -2146,6 +2172,21 @@ pub mod test_support {
                 .ok_or_else(|| SdkworkError::HttpStatus {
                     status: 599,
                     body: "no scripted gemini image generation response".to_string(),
+                })
+        }
+
+        async fn minimax_create_image_generation(
+            &self,
+            body: &MinimaxImageGenerationRequest,
+        ) -> Result<MinimaxImageGenerationResponse, SdkworkError> {
+            *self.last_minimax_image_request.lock().unwrap() = Some(body.clone());
+            self.minimax_image_generation
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted minimax image response".to_string(),
                 })
         }
 

@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use cloudrouter_open_sdk::models::{
-    OpenAiImageEditRequest, OpenAiImageGenerationRequest, OpenAiImageReferenceInput,
-    ProviderGeneratedMedia, ViduReferenceToImageRequest,
+    MinimaxImageGenerationRequest, OpenAiImageEditRequest, OpenAiImageGenerationRequest,
+    OpenAiImageReferenceInput, ProviderGeneratedMedia, ViduReferenceToImageRequest,
 };
 use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
 use sdkwork_intelligence_generations_service::domain::models::{
@@ -107,6 +107,7 @@ impl GenerationProvider for ImageGenerationProviderAdapter {
             }
             "vidu" => self::surfaces::dispatch_vidu(provider, &record, &selection, &inputs).await,
             "kling" => self::surfaces::dispatch_kling(provider, &record, &selection, &inputs).await,
+            "minimax" => self::surfaces::dispatch_minimax(provider, &record, &inputs).await,
             "volcengine" | "jimeng" => {
                 self::surfaces::dispatch_volcengine(provider, &record, &selection, &inputs).await
             }
@@ -438,6 +439,119 @@ mod surfaces {
         )
     }
 
+    pub(super) async fn dispatch_minimax(
+        adapter: &ImageGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("minimax", inputs)?;
+        reject_unsupported_image_watermark("minimax", inputs)?;
+        if inputs.quality.is_some()
+            || inputs.output_format.is_some()
+            || inputs.background.is_some()
+            || inputs.moderation.is_some()
+            || inputs.negative_prompt.is_some()
+        {
+            return Err(GenerationsError::InvalidInput(
+                "minimax image surface does not support quality, outputFormat, background, moderation, or negativePrompt; omit those fields"
+                    .to_string(),
+            ));
+        }
+        let references: Vec<String> = inputs
+            .reference_images
+            .iter()
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if record.operation_type == "image_edit" && references.is_empty() {
+            return Err(GenerationsError::InvalidInput(
+                "minimax image edit requires one subject reference image".to_string(),
+            ));
+        }
+        if references.len() > 1 {
+            return Err(GenerationsError::InvalidInput(
+                "minimax image surface accepts at most one subject reference image".to_string(),
+            ));
+        }
+        let subject_reference = references.first().map(|url| {
+            vec![std::collections::HashMap::from([
+                ("type".to_string(), "character".to_string()),
+                ("image_file".to_string(), url.clone()),
+            ])]
+        });
+        let model = model_or_default(inputs, "image-01");
+        let (width, height) = if inputs.aspect_ratio.is_none() {
+            inputs
+                .size
+                .as_deref()
+                .and_then(parse_image_dimensions)
+                .map(|(width, height)| (Some(width), Some(height)))
+                .unwrap_or((None, None))
+        } else {
+            (None, None)
+        };
+        let response_format = inputs
+            .response_format
+            .as_deref()
+            .map(|format| match format {
+                "b64_json" | "base64" => "base64".to_string(),
+                other => other.to_string(),
+            });
+        let request = MinimaxImageGenerationRequest {
+            aspect_ratio: inputs.aspect_ratio.clone(),
+            height,
+            model: model.clone(),
+            n: inputs.image_count,
+            prompt: inputs.prompt.clone(),
+            response_format: response_format.clone(),
+            seed: inputs.seed,
+            subject_reference,
+            width,
+            ..Default::default()
+        };
+        let response = adapter
+            .gateway
+            .minimax_create_image_generation(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        if let Some(base) = response.base_resp.as_ref() {
+            if let Some(code) = base.status_code {
+                if code != 0 {
+                    return Err(GenerationsError::Provider(format!(
+                        "minimax image generation failed with status {code}: {}",
+                        base.status_msg.as_deref().unwrap_or("no message")
+                    )));
+                }
+            }
+        }
+        let data = response.data.unwrap_or_default();
+        let (locators, base64_response) = match data.image_urls.filter(|urls| !urls.is_empty()) {
+            Some(urls) => (urls, false),
+            None => (data.image_base64.unwrap_or_default(), true),
+        };
+        if locators.is_empty() {
+            return Err(GenerationsError::Provider(
+                "minimax image generation returned no images".to_string(),
+            ));
+        }
+        let results = locators
+            .iter()
+            .map(|locator| {
+                let locator = if base64_response && !locator.starts_with("data:") {
+                    format!("data:image/png;base64,{locator}")
+                } else {
+                    locator.clone()
+                };
+                image_result(record, &locator, None)
+            })
+            .collect::<Vec<_>>();
+        let mut usage = GenerationUsage::new("minimax");
+        usage.model = Some(model);
+        usage.image_count = results.len() as i64;
+        Ok(finish_outcome(record, results, Some(usage)))
+    }
+
     pub(super) async fn dispatch_volcengine(
         adapter: &ImageGenerationProviderAdapter,
         record: &GenerationRecord,
@@ -675,6 +789,24 @@ fn model_or_default(inputs: &GenerationCommandInputs, default: &str) -> String {
     } else {
         inputs.model.clone()
     }
+}
+
+fn parse_image_dimensions(size: &str) -> Option<(i64, i64)> {
+    let (width, height) = size
+        .trim()
+        .split_once('x')
+        .or_else(|| size.trim().split_once('X'))?;
+    let width = width
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|value| *value > 0)?;
+    let height = height
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|value| *value > 0)?;
+    Some((width, height))
 }
 
 fn reject_openai_only_image_controls(
@@ -1059,6 +1191,121 @@ mod tests {
                 "{vendor} must fail closed instead of dropping the mask: {error}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn minimax_image_text_to_image_forwards_render_and_response_controls() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.minimax_image_generation.lock().unwrap() = Some(
+            cloudrouter_open_sdk::models::MinimaxImageGenerationResponse {
+                base_resp: Some(cloudrouter_open_sdk::models::MinimaxBaseResp {
+                    status_code: Some(0),
+                    status_msg: Some("success".to_string()),
+                }),
+                data: Some(cloudrouter_open_sdk::models::MinimaxImageData {
+                    image_urls: Some(vec![
+                        "https://cdn.example/minimax-1.png".to_string(),
+                        "https://cdn.example/minimax-2.png".to_string(),
+                    ]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let provider = ImageGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let command = command(
+            "minimax/image-01",
+            Some(serde_json::json!({
+                "vendor": "minimax",
+                "seed": 42,
+                "generationConfig": {
+                    "aspectRatio": "16:9",
+                    "imageCount": 2,
+                    "responseFormat": "url"
+                }
+            })),
+        );
+        let outcome = provider
+            .dispatch(&sample_record("text_to_image"), &command, &context())
+            .await
+            .expect("minimax image dispatch succeeds");
+        assert_eq!(outcome.record.source_provider.as_deref(), Some("minimax"));
+        assert_eq!(outcome.results.len(), 2);
+        let usage = outcome.usage.as_ref().unwrap();
+        assert_eq!(usage.model.as_deref(), Some("image-01"));
+        assert_eq!(usage.image_count, 2);
+        let request = gateway
+            .last_minimax_image_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("minimax image request captured");
+        assert_eq!(request.model, "image-01");
+        assert_eq!(request.prompt, "a precise router diagram");
+        assert_eq!(request.n, Some(2));
+        assert_eq!(request.aspect_ratio.as_deref(), Some("16:9"));
+        assert_eq!(request.seed, Some(42));
+        assert_eq!(request.response_format.as_deref(), Some("url"));
+        assert!(request.width.is_none() && request.height.is_none());
+        assert!(request.subject_reference.is_none());
+    }
+
+    #[tokio::test]
+    async fn minimax_image_edit_maps_subject_reference_and_base64_response() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.minimax_image_generation.lock().unwrap() = Some(
+            cloudrouter_open_sdk::models::MinimaxImageGenerationResponse {
+                base_resp: Some(cloudrouter_open_sdk::models::MinimaxBaseResp {
+                    status_code: Some(0),
+                    status_msg: Some("success".to_string()),
+                }),
+                data: Some(cloudrouter_open_sdk::models::MinimaxImageData {
+                    image_base64: Some(vec!["aW1hZ2U=".to_string()]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let provider = ImageGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let command = command(
+            "minimax/image-01-live",
+            Some(serde_json::json!({
+                "vendor": "minimax",
+                "referenceImages": [{ "url": "https://cdn.example/portrait.png" }],
+                "generationConfig": { "responseFormat": "base64" }
+            })),
+        );
+        let outcome = provider
+            .dispatch(&sample_record("image_edit"), &command, &context())
+            .await
+            .expect("minimax subject-reference dispatch succeeds");
+        assert_eq!(
+            outcome.results[0]
+                .resource_snapshot
+                .as_ref()
+                .unwrap()
+                .url
+                .as_deref(),
+            Some("data:image/png;base64,aW1hZ2U=")
+        );
+        let request = gateway
+            .last_minimax_image_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("minimax image request captured");
+        assert_eq!(request.model, "image-01-live");
+        assert_eq!(request.response_format.as_deref(), Some("base64"));
+        let reference = request
+            .subject_reference
+            .as_ref()
+            .and_then(|items| items.first())
+            .expect("subject reference captured");
+        assert_eq!(reference.get("type").map(String::as_str), Some("character"));
+        assert_eq!(
+            reference.get("image_file").map(String::as_str),
+            Some("https://cdn.example/portrait.png")
+        );
     }
 
     #[tokio::test]
