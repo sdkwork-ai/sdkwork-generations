@@ -1553,6 +1553,10 @@ pub struct VolcengineImageGenerationRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequential_image_generation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequential_image_generation_options: Option<std::collections::HashMap<String, i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watermark: Option<bool>,

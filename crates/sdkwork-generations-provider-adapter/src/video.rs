@@ -626,9 +626,12 @@ async fn dispatch_vidu_motion_sync(
         selection.model.clone()
     };
     let request = ViduTemplateRequest {
+        aspect_ratio: inputs.aspect_ratio.clone(),
         callback_url: None,
         images: inputs.reference_images.clone(),
         payload: None,
+        prompt: (!inputs.prompt.is_empty()).then(|| inputs.prompt.clone()),
+        seed: inputs.seed,
         template,
         video_urls: Some(inputs.reference_videos.clone()),
         watermark: inputs.watermark,
@@ -1678,6 +1681,8 @@ mod video_lifecycle_tests {
         command.parameters = Some(serde_json::json!({
             "referenceImages": [{ "url": "https://cdn.example/person.png" }],
             "referenceVideos": [{ "url": "https://cdn.example/dance.mp4" }],
+            "aspectRatio": "16:9",
+            "seed": 11,
             "watermark": true
         }));
         let outcome = provider
@@ -1697,6 +1702,9 @@ mod video_lifecycle_tests {
             .clone()
             .expect("vidu template request captured");
         assert_eq!(request.template, "motion_control_2.5");
+        assert_eq!(request.prompt.as_deref(), Some(command.prompt.as_str()));
+        assert_eq!(request.aspect_ratio.as_deref(), Some("16:9"));
+        assert_eq!(request.seed, Some(11));
         assert_eq!(request.watermark, Some(true));
         assert_eq!(request.images, vec!["https://cdn.example/person.png"]);
         assert_eq!(

@@ -445,6 +445,7 @@ mod surfaces {
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
         reject_openai_only_image_controls("volcengine", inputs)?;
+        let grouped_generation = inputs.image_count.filter(|count| *count > 1);
         let request = VolcengineImageGenerationRequest {
             model: model_or_default(inputs, "doubao-seedream-4-0-250828"),
             prompt: inputs.prompt.clone(),
@@ -453,6 +454,9 @@ mod surfaces {
             response_format: inputs.response_format.clone(),
             background: inputs.background.clone(),
             output_format: inputs.output_format.clone(),
+            sequential_image_generation: grouped_generation.map(|_| "auto".to_string()),
+            sequential_image_generation_options: grouped_generation
+                .map(|count| std::collections::HashMap::from([("max_images".to_string(), count)])),
             seed: inputs.seed,
             watermark: inputs.watermark,
         };
@@ -1272,6 +1276,14 @@ mod tests {
         assert_eq!(request.response_format.as_deref(), Some("url"));
         assert_eq!(request.background.as_deref(), Some("transparent"));
         assert_eq!(request.output_format.as_deref(), Some("png"));
+        assert_eq!(request.sequential_image_generation.as_deref(), Some("auto"));
+        assert_eq!(
+            request
+                .sequential_image_generation_options
+                .as_ref()
+                .and_then(|options| options.get("max_images")),
+            Some(&2)
+        );
         assert_eq!(request.watermark, Some(true));
         assert_eq!(request.seed, None, "no seed supplied by the fixture");
         assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
