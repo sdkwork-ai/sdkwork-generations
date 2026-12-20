@@ -3,6 +3,7 @@
 //! Implements all 20 endpoints exposed under `/app/v3/api/generations`.
 
 use axum::extract::{Extension, Path, Query, State};
+use axum::response::IntoResponse;
 use serde_json::Value;
 
 use crate::context::GenerationsRequestContext;
@@ -132,20 +133,26 @@ fn trace_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-fn success(data: Value) -> axum::Json<Value> {
-    axum::Json(serde_json::json!({
+fn success(data: Value) -> axum::response::Response {
+    success_with(axum::http::StatusCode::OK, data)
+}
+
+fn success_with(status: axum::http::StatusCode, data: Value) -> axum::response::Response {
+    (status, axum::Json(serde_json::json!({
         "code": 0,
         "data": data,
         "traceId": trace_id()
-    }))
+    }))).into_response()
 }
 
-fn failure(error: &GenerationsError) -> axum::Json<Value> {
-    axum::Json(serde_json::json!({
+fn failure(error: &GenerationsError) -> axum::response::Response {
+    let status = axum::http::StatusCode::from_u16(error.status_code())
+        .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    (status, axum::Json(serde_json::json!({
         "code": error.platform_code(),
         "message": error.to_string(),
         "traceId": trace_id()
-    }))
+    }))).into_response()
 }
 
 /// Extract the request context from the request extension.
@@ -194,7 +201,7 @@ async fn list_generations(
     State(state): State<GenerationsServiceState>,
     Query(query): Query<ListGenerationsQuery>,
     Extension(extension): Extension<GenerationsRequestContext>,
-) -> axum::Json<Value> {
+) -> axum::response::Response {
     let context = context_from_extension(&extension);
     let params = crate::ports::ListGenerationsParams {
         cursor: query.cursor,
@@ -224,7 +231,7 @@ async fn estimate_generation_pricing(
     State(state): State<GenerationsServiceState>,
     Extension(extension): Extension<GenerationsRequestContext>,
     axum::Json(body): axum::Json<GenerationPricingEstimateRequest>,
-) -> axum::Json<Value> {
+) -> axum::response::Response {
     let context = context_from_extension(&extension);
     match GenerationsService::estimate_pricing(&state, &context, &body).await {
         Ok(estimate) => success(serde_json::to_value(estimate).unwrap_or(Value::Null)),
@@ -239,7 +246,7 @@ macro_rules! api_create {
             Extension(extension): Extension<GenerationsRequestContext>,
             headers: axum::http::HeaderMap,
             axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-        ) -> axum::Json<Value> {
+        ) -> axum::response::Response {
             create_api(state, extension, headers, body, $operation, crate::domain::models::GenerationModality::$modality).await
         }
     };
@@ -250,7 +257,7 @@ async fn create_text_to_image(
     Extension(extension): Extension<GenerationsRequestContext>,
     headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<CreateGenerationCommandRequest>,
-) -> axum::Json<Value> { create_api(state, extension, headers, body, "text_to_image", crate::domain::models::GenerationModality::Image).await }
+) -> axum::response::Response { create_api(state, extension, headers, body, "text_to_image", crate::domain::models::GenerationModality::Image).await }
 api_create!(create_image_edit, "image_edit", Image);
 api_create!(create_text_to_video, "text_to_video", Video);
 api_create!(create_image_to_video, "image_to_video", Video);
@@ -271,14 +278,21 @@ async fn create_api(
     body: CreateGenerationCommandRequest,
     operation: &str,
     modality: crate::domain::models::GenerationModality,
-) -> axum::Json<Value> {
+) -> axum::response::Response {
     let key = match require_idempotency_key(&headers) {
         Ok(key) => key,
         Err(error) => return failure(&error),
     };
     let context = context_from_extension(&extension);
     match GenerationsService::create_generation_for_key(&state, &context, modality, operation, &body, Some(key)).await {
-        Ok(resp) => success(serde_json::json!({ "item": resp })),
+        Ok(resp) => success_with(
+            if operation == "sound_effects" {
+                axum::http::StatusCode::CREATED
+            } else {
+                axum::http::StatusCode::ACCEPTED
+            },
+            serde_json::json!({ "item": resp }),
+        ),
         Err(error) => failure(&error),
     }
 }
@@ -296,7 +310,7 @@ async fn get_generation(
     State(state): State<GenerationsServiceState>,
     Extension(extension): Extension<GenerationsRequestContext>,
     Path(generation_id): Path<String>,
-) -> axum::Json<Value> {
+) -> axum::response::Response {
     let context = context_from_extension(&extension);
     match GenerationsService::get_generation(&state, &context, &generation_id).await {
         Ok(record) => success(serde_json::json!({ "item": record })),
@@ -310,7 +324,7 @@ async fn list_results(
     Extension(extension): Extension<GenerationsRequestContext>,
     Path(generation_id): Path<String>,
     Query(query): Query<ListResultsQuery>,
-) -> axum::Json<Value> {
+) -> axum::response::Response {
     let context = context_from_extension(&extension);
     let params = ListResultsParams {
         generation_id: generation_id.clone(),
@@ -332,7 +346,7 @@ async fn list_timeline(
     Extension(extension): Extension<GenerationsRequestContext>,
     Path(generation_id): Path<String>,
     Query(query): Query<ListTimelineQuery>,
-) -> axum::Json<Value> {
+) -> axum::response::Response {
     let context = context_from_extension(&extension);
     let params = ListTimelineParams {
         generation_id: generation_id.clone(),
@@ -355,7 +369,7 @@ async fn cancel_generation(
     Path(generation_id): Path<String>,
     headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<GenerationActionRequest>,
-) -> axum::Json<Value> {
+) -> axum::response::Response {
     let key = match require_idempotency_key(&headers) { Ok(key) => key, Err(error) => return failure(&error) };
     let context = context_from_extension(&extension);
     match GenerationsService::cancel_generation_for_key(
@@ -379,7 +393,7 @@ async fn retry_generation(
     Path(generation_id): Path<String>,
     headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<GenerationActionRequest>,
-) -> axum::Json<Value> {
+) -> axum::response::Response {
     let key = match require_idempotency_key(&headers) { Ok(key) => key, Err(error) => return failure(&error) };
     let context = context_from_extension(&extension);
     match GenerationsService::retry_generation_for_key(
@@ -391,7 +405,10 @@ async fn retry_generation(
     )
     .await
     {
-        Ok(record) => success(serde_json::json!({ "item": record })),
+        Ok(record) => success_with(
+            axum::http::StatusCode::ACCEPTED,
+            serde_json::json!({ "item": record }),
+        ),
         Err(error) => failure(&error),
     }
 }
@@ -403,7 +420,7 @@ async fn favorite_generation(
     Path(generation_id): Path<String>,
     headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<FavoriteGenerationRequest>,
-) -> axum::Json<Value> {
+) -> axum::response::Response {
     let key = match require_idempotency_key(&headers) { Ok(key) => key, Err(error) => return failure(&error) };
     let context = context_from_extension(&extension);
     match GenerationsService::favorite_generation_for_key(&state, &context, &generation_id, &body, Some(key)).await {
@@ -419,7 +436,7 @@ async fn save_to_assets(
     Path((generation_id, result_id)): Path<(String, String)>,
     headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<SaveGenerationResultToAssetsRequest>,
-) -> axum::Json<Value> {
+) -> axum::response::Response {
     let key = match require_idempotency_key(&headers) { Ok(key) => key, Err(error) => return failure(&error) };
     let context = context_from_extension(&extension);
     match GenerationsService::save_to_assets_for_key(&state, &context, &generation_id, &result_id, &body, Some(key))
@@ -432,7 +449,8 @@ async fn save_to_assets(
 
 #[cfg(test)]
 mod idempotency_header_tests {
-    use super::require_idempotency_key;
+    use super::{failure, require_idempotency_key, success_with};
+    use crate::error::GenerationsError;
 
     #[test]
     fn requires_a_non_empty_bounded_idempotency_key() {
@@ -444,5 +462,26 @@ mod idempotency_header_tests {
         assert!(require_idempotency_key(&headers).is_err());
         headers.insert("idempotency-key", "  key-1  ".parse().unwrap());
         assert_eq!(require_idempotency_key(&headers).unwrap(), "key-1");
+    }
+
+    #[tokio::test]
+    async fn success_and_failure_responses_carry_contract_http_statuses() {
+        let created = success_with(axum::http::StatusCode::CREATED, serde_json::json!({ "item": {} }));
+        assert_eq!(created.status(), axum::http::StatusCode::CREATED);
+        for (error, status, code) in [
+            (GenerationsError::InvalidInput("bad".into()), 400, 40001),
+            (GenerationsError::NotFound("missing".into()), 404, 40401),
+            (GenerationsError::Conflict("clash".into()), 409, 40901),
+            (GenerationsError::RateLimited("slow".into()), 429, 42901),
+            (GenerationsError::Provider("vendor".into()), 502, 50201),
+            (GenerationsError::PricingNotConfigured, 501, 50101),
+        ] {
+            let response = failure(&error);
+            assert_eq!(response.status().as_u16(), status);
+            let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(json["code"].as_i64(), Some(code));
+            assert!(json["traceId"].as_str().is_some_and(|value| !value.is_empty()));
+        }
     }
 }

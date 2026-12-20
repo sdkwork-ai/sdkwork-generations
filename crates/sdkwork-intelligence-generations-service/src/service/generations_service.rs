@@ -1365,19 +1365,36 @@ fn validate_creation_parameters(
                         .get(*key)
                         .and_then(Value::as_str)
                         .map(|value| {
-                            // `drive://` references are private to the drive
-                            // app; no vendor can fetch them and no server-side
-                            // resolution exists to translate one.
-                            !value.trim().is_empty() && !value.trim().starts_with("drive://")
+                            let value = value.trim();
+                            // Vendors need a public HTTP(S) URL. Private
+                            // drive:// references and bare locators cannot be
+                            // fetched, and no server-side resolution exists.
+                            value.starts_with("https://") || value.starts_with("http://")
                         })
                         .unwrap_or(false)
                 })
             });
             if !usable {
                 return Err(invalid(&format!(
-                    "{label} references must carry a fetchable url; asset ids are not resolved server-side yet"
+                    "{label} references must carry a public HTTP(S) url; asset ids are not resolved server-side yet"
                 )));
             }
+        }
+    }
+    if let Some(mask) = string_from(&["mask", "maskUrl", "mask_url", "maskImage", "mask_image"]) {
+        let mask = mask.trim();
+        if !(mask.starts_with("https://") || mask.starts_with("http://")) {
+            return Err(invalid(
+                "mask must be a public HTTP(S) URL; the editable region needs a fetchable mask",
+            ));
+        }
+    }
+    if let Some(audio_url) = string_from(&["audioUrl", "audio_url", "audio"]) {
+        let audio_url = audio_url.trim();
+        if !(audio_url.starts_with("https://") || audio_url.starts_with("http://")) {
+            return Err(invalid(
+                "audioUrl must be an accessible HTTP(S) URL",
+            ));
         }
     }
     if let Some(ratio) = string_from(&["aspectRatio", "aspect_ratio"]) {
@@ -1388,6 +1405,13 @@ fn validate_creation_parameters(
     if let Some(speed) = number_from(&["speed"]) {
         if !(0.1..=10.0).contains(&speed) {
             return Err(invalid("speed must be between 0.1 and 10"));
+        }
+    }
+    for field in ["stability", "similarity", "style"] {
+        if let Some(value) = number_from(&[field]) {
+            if !(0.0..=1.0).contains(&value) {
+                return Err(invalid(&format!("{field} must be between 0 and 1")));
+            }
         }
     }
     if let Some(seed) = number_from(&["seed"]) {
@@ -1422,6 +1446,43 @@ pub(super) fn validate_operation_inputs(
             .and_then(Value::as_array)
             .is_some_and(|items| !items.is_empty())
     };
+    let tagged_asset = |roles: &[&str]| -> bool {
+        params
+            .and_then(|values| {
+                values
+                    .get("referenceAssets")
+                    .or_else(|| values.get("reference_assets"))
+            })
+            .and_then(Value::as_array)
+            .is_some_and(|entries| {
+                entries.iter().any(|entry| {
+                    entry
+                        .get("role")
+                        .and_then(Value::as_str)
+                        .map(|role| {
+                            role.trim()
+                                .to_ascii_lowercase()
+                                .replace(['-', ' '], "_")
+                        })
+                        .is_some_and(|role| roles.contains(&role.as_str()))
+                })
+            })
+    };
+    let field_present = |keys: &[&str]| -> bool {
+        params.is_some_and(|values| {
+            keys.iter()
+                .any(|key| values.get(*key).is_some_and(|value| !value.is_null()))
+        })
+    };
+    let has_reference_image = references(&["referenceImages", "reference_images"])
+        || tagged_asset(&["first_frame", "start_frame"]);
+    let has_reference_video = references(&["referenceVideos", "reference_videos"])
+        || tagged_asset(&["video"]);
+    if tagged_asset(&["last_frame"]) && !has_reference_image {
+        return Err(GenerationsError::InvalidInput(
+            "a last_frame reference asset requires a first_frame reference".to_string(),
+        ));
+    }
     let has_prompt = !command.prompt.trim().is_empty();
     let require_prompt = |message: &str| -> Result<(), GenerationsError> {
         if has_prompt {
@@ -1448,10 +1509,26 @@ pub(super) fn validate_operation_inputs(
                     "image edit requires a reference image".to_string(),
                 ));
             }
+            if field_present(&["style", "imageStyle", "image_style"])
+                || field_present(&["watermark"])
+            {
+                return Err(GenerationsError::InvalidInput(
+                    "style and watermark are supported for text_to_image only".to_string(),
+                ));
+            }
+        }
+        "text_to_image" => {
+            if field_present(&["mask", "maskUrl", "mask_url", "maskImage", "mask_image"])
+                || field_present(&["inputFidelity", "input_fidelity"])
+            {
+                return Err(GenerationsError::InvalidInput(
+                    "mask and inputFidelity are supported for image_edit only".to_string(),
+                ));
+            }
         }
         "image_to_video" => {
             require_prompt("image-to-video requires a prompt")?;
-            if !references(&["referenceImages", "reference_images"]) {
+            if !has_reference_image {
                 return Err(GenerationsError::InvalidInput(
                     "image_to_video requires a reference image".to_string(),
                 ));
@@ -1459,7 +1536,7 @@ pub(super) fn validate_operation_inputs(
         }
         "video_extend" => {
             require_prompt("video extend requires a prompt")?;
-            if !references(&["referenceVideos", "reference_videos", "videoUrls", "drivingVideos"]) {
+            if !has_reference_video && !references(&["videoUrls", "drivingVideos"]) {
                 return Err(GenerationsError::InvalidInput(
                     "video_extend requires a source video reference".to_string(),
                 ));
@@ -1467,6 +1544,11 @@ pub(super) fn validate_operation_inputs(
         }
         "avatar_video" => {
             let audio = text(&["audioUrl", "audio_url", "audio"]);
+            if has_prompt && audio.is_some() {
+                return Err(GenerationsError::InvalidInput(
+                    "avatar accepts exactly one driver: prompt or audioUrl, not both".to_string(),
+                ));
+            }
             if !has_prompt && audio.is_none() {
                 return Err(GenerationsError::InvalidInput(
                     "prompt or driving audio is required".to_string(),
@@ -1475,19 +1557,19 @@ pub(super) fn validate_operation_inputs(
             if audio.is_some() {
                 public_audio(audio)?;
             }
-            if !references(&["referenceImages", "reference_images"]) {
+            if !has_reference_image {
                 return Err(GenerationsError::InvalidInput(
                     "avatar requires a portrait reference".to_string(),
                 ));
             }
         }
         "motion_mimicry" => {
-            if !references(&["referenceImages", "reference_images"]) {
+            if !has_reference_image {
                 return Err(GenerationsError::InvalidInput(
                     "motion mimicry requires a character reference image".to_string(),
                 ));
             }
-            if !references(&["referenceVideos", "reference_videos"]) {
+            if !has_reference_video {
                 return Err(GenerationsError::InvalidInput(
                     "motion mimicry requires a reference video".to_string(),
                 ));
@@ -1546,6 +1628,22 @@ mod validation_tests {
     }
 
     #[test]
+    fn image_mask_must_be_a_public_http_url() {
+        assert!(validate(json!({ "mask": "https://cdn.example/mask.png" })).is_ok());
+        assert!(validate(json!({ "maskUrl": "http://cdn.example/mask.png" })).is_ok());
+        assert!(validate(json!({ "mask": "asset.1" })).is_err());
+        assert!(validate(json!({ "mask": "drive://mask" })).is_err());
+    }
+
+    #[test]
+    fn audio_url_must_be_a_public_http_url() {
+        assert!(validate(json!({ "audioUrl": "https://cdn.example/audio.mp3" })).is_ok());
+        assert!(validate(json!({ "audio_url": "http://cdn.example/audio.mp3" })).is_ok());
+        assert!(validate(json!({ "audioUrl": "asset.1" })).is_err());
+        assert!(validate(json!({ "audio": "drive://audio" })).is_err());
+    }
+
+    #[test]
     fn misplaced_out_of_bounds_values_fail_in_either_source() {
         // The vendor adapters extract counts, sizes, ratios, and durations
         // from both the top-level parameters and the nested generationConfig;
@@ -1566,6 +1664,9 @@ mod validation_tests {
         assert!(validate(json!({ "speed": 100 })).is_err());
         assert!(validate(json!({ "seed": -1 })).is_err());
         assert!(validate(json!({ "cfgScale": 99 })).is_err());
+        assert!(validate(json!({ "stability": 1.1 })).is_err());
+        assert!(validate(json!({ "similarity": -0.1 })).is_err());
+        assert!(validate(json!({ "style": 1.0 })).is_ok());
     }
 
     #[test]
@@ -1579,6 +1680,10 @@ mod validation_tests {
         .is_err());
         assert!(validate(json!({
             "referenceImages": [{ "url": "drive://spaces/s1/nodes/n1" }]
+        }))
+        .is_err());
+        assert!(validate(json!({
+            "referenceImages": [{ "url": "not-a-url" }]
         }))
         .is_err());
         assert!(validate(json!({

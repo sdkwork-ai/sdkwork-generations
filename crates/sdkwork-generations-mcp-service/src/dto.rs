@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 pub struct GenerateImageInput {
     /// Text prompt describing the image to generate.
     pub prompt: String,
+    /// Optional idempotency key; retries with the same key replay the same owned
+    /// generation instead of dispatching a second billable task.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     /// Vendor slug (`openai`, `nano-banana`, `vidu`, `kling`, `volcengine`).
     #[serde(default)]
     pub vendor: Option<String>,
@@ -21,16 +25,48 @@ pub struct GenerateImageInput {
     /// Requested aspect ratio, for example `1:1`.
     #[serde(default)]
     pub aspect_ratio: Option<String>,
+    /// Requested resolution tier for vendors that expose one (for example
+    /// `1K` or `2K`).
+    #[serde(default)]
+    pub resolution: Option<String>,
     /// Number of images to generate.
     #[serde(default)]
     pub image_count: Option<i64>,
     /// Requested quality tier when the vendor supports it.
     #[serde(default)]
     pub quality: Option<String>,
+    /// Image style preset for text-to-image (for example `vivid`/`natural`).
+    #[serde(default)]
+    pub style: Option<String>,
+    /// Vendor watermark toggle for text-to-image when the surface exposes one.
+    #[serde(default)]
+    pub watermark: Option<bool>,
     /// Reproducibility seed consumed by vendors that support one (Gemini
     /// image, Volcengine Seedream).
     #[serde(default)]
     pub seed: Option<i64>,
+    /// Negative prompt steering the vendor away from content.
+    #[serde(default)]
+    pub negative_prompt: Option<String>,
+    /// Optional public mask URL for a local image edit (marks the editable
+    /// region under the vendor's mask convention).
+    #[serde(default)]
+    pub mask: Option<String>,
+    /// Output background mode (`transparent`, `opaque`, or `auto`).
+    #[serde(default)]
+    pub background: Option<String>,
+    /// Content-moderation level.
+    #[serde(default)]
+    pub moderation: Option<String>,
+    /// Edit input fidelity preset (`low`, `high`, or `auto`).
+    #[serde(default)]
+    pub input_fidelity: Option<String>,
+    /// Requested output format (`png`, `webp`, or `jpeg`).
+    #[serde(default)]
+    pub output_format: Option<String>,
+    /// Vendor response representation, when the vendor distinguishes one.
+    #[serde(default)]
+    pub response_format: Option<String>,
     /// Reference image URLs (turns the command into an image edit).
     #[serde(default)]
     pub reference_images: Vec<String>,
@@ -41,12 +77,26 @@ pub struct GenerateImageInput {
     pub reference_asset_ids: Vec<String>,
 }
 
+/// One role-tagged reference for video workflows.
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaggedReferenceAsset {
+    /// Reference role: `first_frame`, `last_frame`, `audio`, or `video`.
+    pub role: String,
+    /// Fetchable public URL for the role-tagged reference.
+    pub url: String,
+}
+
 /// Input for `generation.video.create`.
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateVideoInput {
     /// Text prompt describing the video to generate.
     pub prompt: String,
+    /// Optional idempotency key; retries with the same key replay the same owned
+    /// generation instead of dispatching a second billable task.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     /// Vendor slug (`openai`, `kling`, `vidu`, `volcengine`).
     #[serde(default)]
     pub vendor: Option<String>,
@@ -74,6 +124,16 @@ pub struct GenerateVideoInput {
     /// Prompt adherence scale (Kling cfg scale).
     #[serde(default)]
     pub cfg_scale: Option<f64>,
+    /// Explicit video generation mode (for example `start_end_frame` or
+    /// `reference_to_video`).
+    #[serde(default)]
+    pub generation_mode: Option<String>,
+    /// Vendor watermark toggle when the surface exposes one.
+    #[serde(default)]
+    pub watermark: Option<bool>,
+    /// Whether the vendor should return synchronized audio when supported.
+    #[serde(default)]
+    pub audio: Option<bool>,
     /// Reference image URLs (first frame for image-to-video).
     #[serde(default)]
     pub reference_images: Vec<String>,
@@ -82,6 +142,10 @@ pub struct GenerateVideoInput {
     /// references fail creation validation with guidance to pass URLs.
     #[serde(default)]
     pub reference_asset_ids: Vec<String>,
+    /// Optional role-tagged references using `first_frame`, `last_frame`,
+    /// `audio`, or `video`.
+    #[serde(default)]
+    pub reference_assets: Vec<TaggedReferenceAsset>,
     /// Tail frame image URL for start-end to video vendors.
     #[serde(default)]
     pub last_frame: Option<String>,
@@ -93,11 +157,18 @@ pub struct GenerateVideoInput {
 pub struct GenerateVideoExtendInput {
     /// Prompt describing how the source clip should continue.
     pub prompt: String,
+    /// Optional idempotency key for replay-safe extension requests.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     /// Supplied source video URLs to extend.
     pub reference_videos: Vec<String>,
     /// Optional companion reference image URLs.
     #[serde(default)]
     pub reference_images: Vec<String>,
+    /// Optional role-tagged references using `first_frame`, `last_frame`,
+    /// `audio`, or `video`.
+    #[serde(default)]
+    pub reference_assets: Vec<TaggedReferenceAsset>,
     /// Vendor slug (`openai`, `kling`, `vidu`, `volcengine`).
     #[serde(default)]
     pub vendor: Option<String>,
@@ -125,23 +196,54 @@ pub struct GenerateVideoExtendInput {
     /// Prompt adherence scale.
     #[serde(default)]
     pub cfg_scale: Option<f64>,
+    /// Explicit video generation mode for the extension request.
+    #[serde(default)]
+    pub generation_mode: Option<String>,
+    /// Vendor watermark toggle when the surface exposes one.
+    #[serde(default)]
+    pub watermark: Option<bool>,
+    /// Whether the vendor should return synchronized audio when supported.
+    #[serde(default)]
+    pub audio: Option<bool>,
 }
 
 /// Input for `generation.speech.create`.
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SynthesizeSpeechInput {
+    /// Optional idempotency key for replay-safe speech requests.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     /// Text to synthesize.
     pub text: String,
     /// Voice identifier when the vendor supports selection.
     #[serde(default)]
     pub voice: Option<String>,
+    /// Vendor-specific voice id when the vendor requires one.
+    #[serde(default)]
+    pub voice_id: Option<String>,
+    /// Language code for vendors that expose speech language (for example
+    /// `en`); OpenAI and Volcengine speech reject it.
+    #[serde(default)]
+    pub language: Option<String>,
     /// Audio response format, for example `mp3` or `wav`.
     #[serde(default)]
     pub response_format: Option<String>,
     /// Speech speed multiplier.
     #[serde(default)]
     pub speed: Option<f64>,
+    /// Voice stability, 0-1, for vendors that expose voice tuning.
+    #[serde(default)]
+    pub stability: Option<f64>,
+    /// Voice similarity boost, 0-1, for vendors that expose voice tuning.
+    #[serde(default)]
+    pub similarity: Option<f64>,
+    /// Voice style exaggeration, 0-1, for vendors that expose voice tuning.
+    #[serde(default)]
+    pub style: Option<f64>,
+    /// Reproducibility seed for vendors that expose it (ElevenLabs speech).
+    #[serde(default)]
+    pub seed: Option<i64>,
     /// Provider speech model id.
     #[serde(default)]
     pub model: Option<String>,
@@ -151,6 +253,9 @@ pub struct SynthesizeSpeechInput {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateMusicInput {
+    /// Optional idempotency key for replay-safe music requests.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     /// Music description prompt (or lyrics when `lyrics` is absent).
     pub prompt: String,
     /// Vendor slug (`suno`, `minimax`). Absent resolves the modality default.
@@ -165,6 +270,10 @@ pub struct GenerateMusicInput {
     /// Explicit lyrics for lyrics-to-music generation.
     #[serde(default)]
     pub lyrics: Option<String>,
+    /// Reference audio URL for vendors that support music-cover input
+    /// (MiniMax); Suno rejects it.
+    #[serde(default)]
+    pub audio_url: Option<String>,
     /// Requested track duration in seconds.
     #[serde(default)]
     pub duration_seconds: Option<f64>,
@@ -177,6 +286,15 @@ pub struct GenerateMusicInput {
     /// Let the vendor optimize supplied lyrics when it supports it.
     #[serde(default)]
     pub lyrics_optimizer: Option<bool>,
+    /// Output sample rate in Hz when the vendor exposes encoding controls.
+    #[serde(default)]
+    pub sample_rate: Option<i64>,
+    /// Output audio bitrate when the vendor exposes encoding controls.
+    #[serde(default)]
+    pub audio_bitrate: Option<i64>,
+    /// Output audio format such as `mp3` when the vendor exposes it.
+    #[serde(default)]
+    pub audio_format: Option<String>,
     /// Provider music model id.
     #[serde(default)]
     pub model: Option<String>,
@@ -186,6 +304,9 @@ pub struct GenerateMusicInput {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateSoundEffectInput {
+    /// Optional idempotency key for replay-safe sound effect requests.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     /// Natural-language description of the sound effect.
     pub prompt: String,
     /// Vendor slug (`elevenlabs`). Absent resolves the modality default.
@@ -217,6 +338,9 @@ pub struct GenerateSoundEffectInput {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateAvatarVideoInput {
+    /// Optional idempotency key for replay-safe avatar requests.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     /// Driving text synthesized by the vendor when `audioUrl` is absent.
     #[serde(default)]
     pub prompt: String,
@@ -247,6 +371,9 @@ pub struct GenerateAvatarVideoInput {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateMotionMimicryInput {
+    /// Optional idempotency key for replay-safe motion requests.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     /// Text prompt guiding the transfer.
     #[serde(default)]
     pub prompt: String,
@@ -265,12 +392,19 @@ pub struct GenerateMotionMimicryInput {
     /// Motion reference video URLs the character movement is copied from.
     #[serde(default)]
     pub reference_videos: Vec<String>,
+    /// Optional role-tagged references using `first_frame`, `last_frame`,
+    /// `audio`, or `video`.
+    #[serde(default)]
+    pub reference_assets: Vec<TaggedReferenceAsset>,
 }
 
 /// Input for `generation.audio.transcribe` (speech-to-text).
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscribeAudioInput {
+    /// Optional idempotency key for replay-safe transcription requests.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     /// Audio URL to transcribe.
     pub audio_url: String,
     /// Provider transcription model id.
@@ -279,6 +413,9 @@ pub struct TranscribeAudioInput {
     /// Source language hint (ISO-639-1), when known.
     #[serde(default)]
     pub language: Option<String>,
+    /// Requested transcript response format when the vendor supports one.
+    #[serde(default)]
+    pub response_format: Option<String>,
     /// Optional context prompt passed to the provider.
     #[serde(default)]
     pub prompt: Option<String>,
@@ -288,6 +425,9 @@ pub struct TranscribeAudioInput {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranslateAudioInput {
+    /// Optional idempotency key for replay-safe translation requests.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     /// Audio URL to translate.
     pub audio_url: String,
     /// Provider translation model id.
@@ -297,6 +437,9 @@ pub struct TranslateAudioInput {
     /// to English and rejects an explicit target language.
     #[serde(default)]
     pub language: Option<String>,
+    /// Requested translation response format when the vendor supports one.
+    #[serde(default)]
+    pub response_format: Option<String>,
     /// Optional context prompt passed to the provider.
     #[serde(default)]
     pub prompt: Option<String>,

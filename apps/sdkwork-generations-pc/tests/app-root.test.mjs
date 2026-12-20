@@ -32,7 +32,9 @@ test("sdkwork-generations-pc declares Drive SDK composition dependencies", () =>
   const appPackage = readJson("package.json");
   const componentSpec = readJson("specs/component.spec.json");
   const workspacePackage = readJson("packages/sdkwork-generations-pc-workspace/package.json");
-  const workspaceYaml = readText("pnpm-workspace.yaml");
+  // App roots are composed from the repository-level pnpm workspace; the
+  // app-composition standard removes nested workspace files.
+  const workspaceYaml = readText("../../pnpm-workspace.yaml");
 
   assert.equal(
     appPackage.dependencies["@sdkwork/generations-app-sdk"],

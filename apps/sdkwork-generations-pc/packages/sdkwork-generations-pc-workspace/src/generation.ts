@@ -1,4 +1,4 @@
-export type SdkworkGenerationStatus = "completed" | "failed" | "queued" | "running";
+export type SdkworkGenerationStatus = "completed" | "failed" | "queued" | "requires_action" | "running";
 export type SdkworkGenerationSortBy = "alphabetical" | "latency" | "recent";
 
 export interface SdkworkGenerationRun {

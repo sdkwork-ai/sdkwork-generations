@@ -40,7 +40,7 @@ interface SdkworkGenerationPageContentProps {
   service?: Partial<SdkworkGenerationService>;
 }
 
-const statuses: Array<SdkworkGenerationStatus | "all"> = ["all", "running", "completed", "failed", "queued"];
+const statuses: Array<SdkworkGenerationStatus | "all"> = ["all", "running", "completed", "failed", "queued", "requires_action"];
 
 function SdkworkGenerationPageContent({
   controller: controllerProp,

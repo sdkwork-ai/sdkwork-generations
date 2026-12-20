@@ -10,8 +10,6 @@ use rmcp::{
     },
     tool, tool_handler, tool_router, Json, ServerHandler,
 };
-use serde_json::Value;
-
 use crate::dto::{
     GenerateAvatarVideoInput, GenerateImageInput, GenerateMotionMimicryInput, GenerateMusicInput,
     GenerateSoundEffectInput, GenerateVideoExtendInput, GenerateVideoInput, GenerationRetrieveInput,
@@ -52,55 +50,20 @@ impl GenerationsMcpService {
         &self,
         Parameters(input): Parameters<GenerateImageInput>,
     ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
-        let mut parameters = serde_json::Map::new();
-        if let Some(vendor) = input.vendor.as_deref() {
-            parameters.insert("vendor".to_string(), Value::String(vendor.to_string()));
-        }
-        if let Some(aspect_ratio) = input.aspect_ratio.as_deref() {
-            parameters.insert(
-                "generationConfig".to_string(),
-                serde_json::json!({
-                    "aspectRatio": aspect_ratio,
-                    "imageCount": input.image_count.unwrap_or(1),
-                    "quality": input.quality,
-                }),
-            );
-        } else if input.image_count.is_some() || input.quality.is_some() {
-            parameters.insert(
-                "generationConfig".to_string(),
-                serde_json::json!({
-                    "imageCount": input.image_count.unwrap_or(1),
-                    "quality": input.quality,
-                }),
-            );
-        }
-        if input.size.is_some() {
-            parameters.insert("size".to_string(), serde_json::json!(input.size));
-        }
-        if let Some(seed) = input.seed {
-            parameters.insert("seed".to_string(), serde_json::json!(seed));
-        }
-        if let Some(references) =
-            crate::reference_image_entries(&input.reference_images, &input.reference_asset_ids)
-        {
-            parameters.insert("referenceImages".to_string(), serde_json::json!(references));
-        }
-        let operation_type =
-            if input.reference_images.is_empty() && input.reference_asset_ids.is_empty() {
-                "text_to_image"
-            } else {
-                "image_edit"
-            };
+        let (operation_type, parameters) = match crate::image_parameters(&input) {
+            Ok(mapped) => mapped,
+            Err(error) => return Err(Json(tool_error(&error))),
+        };
         let command = crate::create_command(
             &tenant_id(),
             &input.prompt,
             input.model.as_deref(),
-            Value::Object(parameters),
+            parameters,
             None,
         );
         let record = self
             .port
-            .create_generation(modality_or_image("image"), operation_type, &command)
+            .create_generation_with_key(modality_or_image("image"), &operation_type, &command, input.idempotency_key.as_deref())
             .await
             .map_err(|error| Json(tool_error(&error)))?;
         let results = self
@@ -129,65 +92,20 @@ impl GenerationsMcpService {
         &self,
         Parameters(input): Parameters<GenerateVideoInput>,
     ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
-        let mut parameters = serde_json::Map::new();
-        if let Some(vendor) = input.vendor.as_deref() {
-            parameters.insert("vendor".to_string(), Value::String(vendor.to_string()));
-        }
-        if input.duration_seconds.is_some()
-            || input.aspect_ratio.is_some()
-            || input.resolution.is_some()
-        {
-            parameters.insert(
-                "generationConfig".to_string(),
-                serde_json::json!({
-                    "durationSeconds": input.duration_seconds,
-                    "aspectRatio": input.aspect_ratio,
-                    "resolution": input.resolution,
-                }),
-            );
-        }
-        if let Some(seed) = input.seed {
-            parameters.insert("seed".to_string(), serde_json::json!(seed));
-        }
-        if let Some(negative_prompt) = input.negative_prompt.as_deref() {
-            parameters.insert(
-                "negativePrompt".to_string(),
-                Value::String(negative_prompt.to_string()),
-            );
-        }
-        if let Some(mode) = input.mode.as_deref() {
-            parameters.insert("mode".to_string(), Value::String(mode.to_string()));
-        }
-        if let Some(cfg_scale) = input.cfg_scale {
-            parameters.insert("cfgScale".to_string(), serde_json::json!(cfg_scale));
-        }
-        if let Some(references) =
-            crate::reference_image_entries(&input.reference_images, &input.reference_asset_ids)
-        {
-            parameters.insert("referenceImages".to_string(), serde_json::json!(references));
-        }
-        if let Some(last_frame) = input.last_frame.as_deref() {
-            parameters.insert(
-                "imageTail".to_string(),
-                Value::String(last_frame.to_string()),
-            );
-        }
-        let operation_type =
-            if input.reference_images.is_empty() && input.reference_asset_ids.is_empty() {
-                "text_to_video"
-            } else {
-                "image_to_video"
-            };
+        let (operation_type, parameters) = match crate::video_parameters(&input) {
+            Ok(mapped) => mapped,
+            Err(error) => return Err(Json(tool_error(&error))),
+        };
         let command = crate::create_command(
             &tenant_id(),
             &input.prompt,
             input.model.as_deref(),
-            Value::Object(parameters),
+            parameters,
             None,
         );
         let record = self
             .port
-            .create_generation(modality_or_image("video"), operation_type, &command)
+            .create_generation_with_key(modality_or_image("video"), &operation_type, &command, input.idempotency_key.as_deref())
             .await
             .map_err(|error| Json(tool_error(&error)))?;
         let results = self
@@ -216,7 +134,10 @@ impl GenerationsMcpService {
         &self,
         Parameters(input): Parameters<GenerateVideoExtendInput>,
     ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
-        let parameters = crate::video_extend_parameters(&input);
+        let parameters = match crate::video_extend_parameters(&input) {
+            Ok(parameters) => parameters,
+            Err(error) => return Err(Json(tool_error(&error))),
+        };
         let command = crate::create_command(
             &tenant_id(),
             &input.prompt,
@@ -226,7 +147,7 @@ impl GenerationsMcpService {
         );
         let record = self
             .port
-            .create_generation(modality_or_image("video"), "video_extend", &command)
+            .create_generation_with_key(modality_or_image("video"), "video_extend", &command, input.idempotency_key.as_deref())
             .await
             .map_err(|error| Json(tool_error(&error)))?;
         let results = self
@@ -244,12 +165,10 @@ impl GenerationsMcpService {
         &self,
         Parameters(input): Parameters<GenerateAvatarVideoInput>,
     ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
-        let mut parameters = crate::avatar_video_parameters(
-            &input.reference_images,
-            &input.reference_asset_ids,
-            input.audio_url.as_deref(),
-            input.language.as_deref(),
-        );
+        let mut parameters = match crate::avatar_video_parameters(&input) {
+            Ok(parameters) => parameters,
+            Err(error) => return Err(Json(tool_error(&error))),
+        };
         crate::insert_vendor(&mut parameters, input.vendor.as_deref());
         let command = crate::create_command(
             &tenant_id(),
@@ -260,7 +179,7 @@ impl GenerationsMcpService {
         );
         let record = self
             .port
-            .create_generation(modality_or_image("video"), "avatar_video", &command)
+            .create_generation_with_key(modality_or_image("video"), "avatar_video", &command, input.idempotency_key.as_deref())
             .await
             .map_err(|error| Json(tool_error(&error)))?;
         let results = self
@@ -278,11 +197,15 @@ impl GenerationsMcpService {
         &self,
         Parameters(input): Parameters<GenerateMotionMimicryInput>,
     ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
-        let mut parameters = crate::motion_mimicry_parameters(
+        let mut parameters = match crate::motion_mimicry_parameters(
             &input.reference_images,
             &input.reference_asset_ids,
             &input.reference_videos,
-        );
+            &input.reference_assets,
+        ) {
+            Ok(parameters) => parameters,
+            Err(error) => return Err(Json(tool_error(&error))),
+        };
         crate::insert_vendor(&mut parameters, input.vendor.as_deref());
         let command = crate::create_command(
             &tenant_id(),
@@ -293,7 +216,7 @@ impl GenerationsMcpService {
         );
         let record = self
             .port
-            .create_generation(modality_or_image("video"), "motion_mimicry", &command)
+            .create_generation_with_key(modality_or_image("video"), "motion_mimicry", &command, input.idempotency_key.as_deref())
             .await
             .map_err(|error| Json(tool_error(&error)))?;
         let results = self
@@ -311,29 +234,17 @@ impl GenerationsMcpService {
         &self,
         Parameters(input): Parameters<SynthesizeSpeechInput>,
     ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
-        let mut parameters = serde_json::Map::new();
-        if let Some(voice) = input.voice.as_deref() {
-            parameters.insert("voice".to_string(), Value::String(voice.to_string()));
-        }
-        if let Some(format) = input.response_format.as_deref() {
-            parameters.insert(
-                "responseFormat".to_string(),
-                Value::String(format.to_string()),
-            );
-        }
-        if let Some(speed) = input.speed {
-            parameters.insert("speed".to_string(), serde_json::json!(speed));
-        }
+        let parameters = crate::speech_parameters(&input);
         let command = crate::create_command(
             &tenant_id(),
             &input.text,
             input.model.as_deref(),
-            Value::Object(parameters),
+            parameters,
             None,
         );
         let record = self
             .port
-            .create_generation(modality_or_image("voice"), "speech", &command)
+            .create_generation_with_key(modality_or_image("voice"), "speech", &command, input.idempotency_key.as_deref())
             .await
             .map_err(|error| Json(tool_error(&error)))?;
         let results = self
@@ -352,7 +263,7 @@ impl GenerationsMcpService {
         Parameters(input): Parameters<TranscribeAudioInput>,
     ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
         let parameters =
-            crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref());
+            crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref(), input.response_format.as_deref());
         let command = crate::create_command(
             &tenant_id(),
             input.prompt.as_deref().unwrap_or_default(),
@@ -362,7 +273,7 @@ impl GenerationsMcpService {
         );
         let record = self
             .port
-            .create_generation(modality_or_image("voice"), "transcription", &command)
+            .create_generation_with_key(modality_or_image("voice"), "transcription", &command, input.idempotency_key.as_deref())
             .await
             .map_err(|error| Json(tool_error(&error)))?;
         let results = self
@@ -381,7 +292,7 @@ impl GenerationsMcpService {
         Parameters(input): Parameters<TranslateAudioInput>,
     ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
         let parameters =
-            crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref());
+            crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref(), input.response_format.as_deref());
         let command = crate::create_command(
             &tenant_id(),
             input.prompt.as_deref().unwrap_or_default(),
@@ -391,7 +302,7 @@ impl GenerationsMcpService {
         );
         let record = self
             .port
-            .create_generation(modality_or_image("voice"), "translation", &command)
+            .create_generation_with_key(modality_or_image("voice"), "translation", &command, input.idempotency_key.as_deref())
             .await
             .map_err(|error| Json(tool_error(&error)))?;
         let results = self
@@ -419,7 +330,7 @@ impl GenerationsMcpService {
         );
         let record = self
             .port
-            .create_generation(modality_or_image("sfx"), "sound_effects", &command)
+            .create_generation_with_key(modality_or_image("sfx"), "sound_effects", &command, input.idempotency_key.as_deref())
             .await
             .map_err(|error| Json(tool_error(&error)))?;
         let results = self
@@ -437,61 +348,17 @@ impl GenerationsMcpService {
         &self,
         Parameters(input): Parameters<GenerateMusicInput>,
     ) -> Result<Json<crate::dto::GenerationsToolOutput>, Json<GenerationsMcpToolError>> {
-        let mut parameters = serde_json::Map::new();
-        if let Some(is_instrumental) = input.is_instrumental {
-            parameters.insert(
-                "isInstrumental".to_string(),
-                serde_json::json!(is_instrumental),
-            );
-        }
-        if let Some(lyrics_optimizer) = input.lyrics_optimizer {
-            parameters.insert(
-                "lyricsOptimizer".to_string(),
-                serde_json::json!(lyrics_optimizer),
-            );
-        }
-        // Vendor forwarding mirrors image.create: without it the modality
-        // default vendor (suno) applies and the LLM's vendor/model selection
-        // is silently dropped.
-        if let Some(vendor) = input.vendor.as_deref() {
-            parameters.insert("vendor".to_string(), Value::String(vendor.to_string()));
-        }
-        if let Some(tags) = input.tags.as_deref() {
-            parameters.insert("tags".to_string(), Value::String(tags.to_string()));
-        }
-        if let Some(title) = input.title.as_deref() {
-            parameters.insert("title".to_string(), Value::String(title.to_string()));
-        }
-        if let Some(lyrics) = input.lyrics.as_deref() {
-            parameters.insert("lyrics".to_string(), Value::String(lyrics.to_string()));
-        }
-        if let Some(duration) = input.duration_seconds {
-            parameters.insert(
-                "generationConfig".to_string(),
-                serde_json::json!({ "durationSeconds": duration }),
-            );
-        }
-        if let Some(negative_tags) = input.negative_tags.as_deref() {
-            parameters.insert(
-                "negativeTags".to_string(),
-                Value::String(negative_tags.to_string()),
-            );
-        }
-        let operation_type = if input.lyrics.is_some() {
-            "lyrics_to_music"
-        } else {
-            "text_to_music"
-        };
+        let (operation_type, parameters) = crate::music_parameters(&input);
         let command = crate::create_command(
             &tenant_id(),
             &input.prompt,
             input.model.as_deref(),
-            Value::Object(parameters),
+            parameters,
             None,
         );
         let record = self
             .port
-            .create_generation(modality_or_image("music"), operation_type, &command)
+            .create_generation_with_key(modality_or_image("music"), &operation_type, &command, input.idempotency_key.as_deref())
             .await
             .map_err(|error| Json(tool_error(&error)))?;
         let results = self

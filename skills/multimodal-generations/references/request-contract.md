@@ -174,11 +174,8 @@ Target: `generations.voice.speech`.
 | `voiceId` | `body.parameters.voiceId` (required by some vendors; use the vendor's real ID, not a display name) |
 | `language` | `body.parameters.language` (ElevenLabs `language_code`; OpenAI/Volcengine speech reject it) |
 | `speed` | Positive number -> `body.parameters.speed` |
-| `stability`, `similarity`, `style` | ElevenLabs `voice_settings`; OpenAI/Volcengine speech reject these controls |
+| `stability`, `similarity`, `style` | Numbers 0-1 -> `body.parameters.stability` / `similarity` / `style` (ElevenLabs `voice_settings`; OpenAI/Volcengine speech reject these controls) |
 | `seed` | Safe integer -> ElevenLabs `seed`; OpenAI/Volcengine speech reject it |
-| `stability` | Number 0-1 -> `body.parameters.stability` (vendor voice setting) |
-| `similarity` | Number 0-1 -> `body.parameters.similarity` (vendor voice setting) |
-| `style` | Number 0-1 -> `body.parameters.style` (vendor voice setting) |
 
 `vendor` is not accepted for this action.
 

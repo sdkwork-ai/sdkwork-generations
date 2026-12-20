@@ -366,6 +366,16 @@ fn operation_inputs_accept_promptless_lyrics_and_require_operation_materials() {
     assert!(crate::service::generations_service::validate_operation_inputs(GenerationModality::Video, "avatar_video", &cmd).is_err());
     cmd.parameters = Some(serde_json::json!({ "referenceImages": reference_image }));
     assert!(crate::service::generations_service::validate_operation_inputs(GenerationModality::Video, "avatar_video", &cmd).is_ok());
+    cmd.parameters = Some(serde_json::json!({
+        "referenceImages": reference_image,
+        "audioUrl": "https://media.example/driving.mp3"
+    }));
+    assert!(
+        crate::service::generations_service::validate_operation_inputs(GenerationModality::Video, "avatar_video", &cmd).is_err(),
+        "avatar must not accept both prompt and audioUrl"
+    );
+    cmd.prompt = String::new();
+    assert!(crate::service::generations_service::validate_operation_inputs(GenerationModality::Video, "avatar_video", &cmd).is_ok());
 
     cmd.parameters = Some(serde_json::json!({ "referenceVideos": reference_video }));
     assert!(crate::service::generations_service::validate_operation_inputs(GenerationModality::Video, "motion_mimicry", &cmd).is_err());
@@ -374,6 +384,66 @@ fn operation_inputs_accept_promptless_lyrics_and_require_operation_materials() {
         "referenceVideos": reference_video
     }));
     assert!(crate::service::generations_service::validate_operation_inputs(GenerationModality::Video, "motion_mimicry", &cmd).is_ok());
+}
+
+#[test]
+fn tagged_reference_assets_satisfy_video_material_validation() {
+    let mut cmd = request();
+    cmd.prompt = "A campfire".into();
+    cmd.parameters = Some(serde_json::json!({
+        "referenceAssets": [
+            { "role": "first_frame", "url": "https://media.example/start.png" }
+        ]
+    }));
+    assert!(crate::service::generations_service::validate_operation_inputs(
+        GenerationModality::Video, "image_to_video", &cmd
+    ).is_ok());
+
+    cmd.parameters = Some(serde_json::json!({
+        "referenceAssets": [
+            { "role": "last_frame", "url": "https://media.example/end.png" }
+        ]
+    }));
+    assert!(crate::service::generations_service::validate_operation_inputs(
+        GenerationModality::Video, "image_to_video", &cmd
+    ).is_err());
+
+    cmd.parameters = Some(serde_json::json!({
+        "referenceAssets": [
+            { "role": "video", "url": "https://media.example/source.mp4" }
+        ]
+    }));
+    assert!(crate::service::generations_service::validate_operation_inputs(
+        GenerationModality::Video, "video_extend", &cmd
+    ).is_ok());
+}
+
+#[test]
+fn image_operation_only_controls_are_rejected_before_dispatch() {
+    let mut cmd = request();
+    cmd.prompt = "Keep the product, change the background".into();
+    cmd.parameters = Some(serde_json::json!({
+        "referenceImages": [{ "url": "https://media.example/product.png" }],
+        "style": "vivid"
+    }));
+    assert!(crate::service::generations_service::validate_operation_inputs(
+        GenerationModality::Image, "image_edit", &cmd
+    ).is_err());
+
+    cmd.parameters = Some(serde_json::json!({
+        "mask": "https://media.example/mask.png"
+    }));
+    assert!(crate::service::generations_service::validate_operation_inputs(
+        GenerationModality::Image, "text_to_image", &cmd
+    ).is_err());
+
+    cmd.parameters = Some(serde_json::json!({
+        "style": "vivid",
+        "watermark": true
+    }));
+    assert!(crate::service::generations_service::validate_operation_inputs(
+        GenerationModality::Image, "text_to_image", &cmd
+    ).is_ok());
 }
 
 struct CoverageProvider {
@@ -427,10 +497,13 @@ fn coverage_command(operation: &str) -> CreateGenerationCommandRequest {
         "video_extend" => Some(serde_json::json!({
             "referenceVideos": [{ "url": "https://media.example/source.mp4" }]
         })),
-        "avatar_video" => Some(serde_json::json!({
-            "referenceImages": [{ "url": "https://media.example/portrait.png" }],
-            "audioUrl": "https://media.example/driving.mp3"
-        })),
+        "avatar_video" => {
+            cmd.prompt = String::new();
+            Some(serde_json::json!({
+                "referenceImages": [{ "url": "https://media.example/portrait.png" }],
+                "audioUrl": "https://media.example/driving.mp3"
+            }))
+        }
         "motion_mimicry" => Some(serde_json::json!({
             "referenceImages": [{ "url": "https://media.example/character.png" }],
             "referenceVideos": [{ "url": "https://media.example/motion.mp4" }]

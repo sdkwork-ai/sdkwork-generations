@@ -113,11 +113,14 @@ test('translation carries the provided audio URL and optional format to the corr
 
 test('video structured references preserve their user order and audio role', () => {
   withFixture(context => {
-    const response = output(run(context, 'run.mjs', { action: 'video.generate', prompt: 'A campfire', referenceAssets: ['video', 'https://example.test/motion.mp4', 'audio', 'https://example.test/speech.mp3', 'last_frame', 'https://example.test/end.png', 'first_frame', 'https://example.test/start.png'] }));
+    const response = output(run(context, 'run.mjs', { action: 'video.generate', prompt: 'A campfire', watermark: true, referenceAssets: ['video', 'https://example.test/motion.mp4', 'audio', 'https://example.test/speech.mp3', 'last_frame', 'https://example.test/end.png', 'first_frame', 'https://example.test/start.png'] }));
     assert.equal(response.status, 'ok');
-    const create = captured(context)[0].input.body.parameters;
+    const request = captured(context)[0];
+    assert.equal(request.target.operationId, 'generations.videos.imageToVideo', 'a tagged first frame selects image-to-video');
+    const create = request.input.body.parameters;
     assert.deepEqual(create.referenceAssets, [{ role: 'video', url: 'https://example.test/motion.mp4' }, { role: 'audio', url: 'https://example.test/speech.mp3' }, { role: 'last_frame', url: 'https://example.test/end.png' }, { role: 'first_frame', url: 'https://example.test/start.png' }]);
     assert.equal(create.imageTail, 'https://example.test/end.png');
+    assert.equal(create.watermark, true);
   });
 });
 
@@ -143,14 +146,132 @@ test('sound effect parameters use the generationConfig keys the adapters read', 
   });
 });
 
+test('speech voice tuning and music encoding controls map to command parameters', () => {
+  withFixture(context => {
+    const music = output(run(context, 'run.mjs', {
+      action: 'music.generate',
+      prompt: 'Warm folk',
+      audioUrl: 'https://example.test/reference.wav',
+      sampleRate: 44100,
+      audioBitrate: 128,
+      audioFormat: 'mp3',
+    }));
+    assert.equal(music.status, 'ok');
+    assert.deepEqual(captured(context)[0].input.body.parameters, {
+      audioUrl: 'https://example.test/reference.wav',
+      sampleRate: 44100,
+      audioBitrate: 128,
+      audioFormat: 'mp3',
+    });
+
+    const before = captured(context).length;
+    const speech = output(run(context, 'run.mjs', {
+      action: 'speech.generate',
+      text: 'Welcome to SDKWork',
+      language: 'en',
+      seed: 42,
+      stability: 0.4,
+      similarity: 0.8,
+      style: 0.25,
+    }));
+    assert.equal(speech.status, 'ok');
+    assert.deepEqual(captured(context)[before].input.body.parameters, {
+      language: 'en',
+      seed: 42,
+      stability: 0.4,
+      similarity: 0.8,
+      style: 0.25,
+    });
+  });
+});
+
+test('image generate and edit carry literal image controls, masks, and ordered references', () => {
+  withFixture(context => {
+    const generated = output(run(context, 'run.mjs', {
+      action: 'image.generate',
+      prompt: 'A studio poster for a ceramic studio',
+      size: '1536x1024',
+      aspectRatio: '3:2',
+      resolution: '2K',
+      imageCount: 2,
+      quality: 'high',
+      style: 'vivid',
+      watermark: true,
+      seed: 7,
+      negativePrompt: 'blurry, watermark',
+      background: 'transparent',
+      moderation: 'low',
+      outputFormat: 'webp',
+      responseFormat: 'url',
+    }));
+    assert.equal(generated.status, 'ok');
+    const generateRequest = captured(context)[0];
+    assert.equal(generateRequest.target.operationId, 'generations.images.textToImage');
+    assert.deepEqual(generateRequest.input.body.parameters, {
+      size: '1536x1024',
+      style: 'vivid',
+      watermark: true,
+      seed: 7,
+      negativePrompt: 'blurry, watermark',
+      background: 'transparent',
+      moderation: 'low',
+      outputFormat: 'webp',
+      responseFormat: 'url',
+      generationConfig: { aspectRatio: '3:2', resolution: '2K', imageCount: 2, quality: 'high' },
+    });
+
+    const before = captured(context).length;
+    const edited = output(run(context, 'run.mjs', {
+      action: 'image.edit',
+      prompt: 'Replace the background and keep the product unchanged',
+      referenceImages: ['https://example.test/product.png', 'https://example.test/backdrop.png'],
+      mask: 'https://example.test/mask.png',
+      inputFidelity: 'high',
+      imageCount: 2,
+      aspectRatio: '4:3',
+      resolution: '1K',
+      quality: 'high',
+      size: '1536x1024',
+      seed: 9,
+      negativePrompt: 'text, extra fingers',
+      background: 'opaque',
+      moderation: 'auto',
+      outputFormat: 'png',
+      responseFormat: 'b64_json',
+    }));
+    assert.equal(edited.status, 'ok');
+    const editRequest = captured(context)[before];
+    assert.equal(editRequest.target.operationId, 'generations.images.imageEdit');
+    assert.deepEqual(editRequest.input.body.parameters, {
+      size: '1536x1024',
+      seed: 9,
+      negativePrompt: 'text, extra fingers',
+      background: 'opaque',
+      moderation: 'auto',
+      outputFormat: 'png',
+      responseFormat: 'b64_json',
+      mask: 'https://example.test/mask.png',
+      inputFidelity: 'high',
+      referenceImages: [
+        { url: 'https://example.test/product.png' },
+        { url: 'https://example.test/backdrop.png' },
+      ],
+      generationConfig: { aspectRatio: '4:3', resolution: '1K', imageCount: 2, quality: 'high' },
+    });
+  });
+});
+
 test('validation happens before dispatch; only the explicit actions are available', () => {
   withFixture(context => {
     for (const [fields, code] of [
       [{ action: 'image.generate', prompt: 'Lighthouse', referenceImages: ['https://example.test/a.png'] }, 'multimodal.field_not_supported'],
+      [{ action: 'image.generate', prompt: 'Lighthouse', mask: 'https://example.test/mask.png' }, 'multimodal.field_not_supported'],
       [{ action: 'image.edit', prompt: 'Change the sky' }, 'image.reference_images_required'],
       [{ action: 'video.avatar', prompt: 'Say hello', audioUrl: 'https://example.test/voice.mp3', referenceImages: ['https://example.test/face.png'] }, 'video.avatar_driver_required'],
       [{ action: 'music.generate' }, 'music.prompt_or_lyrics_required'],
+      [{ action: 'speech.generate', text: 'Hello', stability: 2 }, 'skill.invalid_field'],
       [{ action: 'video.generate', prompt: 'Lighthouse', lastFrame: 'https://example.test/end.png' }, 'video.first_frame_required'],
+      [{ action: 'video.generate', prompt: 'Lighthouse', referenceAssets: ['last_frame', 'https://example.test/end.png'] }, 'video.first_frame_required'],
       [{ action: 'video.extend', prompt: 'Continue the scene' }, 'video.reference_videos_required'],
       [{ action: 'video.extend', prompt: 'Continue the scene', referenceVideos: ['https://example.test/source.mp4'], lastFrame: 'https://example.test/end.png' }, 'multimodal.field_not_supported'],
       [{ action: 'video.generate', prompt: 'Lighthouse', referenceAssets: ['audio'] }, 'multimodal.invalid_field'],

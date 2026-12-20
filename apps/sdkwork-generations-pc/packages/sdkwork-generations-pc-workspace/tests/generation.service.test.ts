@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   createSdkworkGenerationService,
+  mapSdkworkGenerationRecordToRun,
   type SdkworkGenerationCommandModality,
   type SdkworkGenerationOperationType,
 } from "../src/generation-service";
@@ -66,7 +67,11 @@ function createGenerationsResourceClient(overrides = {}) {
             createdAt: "2026-04-03T01:00:03.000Z",
           },
         ],
-        nextCursor: "next-results",
+        pageInfo: {
+          mode: "cursor",
+          hasMore: true,
+          nextCursor: "next-results",
+        },
       }),
       saveToAssets: vi.fn().mockResolvedValue({
         id: "result-1",
@@ -76,13 +81,35 @@ function createGenerationsResourceClient(overrides = {}) {
         createdAt: "2026-04-03T01:00:03.000Z",
       }),
     },
+    pricing: {
+      estimate: vi.fn().mockResolvedValue({
+        priced: true,
+        pointsTotal: "12.5",
+        pointsMicros: 12_500_000,
+        lines: [
+          {
+            meterCode: "image_result",
+            quantity: "1",
+            quantityBasis: "single_unit",
+            quantityUnit: "item",
+            unitPrice: "12.5",
+            currencyCode: "USD",
+            unitSize: "1",
+            amount: "12.5",
+            points: "12.5",
+            pointsMicros: 12_500_000,
+          },
+        ],
+        quotedAt: "2026-04-03T01:00:00.000Z",
+      }),
+    },
     retry: vi.fn().mockResolvedValue({ generation: sdkGenerationRecord }),
     soundEffects: {
       create: vi.fn().mockResolvedValue({
         generation: {
           ...sdkGenerationRecord,
           modality: "sfx",
-          operationType: "sound_effect",
+          operationType: "sound_effects",
         },
       }),
     },
@@ -101,6 +128,13 @@ function createGenerationsResourceClient(overrides = {}) {
       }),
     },
     videos: {
+      avatar: vi.fn().mockResolvedValue({
+        generation: {
+          ...sdkGenerationRecord,
+          modality: "video",
+          operationType: "avatar_video",
+        },
+      }),
       imageToVideo: vi.fn().mockResolvedValue({
         generation: {
           ...sdkGenerationRecord,
@@ -120,6 +154,13 @@ function createGenerationsResourceClient(overrides = {}) {
           ...sdkGenerationRecord,
           modality: "video",
           operationType: "video_extend",
+        },
+      }),
+      motionMimicry: vi.fn().mockResolvedValue({
+        generation: {
+          ...sdkGenerationRecord,
+          modality: "video",
+          operationType: "motion_mimicry",
         },
       }),
     },
@@ -254,6 +295,7 @@ describe("sdkwork-generations-pc-workspace service", () => {
     });
 
     await expect(service.listGenerationRecords({
+      conversationId: "conversation-1",
       cursor: "cursor-1",
       pageSize: 15,
       status: "succeeded",
@@ -266,6 +308,7 @@ describe("sdkwork-generations-pc-workspace service", () => {
     });
 
     expect(list).toHaveBeenCalledWith({
+      conversationId: "conversation-1",
       cursor: "cursor-1",
       pageSize: 15,
       status: "succeeded",
@@ -396,6 +439,7 @@ describe("sdkwork-generations-pc-workspace service", () => {
       modality: "image",
       operationType: "text_to_image",
       prompt: "Generate a workspace banner",
+      conversationId: "conversation-1",
       model: "gpt-image-1",
       inputAssetIds: ["asset-1"],
       parameters: {
@@ -408,6 +452,7 @@ describe("sdkwork-generations-pc-workspace service", () => {
       {
         organizationId: "0",
         prompt: "Generate a workspace banner",
+        conversationId: "conversation-1",
         model: "gpt-image-1",
         inputAssetIds: ["asset-1"],
         parameters: {
@@ -436,13 +481,17 @@ describe("sdkwork-generations-pc-workspace service", () => {
     ["video", "text_to_video", "generations.videos.textToVideo", (generations) => generations.videos.textToVideo],
     ["video", "image_to_video", "generations.videos.imageToVideo", (generations) => generations.videos.imageToVideo],
     ["video", "video_extend", "generations.videos.videoExtend", (generations) => generations.videos.videoExtend],
+    ["video", "avatar_video", "generations.videos.avatar", (generations) => generations.videos.avatar],
+    ["video", "motion_mimicry", "generations.videos.motionMimicry", (generations) => generations.videos.motionMimicry],
     ["music", "text_to_music", "generations.music.textToMusic", (generations) => generations.music.textToMusic],
     ["music", "lyrics_to_music", "generations.music.lyricsToMusic", (generations) => generations.music.lyricsToMusic],
-    ["sfx", "sound_effect", "generations.soundEffects.create", (generations) => generations.soundEffects.create],
+    ["sfx", "sound_effects", "generations.soundEffects.create", (generations) => generations.soundEffects.create],
     ["audio", "speech", "generations.voice.speech", (generations) => generations.voice.speech],
     ["voice", "speech", "generations.voice.speech", (generations) => generations.voice.speech],
     ["voice", "transcription", "generations.voice.transcription", (generations) => generations.voice.transcription],
     ["voice", "translation", "generations.voice.translation", (generations) => generations.voice.translation],
+    ["audio", "transcription", "generations.voice.transcription", (generations) => generations.voice.transcription],
+    ["audio", "translation", "generations.voice.translation", (generations) => generations.voice.translation],
   ] as const satisfies readonly [
     SdkworkGenerationCommandModality,
     SdkworkGenerationOperationType,
@@ -467,14 +516,41 @@ describe("sdkwork-generations-pc-workspace service", () => {
         prompt: "Create media",
       });
 
-      expect(selectMethod(generations)).toHaveBeenCalledWith(
-        {
-          prompt: "Create media",
-        },
-        {},
-      );
+      const [body, params] = selectMethod(generations).mock.calls.at(-1) ?? [];
+      expect(body).toEqual({ prompt: "Create media" });
+      expect(params).toEqual({ idempotencyKey: expect.any(String) });
+      expect(typeof params?.idempotencyKey).toBe("string");
+      expect(params?.idempotencyKey?.length).toBeGreaterThan(0);
     },
   );
+
+  it("accepts the generated SDK direct-record create and retry responses", async () => {
+    const generations = createGenerationsResourceClient();
+    (generations.images.textToImage as unknown as { mockResolvedValueOnce(value: unknown): void })
+      .mockResolvedValueOnce(sdkGenerationRecord);
+    (generations.retry as unknown as { mockResolvedValueOnce(value: unknown): void })
+      .mockResolvedValueOnce({ ...sdkGenerationRecord, status: "queued" });
+    const service = createSdkworkGenerationService({
+      sdkClients: {
+        generationsApp: {
+          generations,
+        },
+      },
+    });
+
+    const created = await service.createGenerationCommand({
+      modality: "image",
+      operationType: "text_to_image",
+      prompt: "Direct record response",
+    });
+    expect(created.record.id).toBe("generation-1");
+    expect(created.generation.id).toBe("generation-1");
+    expect(created.generation.status).toBe("completed");
+
+    const retried = await service.retryGeneration({ generationId: "generation-1" });
+    expect(retried.record.status).toBe("queued");
+    expect(retried.generation.id).toBe("generation-1");
+  });
 
   it("rejects generation commands when no generated app SDK client is injected", async () => {
     const service = createSdkworkGenerationService();
@@ -548,7 +624,7 @@ describe("sdkwork-generations-pc-workspace service", () => {
     expect(generations.favorite).toHaveBeenCalledWith(
       "generation-1",
       { favorite: true },
-      {},
+      { idempotencyKey: expect.any(String) },
     );
   });
 
@@ -615,4 +691,37 @@ describe("sdkwork-generations-pc-workspace service", () => {
       },
     );
   });
+
+  it("delegates pricing estimates to the generated pricing resource", async () => {
+    const generations = createGenerationsResourceClient();
+    const service = createSdkworkGenerationService({
+      sdkClients: {
+        generationsApp: {
+          generations,
+        },
+      },
+    });
+    const request = {
+      modality: "image" as const,
+      operationType: "image_edit" as const,
+      model: "gpt-image-1",
+      parameters: { generationConfig: { aspectRatio: "1:1", imageCount: 1 } },
+      prompt: "Estimate this edit",
+    };
+
+    await expect(service.estimateGenerationPricing(request)).resolves.toMatchObject({
+      priced: true,
+      pointsTotal: "12.5",
+      pointsMicros: 12_500_000,
+    });
+    expect(generations.pricing.estimate).toHaveBeenCalledWith(request);
+  });
+});
+
+it("keeps requires_action distinct from queued in the run view", () => {
+  const run = mapSdkworkGenerationRecordToRun({
+    ...sdkGenerationRecord,
+    status: "requires_action",
+  });
+  expect(run.status).toBe("requires_action");
 });

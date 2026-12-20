@@ -66,6 +66,242 @@ pub(crate) fn create_command(
     }
 }
 
+/// Map the image tool input to its operation and command parameters. Both the
+/// RMCP handler and the kernel invoke path use this single mapping so image
+/// edit controls cannot drift between surfaces.
+pub(crate) fn image_parameters(
+    input: &GenerateImageInput,
+) -> Result<(String, serde_json::Value), GenerationsError> {
+    let has_references =
+        !input.reference_images.is_empty() || !input.reference_asset_ids.is_empty();
+    if !has_references && (input.mask.is_some() || input.input_fidelity.is_some()) {
+        return Err(GenerationsError::InvalidInput(
+            "mask and inputFidelity require at least one reference image for image edit".to_string(),
+        ));
+    }
+    if has_references && (input.style.is_some() || input.watermark.is_some()) {
+        return Err(GenerationsError::InvalidInput(
+            "style and watermark are supported for text-to-image only".to_string(),
+        ));
+    }
+    let mut parameters = serde_json::Map::new();
+    if let Some(vendor) = input.vendor.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        parameters.insert("vendor".to_string(), serde_json::json!(vendor));
+    }
+    if input.aspect_ratio.is_some()
+        || input.resolution.is_some()
+        || input.image_count.is_some()
+        || input.quality.is_some()
+    {
+        parameters.insert(
+            "generationConfig".to_string(),
+            serde_json::json!({
+                "aspectRatio": input.aspect_ratio,
+                "resolution": input.resolution,
+                "imageCount": input.image_count.unwrap_or(1),
+                "quality": input.quality,
+            }),
+        );
+    }
+    if input.size.is_some() {
+        parameters.insert("size".to_string(), serde_json::json!(input.size));
+    }
+    if let Some(seed) = input.seed {
+        parameters.insert("seed".to_string(), serde_json::json!(seed));
+    }
+    if !has_references {
+        if let Some(style) = input
+            .style
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            parameters.insert("style".to_string(), serde_json::json!(style));
+        }
+        if let Some(watermark) = input.watermark {
+            parameters.insert("watermark".to_string(), serde_json::json!(watermark));
+        }
+    }
+    for (field, value) in [
+        ("negativePrompt", input.negative_prompt.as_deref()),
+        ("background", input.background.as_deref()),
+        ("moderation", input.moderation.as_deref()),
+        ("outputFormat", input.output_format.as_deref()),
+        ("responseFormat", input.response_format.as_deref()),
+        ("mask", input.mask.as_deref()),
+        ("inputFidelity", input.input_fidelity.as_deref()),
+    ] {
+        if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+            parameters.insert(field.to_string(), serde_json::json!(value));
+        }
+    }
+    if let Some(references) =
+        reference_image_entries(&input.reference_images, &input.reference_asset_ids)
+    {
+        parameters.insert("referenceImages".to_string(), serde_json::json!(references));
+    }
+    let operation_type = if has_references {
+        "image_edit"
+    } else {
+        "text_to_image"
+    };
+    Ok((operation_type.to_string(), serde_json::Value::Object(parameters)))
+}
+
+/// Map the video tool input to its operation and command parameters. Shared
+/// by both MCP front ends so seed, negative prompt, mode and cfg options do
+/// not diverge.
+pub(crate) fn video_parameters(
+    input: &GenerateVideoInput,
+) -> Result<(String, serde_json::Value), GenerationsError> {
+    let tagged = tagged_reference_entries(&input.reference_assets)?;
+    let tagged_first_frame = input.reference_assets.iter().any(|asset| {
+        matches!(
+            normalized_reference_role(&asset.role).as_str(),
+            "first_frame" | "start_frame"
+        )
+    });
+    let tagged_last_frame = input.reference_assets.iter().any(|asset| {
+        normalized_reference_role(&asset.role) == "last_frame"
+    });
+    let has_first_frame = !input.reference_images.is_empty()
+        || !input.reference_asset_ids.is_empty()
+        || tagged_first_frame;
+    let has_last_frame = input
+        .last_frame
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|value| !value.is_empty())
+        || tagged_last_frame;
+    if has_last_frame && !has_first_frame {
+        return Err(GenerationsError::InvalidInput(
+            "lastFrame requires at least one first-frame reference image".to_string(),
+        ));
+    }
+    let mut parameters = serde_json::Map::new();
+    if let Some(vendor) = input.vendor.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        parameters.insert("vendor".to_string(), serde_json::json!(vendor));
+    }
+    if input.duration_seconds.is_some()
+        || input.aspect_ratio.is_some()
+        || input.resolution.is_some()
+    {
+        parameters.insert(
+            "generationConfig".to_string(),
+            serde_json::json!({
+                "durationSeconds": input.duration_seconds,
+                "aspectRatio": input.aspect_ratio,
+                "resolution": input.resolution,
+            }),
+        );
+    }
+    for (field, value) in [
+        ("negativePrompt", input.negative_prompt.as_deref()),
+        ("mode", input.mode.as_deref()),
+        ("generationMode", input.generation_mode.as_deref()),
+    ] {
+        if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+            parameters.insert(field.to_string(), serde_json::json!(value));
+        }
+    }
+    if let Some(seed) = input.seed {
+        parameters.insert("seed".to_string(), serde_json::json!(seed));
+    }
+    if let Some(cfg_scale) = input.cfg_scale {
+        parameters.insert("cfgScale".to_string(), serde_json::json!(cfg_scale));
+    }
+    if let Some(audio) = input.audio {
+        parameters.insert("audio".to_string(), serde_json::json!(audio));
+    }
+    if let Some(watermark) = input.watermark {
+        parameters.insert("watermark".to_string(), serde_json::json!(watermark));
+    }
+    if let Some(references) =
+        reference_image_entries(&input.reference_images, &input.reference_asset_ids)
+    {
+        parameters.insert("referenceImages".to_string(), serde_json::json!(references));
+    }
+    if let Some(last_frame) = input.last_frame.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        parameters.insert("imageTail".to_string(), serde_json::json!(last_frame));
+    }
+    if let Some(tagged) = tagged {
+        parameters.insert("referenceAssets".to_string(), tagged);
+    }
+    let operation_type = if has_first_frame {
+        "image_to_video"
+    } else {
+        "text_to_video"
+    };
+    Ok((operation_type.to_string(), serde_json::Value::Object(parameters)))
+}
+
+/// Map the music tool input to its operation and command parameters.
+pub(crate) fn music_parameters(
+    input: &GenerateMusicInput,
+) -> (String, serde_json::Value) {
+    let lyrics = input
+        .lyrics
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let mut parameters = serde_json::Map::new();
+    if let Some(vendor) = input.vendor.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        parameters.insert("vendor".to_string(), serde_json::json!(vendor));
+    }
+    for (field, value) in [
+        ("tags", input.tags.as_deref()),
+        ("title", input.title.as_deref()),
+        ("negativeTags", input.negative_tags.as_deref()),
+    ] {
+        if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+            parameters.insert(field.to_string(), serde_json::json!(value));
+        }
+    }
+    if let Some(lyrics) = lyrics {
+        parameters.insert("lyrics".to_string(), serde_json::json!(lyrics));
+    }
+    if let Some(audio_url) = input
+        .audio_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        parameters.insert("audioUrl".to_string(), serde_json::json!(audio_url));
+    }
+    if let Some(duration) = input.duration_seconds {
+        parameters.insert(
+            "generationConfig".to_string(),
+            serde_json::json!({ "durationSeconds": duration }),
+        );
+    }
+    if let Some(is_instrumental) = input.is_instrumental {
+        parameters.insert("isInstrumental".to_string(), serde_json::json!(is_instrumental));
+    }
+    if let Some(lyrics_optimizer) = input.lyrics_optimizer {
+        parameters.insert("lyricsOptimizer".to_string(), serde_json::json!(lyrics_optimizer));
+    }
+    if let Some(sample_rate) = input.sample_rate {
+        parameters.insert("sampleRate".to_string(), serde_json::json!(sample_rate));
+    }
+    if let Some(audio_bitrate) = input.audio_bitrate {
+        parameters.insert("audioBitrate".to_string(), serde_json::json!(audio_bitrate));
+    }
+    if let Some(audio_format) = input
+        .audio_format
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        parameters.insert("audioFormat".to_string(), serde_json::json!(audio_format));
+    }
+    let operation_type = if lyrics.is_some() {
+        "lyrics_to_music"
+    } else {
+        "text_to_music"
+    };
+    (operation_type.to_string(), serde_json::Value::Object(parameters))
+}
+
 /// Map the sound-effect tool input to the command parameter snapshot the
 /// provider adapters read (`generationConfig.loop` and friends).
 pub(crate) fn sound_effect_parameters(
@@ -98,7 +334,7 @@ pub(crate) fn sound_effect_parameters(
 /// ordered source-video URLs the adapters consume.
 pub(crate) fn video_extend_parameters(
     input: &GenerateVideoExtendInput,
-) -> serde_json::Value {
+) -> Result<serde_json::Value, GenerationsError> {
     let mut parameters = serde_json::Map::new();
     if let Some(vendor) = input.vendor.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
         parameters.insert("vendor".to_string(), serde_json::json!(vendor));
@@ -125,11 +361,23 @@ pub(crate) fn video_extend_parameters(
     if let Some(mode) = input.mode.as_deref() {
         parameters.insert("mode".to_string(), serde_json::json!(mode));
     }
+    if let Some(generation_mode) = input.generation_mode.as_deref() {
+        parameters.insert("generationMode".to_string(), serde_json::json!(generation_mode));
+    }
     if let Some(cfg_scale) = input.cfg_scale {
         parameters.insert("cfgScale".to_string(), serde_json::json!(cfg_scale));
     }
+    if let Some(audio) = input.audio {
+        parameters.insert("audio".to_string(), serde_json::json!(audio));
+    }
+    if let Some(watermark) = input.watermark {
+        parameters.insert("watermark".to_string(), serde_json::json!(watermark));
+    }
     if let Some(images) = reference_image_entries(&input.reference_images, &[]) {
         parameters.insert("referenceImages".to_string(), serde_json::json!(images));
+    }
+    if let Some(tagged) = tagged_reference_entries(&input.reference_assets)? {
+        parameters.insert("referenceAssets".to_string(), tagged);
     }
     let videos = input
         .reference_videos
@@ -141,7 +389,7 @@ pub(crate) fn video_extend_parameters(
     if !videos.is_empty() {
         parameters.insert("referenceVideos".to_string(), serde_json::json!(videos));
     }
-    serde_json::Value::Object(parameters)
+    Ok(serde_json::Value::Object(parameters))
 }
 
 /// Serialize a generation record and its results for MCP tool output.
@@ -177,22 +425,37 @@ pub(crate) fn generation_payload(
 /// the adapter rejects the command, so this builder forwards exactly what the
 /// caller provided.
 pub fn avatar_video_parameters(
-    reference_images: &[String],
-    reference_asset_ids: &[String],
-    audio_url: Option<&str>,
-    language: Option<&str>,
-) -> serde_json::Value {
+    input: &GenerateAvatarVideoInput,
+) -> Result<serde_json::Value, GenerationsError> {
+    let audio_url = input
+        .audio_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let has_prompt = !input.prompt.trim().is_empty();
+    if has_prompt == audio_url.is_some() {
+        return Err(GenerationsError::InvalidInput(
+            "avatar accepts exactly one driver: prompt or audioUrl".to_string(),
+        ));
+    }
     let mut parameters = serde_json::Map::new();
-    if let Some(references) = reference_image_entries(reference_images, reference_asset_ids) {
+    if let Some(references) =
+        reference_image_entries(&input.reference_images, &input.reference_asset_ids)
+    {
         parameters.insert("referenceImages".to_string(), serde_json::json!(references));
     }
-    if let Some(audio_url) = audio_url.map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(audio_url) = audio_url {
         parameters.insert("audioUrl".to_string(), serde_json::json!(audio_url));
     }
-    if let Some(language) = language.map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(language) = input
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         parameters.insert("language".to_string(), serde_json::json!(language));
     }
-    serde_json::Value::Object(parameters)
+    Ok(serde_json::Value::Object(parameters))
 }
 
 /// Parameters for `motion_mimicry`.
@@ -203,7 +466,8 @@ pub fn motion_mimicry_parameters(
     reference_images: &[String],
     reference_asset_ids: &[String],
     reference_videos: &[String],
-) -> serde_json::Value {
+    reference_assets: &[TaggedReferenceAsset],
+) -> Result<serde_json::Value, GenerationsError> {
     let mut parameters = serde_json::Map::new();
     if let Some(references) = reference_image_entries(reference_images, reference_asset_ids) {
         parameters.insert("referenceImages".to_string(), serde_json::json!(references));
@@ -217,16 +481,57 @@ pub fn motion_mimicry_parameters(
     if !videos.is_empty() {
         parameters.insert("referenceVideos".to_string(), serde_json::json!(videos));
     }
-    serde_json::Value::Object(parameters)
+    if let Some(tagged) = tagged_reference_entries(reference_assets)? {
+        parameters.insert("referenceAssets".to_string(), tagged);
+    }
+    Ok(serde_json::Value::Object(parameters))
 }
 
 /// Parameters shared by the voice analysis tools (`transcription`,
 /// `translation`): the audio URL plus an optional language hint.
-pub fn voice_analysis_parameters(audio_url: &str, language: Option<&str>) -> serde_json::Value {
+pub fn voice_analysis_parameters(
+    audio_url: &str,
+    language: Option<&str>,
+    response_format: Option<&str>,
+) -> serde_json::Value {
     let mut parameters = serde_json::Map::new();
     parameters.insert("audioUrl".to_string(), serde_json::json!(audio_url.trim()));
     if let Some(language) = language.map(str::trim).filter(|value| !value.is_empty()) {
         parameters.insert("language".to_string(), serde_json::json!(language));
+    }
+    if let Some(format) = response_format.map(str::trim).filter(|value| !value.is_empty()) {
+        parameters.insert("responseFormat".to_string(), serde_json::json!(format));
+    }
+    serde_json::Value::Object(parameters)
+}
+
+/// Parameters shared by speech synthesis on both MCP front ends.
+pub fn speech_parameters(input: &SynthesizeSpeechInput) -> serde_json::Value {
+    let mut parameters = serde_json::Map::new();
+    for (field, value) in [
+        ("voice", input.voice.as_deref()),
+        ("voiceId", input.voice_id.as_deref()),
+        ("language", input.language.as_deref()),
+        ("responseFormat", input.response_format.as_deref()),
+    ] {
+        if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+            parameters.insert(field.to_string(), serde_json::json!(value));
+        }
+    }
+    if let Some(speed) = input.speed {
+        parameters.insert("speed".to_string(), serde_json::json!(speed));
+    }
+    if let Some(seed) = input.seed {
+        parameters.insert("seed".to_string(), serde_json::json!(seed));
+    }
+    for (field, value) in [
+        ("stability", input.stability),
+        ("similarity", input.similarity),
+        ("style", input.style),
+    ] {
+        if let Some(value) = value {
+            parameters.insert(field.to_string(), serde_json::json!(value));
+        }
     }
     serde_json::Value::Object(parameters)
 }
@@ -267,6 +572,42 @@ pub(crate) fn reference_image_entries(
     Some(entries)
 }
 
+fn normalized_reference_role(role: &str) -> String {
+    role.trim()
+        .to_ascii_lowercase()
+        .replace(['-', ' '], "_")
+}
+
+/// Map MCP role-tagged references to the same `referenceAssets` wire shape
+/// the CLI skill sends. Unknown roles and empty URLs fail before dispatch.
+pub(crate) fn tagged_reference_entries(
+    assets: &[TaggedReferenceAsset],
+) -> Result<Option<serde_json::Value>, GenerationsError> {
+    let mut entries = Vec::with_capacity(assets.len());
+    for asset in assets {
+        let role = normalized_reference_role(&asset.role);
+        if !["first_frame", "start_frame", "last_frame", "audio", "video"]
+            .contains(&role.as_str())
+        {
+            return Err(GenerationsError::InvalidInput(format!(
+                "referenceAssets role must be first_frame, last_frame, audio, or video; got {:?}",
+                asset.role
+            )));
+        }
+        let url = asset.url.trim();
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err(GenerationsError::InvalidInput(
+                "referenceAssets entries must carry a public HTTP(S) URL".to_string(),
+            ));
+        }
+        entries.push(serde_json::json!({ "role": role, "url": url }));
+    }
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::Value::Array(entries)))
+}
+
 /// Map a generations error into the MCP tool error payload.
 pub(crate) fn tool_error(error: &GenerationsError) -> crate::dto::GenerationsMcpToolError {
     crate::dto::GenerationsMcpToolError {
@@ -283,7 +624,7 @@ pub(crate) fn modality_or_image(value: &str) -> GenerationModality {
 #[cfg(test)]
 mod tests {
     use crate::port::InMemoryGenerationsMcpPort;
-    use crate::{generations_mcp_service_from_port, GenerationsMcpService};
+    use crate::GenerationsMcpService;
 
     #[tokio::test]
     async fn exposes_every_generation_modality_tool() {
@@ -336,6 +677,320 @@ mod reference_entries_tests {
     #[test]
     fn reference_entries_are_none_without_references() {
         assert!(crate::reference_image_entries(&[], &[]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod image_parameter_tests {
+    use crate::{image_parameters, GenerateImageInput};
+
+    #[test]
+    fn image_edit_parameters_carry_references_mask_and_output_controls() {
+        let input: GenerateImageInput = serde_json::from_value(serde_json::json!({
+            "prompt": "Replace the rainy window with a sunny street",
+            "vendor": "openai",
+            "referenceImages": ["https://cdn.example/room.png", "https://cdn.example/street.png"],
+            "mask": "https://cdn.example/mask.png",
+            "size": "1536x1024",
+            "aspectRatio": "3:2",
+            "resolution": "2K",
+            "imageCount": 2,
+            "quality": "high",
+            "seed": 42,
+            "negativePrompt": "text, watermark",
+            "background": "opaque",
+            "moderation": "low",
+            "inputFidelity": "high",
+            "outputFormat": "webp",
+            "responseFormat": "url"
+        }))
+        .expect("image input parses");
+        let (operation, parameters) = image_parameters(&input).expect("image parameters map");
+        assert_eq!(operation, "image_edit");
+        assert_eq!(parameters["vendor"], "openai");
+        assert_eq!(parameters["generationConfig"]["aspectRatio"], "3:2");
+        assert_eq!(parameters["generationConfig"]["resolution"], "2K");
+        assert_eq!(parameters["generationConfig"]["imageCount"], 2);
+        assert_eq!(parameters["generationConfig"]["quality"], "high");
+        assert_eq!(parameters["size"], "1536x1024");
+        assert_eq!(parameters["seed"], 42);
+        assert_eq!(parameters["negativePrompt"], "text, watermark");
+        assert_eq!(parameters["background"], "opaque");
+        assert_eq!(parameters["moderation"], "low");
+        assert_eq!(parameters["inputFidelity"], "high");
+        assert_eq!(parameters["outputFormat"], "webp");
+        assert_eq!(parameters["responseFormat"], "url");
+        assert_eq!(parameters["mask"], "https://cdn.example/mask.png");
+        assert_eq!(
+            parameters["referenceImages"],
+            serde_json::json!([
+                { "url": "https://cdn.example/room.png" },
+                { "url": "https://cdn.example/street.png" }
+            ])
+        );
+    }
+
+    #[test]
+    fn mask_or_fidelity_without_references_is_rejected_before_dispatch() {
+        for field in ["mask", "inputFidelity"] {
+            let mut value = serde_json::json!({ "prompt": "A studio poster" });
+            value[field] = serde_json::json!("https://cdn.example/value");
+            let input: GenerateImageInput =
+                serde_json::from_value(value).expect("image input parses");
+            assert!(image_parameters(&input).is_err(), "{field} needs a reference image");
+        }
+    }
+
+    #[test]
+    fn image_generate_maps_style_and_watermark_and_edit_rejects_them() {
+        let generate: crate::GenerateImageInput = serde_json::from_value(serde_json::json!({
+            "prompt": "A studio poster",
+            "style": "vivid",
+            "watermark": true
+        }))
+        .expect("image input parses");
+        let (operation, parameters) = crate::image_parameters(&generate).expect("image maps");
+        assert_eq!(operation, "text_to_image");
+        assert_eq!(parameters["style"], "vivid");
+        assert_eq!(parameters["watermark"], true);
+
+        let edit: crate::GenerateImageInput = serde_json::from_value(serde_json::json!({
+            "prompt": "Replace the background",
+            "referenceImages": ["https://cdn.example/ref.png"],
+            "style": "vivid"
+        }))
+        .expect("image input parses");
+        assert!(crate::image_parameters(&edit).is_err());
+    }
+}
+
+#[cfg(test)]
+mod video_music_parameter_tests {
+    use crate::{
+        avatar_video_parameters, music_parameters, video_parameters, GenerateAvatarVideoInput,
+        GenerateMusicInput, GenerateVideoInput,
+    };
+
+    #[test]
+    fn video_parameters_keep_every_tool_field_on_both_dispatch_paths() {
+        let input: GenerateVideoInput = serde_json::from_value(serde_json::json!({
+            "prompt": "A drone follows the coastline",
+            "vendor": "kling",
+            "durationSeconds": 5,
+            "aspectRatio": "16:9",
+            "resolution": "1080p",
+            "seed": 77,
+            "negativePrompt": "text, watermark",
+            "mode": "pro",
+            "cfgScale": 0.7,
+            "watermark": true,
+            "generationMode": "start_end_frame",
+            "audio": true,
+            "referenceImages": ["https://cdn.example/first.png"],
+            "lastFrame": "https://cdn.example/last.png"
+        }))
+        .expect("video input parses");
+        let (operation, parameters) = video_parameters(&input).expect("video maps");
+        assert_eq!(operation, "image_to_video");
+        assert_eq!(parameters["vendor"], "kling");
+        assert_eq!(parameters["generationConfig"]["durationSeconds"], 5);
+        assert_eq!(parameters["generationConfig"]["aspectRatio"], "16:9");
+        assert_eq!(parameters["generationConfig"]["resolution"], "1080p");
+        assert_eq!(parameters["seed"], 77);
+        assert_eq!(parameters["negativePrompt"], "text, watermark");
+        assert_eq!(parameters["mode"], "pro");
+        assert_eq!(parameters["cfgScale"], 0.7);
+        assert_eq!(parameters["watermark"], true);
+        assert_eq!(parameters["generationMode"], "start_end_frame");
+        assert_eq!(parameters["audio"], true);
+        assert_eq!(parameters["referenceImages"][0]["url"], "https://cdn.example/first.png");
+        assert_eq!(parameters["imageTail"], "https://cdn.example/last.png");
+    }
+
+    #[test]
+    fn video_parameters_reject_last_frame_without_a_first_frame() {
+        let input: GenerateVideoInput = serde_json::from_value(serde_json::json!({
+            "prompt": "A drone follows the coastline",
+            "lastFrame": "https://cdn.example/last.png"
+        }))
+        .expect("video input parses");
+        assert!(video_parameters(&input).is_err());
+    }
+
+    #[test]
+    fn music_parameters_keep_vendor_instrumental_optimizer_and_lyrics() {
+        let input: GenerateMusicInput = serde_json::from_value(serde_json::json!({
+            "prompt": "A cinematic theme",
+            "vendor": "minimax",
+            "tags": "cinematic, strings",
+            "title": "Northbound",
+            "lyrics": "Line one\nLine two",
+            "durationSeconds": 90,
+            "negativeTags": "metal",
+            "isInstrumental": true,
+            "lyricsOptimizer": false,
+            "sampleRate": 44100,
+            "audioBitrate": 128,
+            "audioFormat": "mp3"
+            ,"audioUrl": "https://cdn.example/reference.wav"
+        }))
+        .expect("music input parses");
+        let (operation, parameters) = music_parameters(&input);
+        assert_eq!(operation, "lyrics_to_music");
+        assert_eq!(parameters["vendor"], "minimax");
+        assert_eq!(parameters["tags"], "cinematic, strings");
+        assert_eq!(parameters["title"], "Northbound");
+        assert_eq!(parameters["lyrics"], "Line one\nLine two");
+        assert_eq!(parameters["generationConfig"]["durationSeconds"], 90.0);
+        assert_eq!(parameters["negativeTags"], "metal");
+        assert_eq!(parameters["isInstrumental"], true);
+        assert_eq!(parameters["lyricsOptimizer"], false);
+        assert_eq!(parameters["sampleRate"], 44100);
+        assert_eq!(parameters["audioBitrate"], 128);
+        assert_eq!(parameters["audioFormat"], "mp3");
+        assert_eq!(parameters["audioUrl"], "https://cdn.example/reference.wav");
+    }
+
+    #[test]
+    fn video_extend_parameters_keep_generation_mode_and_audio() {
+        use crate::{video_extend_parameters, GenerateVideoExtendInput};
+        let input: GenerateVideoExtendInput = serde_json::from_value(serde_json::json!({
+            "prompt": "Keep the camera moving forward",
+            "referenceVideos": ["https://cdn.example/source.mp4"],
+            "durationSeconds": 5,
+            "generationMode": "reference_to_video",
+            "audio": false,
+            "watermark": false,
+            "referenceAssets": [
+                { "role": "audio", "url": "https://cdn.example/voice.mp3" },
+                { "role": "video", "url": "https://cdn.example/motion.mp4" }
+            ]
+        }))
+        .expect("video extend input parses");
+        let parameters = video_extend_parameters(&input).expect("video extend parameters map");
+        assert_eq!(parameters["generationMode"], "reference_to_video");
+        assert_eq!(parameters["audio"], false);
+        assert_eq!(parameters["watermark"], false);
+        assert_eq!(parameters["referenceVideos"][0]["url"], "https://cdn.example/source.mp4");
+        assert_eq!(parameters["referenceAssets"][0]["role"], "audio");
+        assert_eq!(parameters["referenceAssets"][1]["role"], "video");
+    }
+
+    #[test]
+    fn tagged_first_frame_selects_image_to_video_without_reference_images() {
+        let input: GenerateVideoInput = serde_json::from_value(serde_json::json!({
+            "prompt": "The character turns toward the camera",
+            "referenceAssets": [
+                { "role": "first_frame", "url": "https://cdn.example/start.png" }
+            ]
+        }))
+        .expect("video input parses");
+        let (operation, parameters) = video_parameters(&input).expect("video maps");
+        assert_eq!(operation, "image_to_video");
+        assert_eq!(parameters["referenceAssets"][0]["role"], "first_frame");
+    }
+
+    #[test]
+    fn tagged_last_frame_without_first_frame_is_rejected() {
+        let input: GenerateVideoInput = serde_json::from_value(serde_json::json!({
+            "prompt": "A slow reveal",
+            "referenceAssets": [
+                { "role": "last_frame", "url": "https://cdn.example/end.png" }
+            ]
+        }))
+        .expect("video input parses");
+        assert!(video_parameters(&input).is_err());
+    }
+
+    #[test]
+    fn unknown_tagged_reference_role_is_rejected() {
+        let input: GenerateVideoInput = serde_json::from_value(serde_json::json!({
+            "prompt": "A slow reveal",
+            "referenceAssets": [
+                { "role": "mystery", "url": "https://cdn.example/unknown.png" }
+            ]
+        }))
+        .expect("video input parses");
+        assert!(video_parameters(&input).is_err());
+    }
+
+    #[test]
+    fn tagged_reference_url_must_be_public_http() {
+        let input: GenerateVideoInput = serde_json::from_value(serde_json::json!({
+            "prompt": "A slow reveal",
+            "referenceAssets": [
+                { "role": "first_frame", "url": "not-a-url" }
+            ]
+        }))
+        .expect("video input parses");
+        assert!(video_parameters(&input).is_err());
+    }
+
+    #[test]
+    fn avatar_accepts_exactly_one_driver() {
+        let parse = |value| -> GenerateAvatarVideoInput {
+            serde_json::from_value(value).expect("avatar input parses")
+        };
+        let portrait = serde_json::json!(["https://cdn.example/portrait.png"]);
+        let both = parse(serde_json::json!({
+            "prompt": "Hello",
+            "audioUrl": "https://cdn.example/voice.mp3",
+            "referenceImages": portrait.clone()
+        }));
+        assert!(avatar_video_parameters(&both).is_err());
+        let text_only = parse(serde_json::json!({
+            "prompt": "Hello",
+            "referenceImages": portrait.clone()
+        }));
+        assert!(avatar_video_parameters(&text_only).is_ok());
+        let audio_only = parse(serde_json::json!({
+            "audioUrl": "https://cdn.example/voice.mp3",
+            "referenceImages": portrait.clone()
+        }));
+        assert!(avatar_video_parameters(&audio_only).is_ok());
+        let neither = parse(serde_json::json!({ "referenceImages": portrait }));
+        assert!(avatar_video_parameters(&neither).is_err());
+    }
+}
+
+#[cfg(test)]
+mod audio_parameter_tests {
+    use crate::{speech_parameters, voice_analysis_parameters, SynthesizeSpeechInput};
+
+    #[test]
+    fn speech_parameters_keep_voice_id_and_response_format() {
+        let input: SynthesizeSpeechInput = serde_json::from_value(serde_json::json!({
+            "text": "Welcome to SDKWork",
+            "voice": "alloy",
+            "voiceId": "voice-123",
+            "responseFormat": "mp3",
+            "speed": 1.1,
+            "language": "en",
+            "seed": 42,
+            "stability": 0.4,
+            "similarity": 0.8,
+            "style": 0.25
+        }))
+        .expect("speech input parses");
+        let parameters = speech_parameters(&input);
+        assert_eq!(parameters["voice"], "alloy");
+        assert_eq!(parameters["voiceId"], "voice-123");
+        assert_eq!(parameters["responseFormat"], "mp3");
+        assert_eq!(parameters["speed"], 1.1);
+        assert_eq!(parameters["language"], "en");
+        assert_eq!(parameters["seed"], 42);
+        assert_eq!(parameters["stability"], 0.4);
+        assert_eq!(parameters["similarity"], 0.8);
+        assert_eq!(parameters["style"], 0.25);
+    }
+
+    #[test]
+    fn voice_analysis_parameters_keep_language_and_response_format() {
+        let parameters =
+            voice_analysis_parameters("https://cdn.example/audio.mp3", Some("en"), Some("json"));
+        assert_eq!(parameters["audioUrl"], "https://cdn.example/audio.mp3");
+        assert_eq!(parameters["language"], "en");
+        assert_eq!(parameters["responseFormat"], "json");
     }
 }
 
@@ -433,6 +1088,38 @@ mod kernel_mcp_tests {
             serde_json::from_str(&result.output).expect("output parses");
         assert!(output["generation"]["id"].is_string());
         assert_eq!(output["generation"]["modality"], "image");
+    }
+
+    #[test]
+    fn image_create_with_same_idempotency_key_replays_the_same_generation() {
+        let port: Arc<dyn crate::port::GenerationsMcpPort> =
+            Arc::new(InMemoryGenerationsMcpPort::new());
+        let provider = GenerationsMcpProvider::new(Arc::clone(&port));
+        let call = |id: &str| {
+            provider
+                .invoke_tool(
+                    GENERATIONS_MCP_SERVER_ID,
+                    ToolCall::new(
+                        id,
+                        "mcp__generations__image.create",
+                        r#"{"prompt": "a red bicycle", "idempotencyKey": "replay-key-1"}"#,
+                    ),
+                )
+                .expect("invoke succeeds")
+        };
+        let first = call("call-a");
+        let replay = call("call-b");
+        assert_eq!(first.status, "succeeded", "{:?}", first.error);
+        assert_eq!(replay.status, "succeeded", "{:?}", replay.error);
+        let first_output: serde_json::Value =
+            serde_json::from_str(&first.output).expect("first output parses");
+        let replay_output: serde_json::Value =
+            serde_json::from_str(&replay.output).expect("replay output parses");
+        assert_eq!(
+            first_output["generation"]["id"],
+            replay_output["generation"]["id"],
+            "the same key must not dispatch a second billable generation"
+        );
     }
 
     #[test]

@@ -24,6 +24,7 @@ export interface CreateSdkworkGenerationServiceOptions {
 export interface SdkworkGenerationService {
   cancelGeneration(input: SdkworkGenerationActionInput): Promise<SdkworkGenerationRecord>;
   createGenerationCommand(input: SdkworkGenerationCommandInput): Promise<SdkworkGenerationCommandResult>;
+  estimateGenerationPricing(input: SdkworkGenerationPricingEstimateRequest): Promise<SdkworkGenerationPricingEstimate>;
   getEmptyWorkspace(): SdkworkGenerationWorkspaceData;
   getGeneration(generationId: string): Promise<SdkworkGenerationRecord>;
   getWorkspace(): Promise<SdkworkGenerationWorkspaceData>;
@@ -44,11 +45,13 @@ export type SdkworkGenerationCommandModality =
   | "voice";
 
 export type SdkworkGenerationOperationType =
+  | "avatar_video"
   | "image_edit"
   | "image_to_video"
   | "lyrics_to_music"
+  | "motion_mimicry"
   | "speech"
-  | "sound_effect"
+  | "sound_effects"
   | "text_to_image"
   | "text_to_music"
   | "text_to_video"
@@ -57,6 +60,7 @@ export type SdkworkGenerationOperationType =
   | "video_extend";
 
 export interface SdkworkGenerationCommandInput {
+  conversationId?: string;
   idempotencyKey?: string;
   inputAssetIds?: readonly string[];
   modality: SdkworkGenerationCommandModality;
@@ -69,6 +73,7 @@ export interface SdkworkGenerationCommandInput {
 }
 
 export interface SdkworkGenerationCommandRequest {
+  conversationId?: string;
   inputAssetIds?: string[];
   model?: string;
   organizationId?: string;
@@ -80,9 +85,9 @@ export interface SdkworkGenerationCommandParams {
   idempotencyKey?: string;
 }
 
-export interface SdkworkGenerationCommandResponse {
-  generation: SdkworkGenerationRecord;
-}
+export type SdkworkGenerationCommandResponse =
+  | SdkworkGenerationRecord
+  | { generation: SdkworkGenerationRecord };
 
 export interface SdkworkGenerationCommandResult {
   generation: SdkworkGenerationRun;
@@ -98,9 +103,11 @@ export interface SdkworkGenerationActionInput {
 export interface SdkworkGenerationFavoriteInput {
   favorite: boolean;
   generationId: string;
+  idempotencyKey?: string;
 }
 
 export interface SdkworkGenerationRecordsListInput {
+  conversationId?: string;
   cursor?: string;
   modality?: string;
   operationType?: string;
@@ -173,9 +180,17 @@ export interface SdkworkGenerationRecord {
 export interface SdkworkGenerationRecordPage {
   items?: readonly SdkworkGenerationRecord[];
   nextCursor?: string;
+  pageInfo?: SdkworkGenerationPageInfo;
+}
+
+export interface SdkworkGenerationPageInfo {
+  hasMore?: boolean;
+  mode?: string;
+  nextCursor?: string | null;
 }
 
 export interface SdkworkGenerationsListParams {
+  conversationId?: string;
   cursor?: string;
   pageSize?: number;
   modality?: string;
@@ -200,6 +215,7 @@ export interface SdkworkGenerationResult {
 export interface SdkworkGenerationResultPage {
   items?: readonly SdkworkGenerationResult[];
   nextCursor?: string;
+  pageInfo?: SdkworkGenerationPageInfo;
 }
 
 export interface SdkworkGenerationTimelineEvent {
@@ -214,6 +230,43 @@ export interface SdkworkGenerationTimelineEvent {
 export interface SdkworkGenerationTimelineEventPage {
   items?: readonly SdkworkGenerationTimelineEvent[];
   nextCursor?: string;
+  pageInfo?: SdkworkGenerationPageInfo;
+}
+
+export interface SdkworkGenerationPricingEstimateRequest {
+  modality: SdkworkGenerationCommandModality;
+  model?: string;
+  operationType?: SdkworkGenerationOperationType;
+  parameters?: Record<string, unknown>;
+  prompt?: string;
+}
+
+export interface SdkworkGenerationPricingEstimateLine {
+  amount: string;
+  currencyCode: string;
+  meterCode: string;
+  points: string;
+  pointsMicros: number;
+  quantity: string;
+  quantityBasis: string;
+  quantityUnit: string;
+  tierCode?: string;
+  unitPrice: string;
+  unitSize: string;
+}
+
+export interface SdkworkGenerationPricingEstimate {
+  catalogKey?: string;
+  currencyCode?: string;
+  lines: readonly SdkworkGenerationPricingEstimateLine[];
+  model?: string;
+  pointsMicros: number;
+  pointsTotal: string;
+  priced: boolean;
+  quotedAt: string;
+  regionCode?: string;
+  unpricedReason?: string;
+  vendorCode?: string;
 }
 
 export interface SdkworkGenerationResourceListParams {
@@ -237,11 +290,19 @@ export interface SdkworkGenerationsImagesResourceClient {
 }
 
 export interface SdkworkGenerationsVideosResourceClient {
+  avatar(
+    body: SdkworkGenerationCommandRequest,
+    params?: SdkworkGenerationCommandParams,
+  ): Promise<SdkworkGenerationCommandResponse>;
   imageToVideo(
     body: SdkworkGenerationCommandRequest,
     params?: SdkworkGenerationCommandParams,
   ): Promise<SdkworkGenerationCommandResponse>;
   textToVideo(
+    body: SdkworkGenerationCommandRequest,
+    params?: SdkworkGenerationCommandParams,
+  ): Promise<SdkworkGenerationCommandResponse>;
+  motionMimicry(
     body: SdkworkGenerationCommandRequest,
     params?: SdkworkGenerationCommandParams,
   ): Promise<SdkworkGenerationCommandResponse>;
@@ -304,6 +365,12 @@ export interface SdkworkGenerationsTimelineResourceClient {
   ): Promise<SdkworkGenerationTimelineEventPage>;
 }
 
+export interface SdkworkGenerationsPricingResourceClient {
+  estimate(
+    body: SdkworkGenerationPricingEstimateRequest,
+  ): Promise<SdkworkGenerationPricingEstimate>;
+}
+
 export interface SdkworkGenerationsResourceClient {
   cancel(
     generationId: string,
@@ -319,6 +386,7 @@ export interface SdkworkGenerationsResourceClient {
   images: SdkworkGenerationsImagesResourceClient;
   list(params?: SdkworkGenerationsListParams): Promise<SdkworkGenerationRecordPage>;
   music: SdkworkGenerationsMusicResourceClient;
+  pricing: SdkworkGenerationsPricingResourceClient;
   results: SdkworkGenerationsResultsResourceClient;
   retry(
     generationId: string,
@@ -359,6 +427,16 @@ function resolveSettledValue<T>(
   return result.status === "fulfilled" ? result.value : fallback;
 }
 
+function normalizePage<T>(
+  page: { items?: readonly T[]; nextCursor?: string; pageInfo?: SdkworkGenerationPageInfo },
+): { items?: readonly T[]; nextCursor?: string; pageInfo?: SdkworkGenerationPageInfo } {
+  const nextCursor = page.nextCursor ?? page.pageInfo?.nextCursor ?? undefined;
+  return {
+    ...page,
+    ...(nextCursor === undefined ? {} : { nextCursor }),
+  };
+}
+
 function readDefaultGenerationSessionTokens(): { authToken?: string } {
   return {};
 }
@@ -390,9 +468,6 @@ function toRunStatus(status: SdkworkGenerationRemoteStatus): SdkworkGenerationRu
   }
   if (status === "canceled") {
     return "failed";
-  }
-  if (status === "requires_action") {
-    return "queued";
   }
   return status;
 }
@@ -465,7 +540,9 @@ function requireGenerationsResourceClient(
 }
 
 function createCommandRequest(input: SdkworkGenerationCommandInput): SdkworkGenerationCommandRequest {
+  const conversationId = input.conversationId?.trim();
   return {
+    ...(conversationId ? { conversationId } : {}),
     ...(input.organizationId ? { organizationId: input.organizationId } : {}),
     prompt: input.prompt,
     ...(input.model ? { model: input.model } : {}),
@@ -474,10 +551,18 @@ function createCommandRequest(input: SdkworkGenerationCommandInput): SdkworkGene
   };
 }
 
+function createIdempotencyKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return `generation-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function createIdempotencyParams(
   idempotencyKey: string | undefined,
 ): SdkworkGenerationIdempotencyParams {
-  return idempotencyKey ? { idempotencyKey } : {};
+  const key = idempotencyKey?.trim();
+  return { idempotencyKey: key || createIdempotencyKey() };
 }
 
 function createActionRequest(
@@ -500,10 +585,15 @@ function createListParams(
 function createCommandResult(
   response: SdkworkGenerationCommandResponse,
 ): SdkworkGenerationCommandResult {
+  const record = readCommandRecord(response);
   return {
-    generation: mapSdkworkGenerationRecordToRun(response.generation),
-    record: response.generation,
+    generation: mapSdkworkGenerationRecordToRun(record),
+    record,
   };
+}
+
+function readCommandRecord(response: SdkworkGenerationCommandResponse): SdkworkGenerationRecord {
+  return "generation" in response ? response.generation : response;
 }
 
 type SdkworkGenerationCommandInvoker = (
@@ -530,22 +620,28 @@ function resolveCommandInvoker(
   if (input.modality === "video" && input.operationType === "video_extend") {
     return generations.videos.videoExtend.bind(generations.videos);
   }
+  if (input.modality === "video" && input.operationType === "avatar_video") {
+    return generations.videos.avatar.bind(generations.videos);
+  }
+  if (input.modality === "video" && input.operationType === "motion_mimicry") {
+    return generations.videos.motionMimicry.bind(generations.videos);
+  }
   if (input.modality === "music" && input.operationType === "text_to_music") {
     return generations.music.textToMusic.bind(generations.music);
   }
   if (input.modality === "music" && input.operationType === "lyrics_to_music") {
     return generations.music.lyricsToMusic.bind(generations.music);
   }
-  if (input.modality === "sfx" && input.operationType === "sound_effect") {
+  if (input.modality === "sfx" && input.operationType === "sound_effects") {
     return generations.soundEffects.create.bind(generations.soundEffects);
   }
   if ((input.modality === "voice" || input.modality === "audio") && input.operationType === "speech") {
     return generations.voice.speech.bind(generations.voice);
   }
-  if (input.modality === "voice" && input.operationType === "transcription") {
+  if ((input.modality === "voice" || input.modality === "audio") && input.operationType === "transcription") {
     return generations.voice.transcription.bind(generations.voice);
   }
-  if (input.modality === "voice" && input.operationType === "translation") {
+  if ((input.modality === "voice" || input.modality === "audio") && input.operationType === "translation") {
     return generations.voice.translation.bind(generations.voice);
   }
 
@@ -580,6 +676,11 @@ export function createSdkworkGenerationService(
       );
 
       return createCommandResult(response);
+    },
+
+    async estimateGenerationPricing(input) {
+      const generations = requireGenerationsResourceClient(options.sdkClients);
+      return generations.pricing.estimate(input);
     },
 
     getEmptyWorkspace() {
@@ -622,23 +723,23 @@ export function createSdkworkGenerationService(
 
     async listGenerationRecords(input) {
       const generations = requireGenerationsResourceClient(options.sdkClients);
-      return generations.list(input);
+      return normalizePage(await generations.list(input));
     },
 
     async listGenerationResults(input) {
       const generations = requireGenerationsResourceClient(options.sdkClients);
-      return generations.results.list(
+      return normalizePage(await generations.results.list(
         input.generationId,
         createListParams(input),
-      );
+      ));
     },
 
     async listGenerationTimeline(input) {
       const generations = requireGenerationsResourceClient(options.sdkClients);
-      return generations.timeline.list(
+      return normalizePage(await generations.timeline.list(
         input.generationId,
         createListParams(input),
-      );
+      ));
     },
 
     async retryGeneration(input) {
@@ -673,7 +774,7 @@ export function createSdkworkGenerationService(
         {
           favorite: input.favorite,
         },
-        createIdempotencyParams(undefined),
+        createIdempotencyParams(input.idempotencyKey),
       );
     },
   };

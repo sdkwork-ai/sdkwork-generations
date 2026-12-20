@@ -21,6 +21,20 @@ pub trait GenerationsMcpPort: Send + Sync {
         command: &CreateGenerationCommandRequest,
     ) -> Result<GenerationRecord, GenerationsError>;
 
+    /// Create a generation with an optional idempotency key. Implementations
+    /// that do not override this keep the old unkeyed behavior for test doubles;
+    /// the production port and the in-memory port support replay.
+    async fn create_generation_with_key(
+        &self,
+        modality: GenerationModality,
+        operation_type: &str,
+        command: &CreateGenerationCommandRequest,
+        idempotency_key: Option<&str>,
+    ) -> Result<GenerationRecord, GenerationsError> {
+        let _ = idempotency_key;
+        self.create_generation(modality, operation_type, command).await
+    }
+
     /// Retrieve a generation record (refreshing async tasks on read).
     async fn get_generation(
         &self,
@@ -105,6 +119,26 @@ impl GenerationsMcpPort for StateGenerationsMcpPort {
         Ok(response.generation)
     }
 
+    async fn create_generation_with_key(
+        &self,
+        modality: GenerationModality,
+        operation_type: &str,
+        command: &CreateGenerationCommandRequest,
+        idempotency_key: Option<&str>,
+    ) -> Result<GenerationRecord, GenerationsError> {
+        let context = self.context();
+        let response = GenerationsService::create_generation_for_key(
+            &self.state,
+            &context,
+            modality,
+            operation_type,
+            command,
+            idempotency_key,
+        )
+        .await?;
+        Ok(response.generation)
+    }
+
     async fn get_generation(
         &self,
         generation_id: &str,
@@ -148,6 +182,7 @@ impl GenerationsMcpPort for StateGenerationsMcpPort {
 #[derive(Default)]
 pub struct InMemoryGenerationsMcpPort {
     records: tokio::sync::Mutex<Vec<GenerationRecord>>,
+    idempotency_keys: tokio::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl InMemoryGenerationsMcpPort {
@@ -189,6 +224,33 @@ impl GenerationsMcpPort for InMemoryGenerationsMcpPort {
             conversation_id: None,
         };
         self.records.lock().await.push(record.clone());
+        Ok(record)
+    }
+
+    async fn create_generation_with_key(
+        &self,
+        modality: GenerationModality,
+        operation_type: &str,
+        command: &CreateGenerationCommandRequest,
+        idempotency_key: Option<&str>,
+    ) -> Result<GenerationRecord, GenerationsError> {
+        let key = idempotency_key
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let Some(key) = key {
+            if let Some(existing) = self.idempotency_keys.lock().await.get(key).cloned() {
+                return self.get_generation(&existing).await;
+            }
+        }
+        let record = self
+            .create_generation(modality, operation_type, command)
+            .await?;
+        if let Some(key) = key {
+            self.idempotency_keys
+                .lock()
+                .await
+                .insert(key.to_string(), record.id.clone());
+        }
         Ok(record)
     }
 

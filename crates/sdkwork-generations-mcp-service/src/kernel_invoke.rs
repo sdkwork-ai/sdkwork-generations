@@ -60,42 +60,16 @@ fn create_image(
     arguments_json: &str,
 ) -> Result<String, String> {
     let input: GenerateImageInput = parse_arguments(arguments_json)?;
-    let mut parameters = serde_json::Map::new();
-    if let Some(vendor) = input.vendor.as_deref() {
-        parameters.insert("vendor".to_string(), serde_json::json!(vendor));
-    }
-    if input.aspect_ratio.is_some() || input.image_count.is_some() || input.quality.is_some() {
-        parameters.insert(
-            "generationConfig".to_string(),
-            serde_json::json!({
-                "aspectRatio": input.aspect_ratio,
-                "imageCount": input.image_count.unwrap_or(1),
-                "quality": input.quality,
-            }),
-        );
-    }
-    if input.size.is_some() {
-        parameters.insert("size".to_string(), serde_json::json!(input.size));
-    }
-    if let Some(references) =
-        crate::reference_image_entries(&input.reference_images, &input.reference_asset_ids)
-    {
-        parameters.insert("referenceImages".to_string(), serde_json::json!(references));
-    }
-    let operation_type =
-        if input.reference_images.is_empty() && input.reference_asset_ids.is_empty() {
-            "text_to_image"
-        } else {
-            "image_edit"
-        };
+    let (operation_type, parameters) =
+        crate::image_parameters(&input).map_err(|error| error.to_string())?;
     let command = crate::create_command(
         &tenant_id(),
         &input.prompt,
         input.model.as_deref(),
-        serde_json::Value::Object(parameters),
+        parameters,
         None,
     );
-    run_create(port, GenerationModality::Image, operation_type, &command)
+    run_create(port, GenerationModality::Image, &operation_type, &command, input.idempotency_key.as_deref())
 }
 
 fn create_video(
@@ -103,45 +77,16 @@ fn create_video(
     arguments_json: &str,
 ) -> Result<String, String> {
     let input: GenerateVideoInput = parse_arguments(arguments_json)?;
-    let mut parameters = serde_json::Map::new();
-    if let Some(vendor) = input.vendor.as_deref() {
-        parameters.insert("vendor".to_string(), serde_json::json!(vendor));
-    }
-    if input.duration_seconds.is_some()
-        || input.aspect_ratio.is_some()
-        || input.resolution.is_some()
-    {
-        parameters.insert(
-            "generationConfig".to_string(),
-            serde_json::json!({
-                "durationSeconds": input.duration_seconds,
-                "aspectRatio": input.aspect_ratio,
-                "resolution": input.resolution,
-            }),
-        );
-    }
-    if let Some(references) =
-        crate::reference_image_entries(&input.reference_images, &input.reference_asset_ids)
-    {
-        parameters.insert("referenceImages".to_string(), serde_json::json!(references));
-    }
-    if let Some(last_frame) = input.last_frame.as_deref() {
-        parameters.insert("imageTail".to_string(), serde_json::json!(last_frame));
-    }
-    let operation_type =
-        if input.reference_images.is_empty() && input.reference_asset_ids.is_empty() {
-            "text_to_video"
-        } else {
-            "image_to_video"
-        };
+    let (operation_type, parameters) =
+        crate::video_parameters(&input).map_err(|error| error.to_string())?;
     let command = crate::create_command(
         &tenant_id(),
         &input.prompt,
         input.model.as_deref(),
-        serde_json::Value::Object(parameters),
+        parameters,
         None,
     );
-    run_create(port, GenerationModality::Video, operation_type, &command)
+    run_create(port, GenerationModality::Video, &operation_type, &command, input.idempotency_key.as_deref())
 }
 
 fn create_speech(
@@ -149,24 +94,14 @@ fn create_speech(
     arguments_json: &str,
 ) -> Result<String, String> {
     let input: SynthesizeSpeechInput = parse_arguments(arguments_json)?;
-    let mut parameters = serde_json::Map::new();
-    if let Some(voice) = input.voice.as_deref() {
-        parameters.insert("voice".to_string(), serde_json::json!(voice));
-    }
-    if let Some(format) = input.response_format.as_deref() {
-        parameters.insert("responseFormat".to_string(), serde_json::json!(format));
-    }
-    if let Some(speed) = input.speed {
-        parameters.insert("speed".to_string(), serde_json::json!(speed));
-    }
     let command = crate::create_command(
         &tenant_id(),
         &input.text,
         input.model.as_deref(),
-        serde_json::Value::Object(parameters),
+        crate::speech_parameters(&input),
         None,
     );
-    run_create(port, GenerationModality::Voice, "speech", &command)
+    run_create(port, GenerationModality::Voice, "speech", &command, input.idempotency_key.as_deref())
 }
 
 fn create_video_extend(
@@ -174,14 +109,15 @@ fn create_video_extend(
     arguments_json: &str,
 ) -> Result<String, String> {
     let input: GenerateVideoExtendInput = parse_arguments(arguments_json)?;
+    let parameters = crate::video_extend_parameters(&input).map_err(|error| error.to_string())?;
     let command = crate::create_command(
         &tenant_id(),
         &input.prompt,
         input.model.as_deref(),
-        crate::video_extend_parameters(&input),
+        parameters,
         None,
     );
-    run_create(port, GenerationModality::Video, "video_extend", &command)
+    run_create(port, GenerationModality::Video, "video_extend", &command, input.idempotency_key.as_deref())
 }
 
 fn create_sound_effect(
@@ -196,7 +132,7 @@ fn create_sound_effect(
         crate::sound_effect_parameters(&input),
         None,
     );
-    run_create(port, GenerationModality::Sfx, "sound_effects", &command)
+    run_create(port, GenerationModality::Sfx, "sound_effects", &command, input.idempotency_key.as_deref())
 }
 
 fn create_avatar_video(
@@ -204,12 +140,7 @@ fn create_avatar_video(
     arguments_json: &str,
 ) -> Result<String, String> {
     let input: GenerateAvatarVideoInput = parse_arguments(arguments_json)?;
-    let mut parameters = crate::avatar_video_parameters(
-        &input.reference_images,
-        &input.reference_asset_ids,
-        input.audio_url.as_deref(),
-        input.language.as_deref(),
-    );
+    let mut parameters = crate::avatar_video_parameters(&input).map_err(|error| error.to_string())?;
     crate::insert_vendor(&mut parameters, input.vendor.as_deref());
     let command = crate::create_command(
         &tenant_id(),
@@ -218,7 +149,7 @@ fn create_avatar_video(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Video, "avatar_video", &command)
+    run_create(port, GenerationModality::Video, "avatar_video", &command, input.idempotency_key.as_deref())
 }
 
 fn create_motion_mimicry(
@@ -230,7 +161,9 @@ fn create_motion_mimicry(
         &input.reference_images,
         &input.reference_asset_ids,
         &input.reference_videos,
-    );
+        &input.reference_assets,
+    )
+    .map_err(|error| error.to_string())?;
     crate::insert_vendor(&mut parameters, input.vendor.as_deref());
     let command = crate::create_command(
         &tenant_id(),
@@ -239,7 +172,7 @@ fn create_motion_mimicry(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Video, "motion_mimicry", &command)
+    run_create(port, GenerationModality::Video, "motion_mimicry", &command, input.idempotency_key.as_deref())
 }
 
 fn create_transcription(
@@ -247,7 +180,7 @@ fn create_transcription(
     arguments_json: &str,
 ) -> Result<String, String> {
     let input: TranscribeAudioInput = parse_arguments(arguments_json)?;
-    let parameters = crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref());
+    let parameters = crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref(), input.response_format.as_deref());
     let command = crate::create_command(
         &tenant_id(),
         input.prompt.as_deref().unwrap_or_default(),
@@ -255,7 +188,7 @@ fn create_transcription(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Voice, "transcription", &command)
+    run_create(port, GenerationModality::Voice, "transcription", &command, input.idempotency_key.as_deref())
 }
 
 fn create_translation(
@@ -263,7 +196,7 @@ fn create_translation(
     arguments_json: &str,
 ) -> Result<String, String> {
     let input: TranslateAudioInput = parse_arguments(arguments_json)?;
-    let parameters = crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref());
+    let parameters = crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref(), input.response_format.as_deref());
     let command = crate::create_command(
         &tenant_id(),
         input.prompt.as_deref().unwrap_or_default(),
@@ -271,7 +204,7 @@ fn create_translation(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Voice, "translation", &command)
+    run_create(port, GenerationModality::Voice, "translation", &command, input.idempotency_key.as_deref())
 }
 
 fn create_music(
@@ -279,38 +212,15 @@ fn create_music(
     arguments_json: &str,
 ) -> Result<String, String> {
     let input: GenerateMusicInput = parse_arguments(arguments_json)?;
-    let mut parameters = serde_json::Map::new();
-    if let Some(tags) = input.tags.as_deref() {
-        parameters.insert("tags".to_string(), serde_json::json!(tags));
-    }
-    if let Some(title) = input.title.as_deref() {
-        parameters.insert("title".to_string(), serde_json::json!(title));
-    }
-    if let Some(lyrics) = input.lyrics.as_deref() {
-        parameters.insert("lyrics".to_string(), serde_json::json!(lyrics));
-    }
-    if let Some(duration) = input.duration_seconds {
-        parameters.insert(
-            "generationConfig".to_string(),
-            serde_json::json!({ "durationSeconds": duration }),
-        );
-    }
-    if let Some(negative_tags) = input.negative_tags.as_deref() {
-        parameters.insert("negativeTags".to_string(), serde_json::json!(negative_tags));
-    }
-    let operation_type = if input.lyrics.is_some() {
-        "lyrics_to_music"
-    } else {
-        "text_to_music"
-    };
+    let (operation_type, parameters) = crate::music_parameters(&input);
     let command = crate::create_command(
         &tenant_id(),
         &input.prompt,
         input.model.as_deref(),
-        serde_json::Value::Object(parameters),
+        parameters,
         None,
     );
-    run_create(port, GenerationModality::Music, operation_type, &command)
+    run_create(port, GenerationModality::Music, &operation_type, &command, input.idempotency_key.as_deref())
 }
 
 fn retrieve(port: &Arc<dyn GenerationsMcpPort>, arguments_json: &str) -> Result<String, String> {
@@ -348,14 +258,21 @@ fn run_create(
     modality: GenerationModality,
     operation_type: &str,
     command: &CreateGenerationCommandRequest,
+    idempotency_key: Option<&str>,
 ) -> Result<String, String> {
     let port = Arc::clone(port);
     let command = command.clone();
     let operation_type = operation_type.to_string();
+    let idempotency_key = idempotency_key.map(str::to_string);
     blocking_runtime()
         .block_on(async move {
             let record = port
-                .create_generation(modality, &operation_type, &command)
+                .create_generation_with_key(
+                    modality,
+                    &operation_type,
+                    &command,
+                    idempotency_key.as_deref(),
+                )
                 .await
                 .map_err(|error| error.to_string())?;
             let (results, _) = port

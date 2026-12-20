@@ -41,6 +41,7 @@ export interface SdkworkGenerationMessages {
     completed: string;
     failed: string;
     queued: string;
+    requires_action: string;
     running: string;
   };
   summary: {
@@ -136,6 +137,7 @@ const EN_US_MESSAGES: SdkworkGenerationMessages = {
     completed: "Completed",
     failed: "Failed",
     queued: "Queued",
+    requires_action: "Action required",
     running: "Running",
   },
   summary: {
@@ -186,6 +188,7 @@ const ZH_CN_MESSAGES: SdkworkGenerationMessages = {
     completed: "\u5df2\u5b8c\u6210",
     failed: "\u5931\u8d25",
     queued: "\u6392\u961f\u4e2d",
+    requires_action: "\u9700\u8981\u5904\u7406",
     running: "\u8fd0\u884c\u4e2d",
   },
   summary: {

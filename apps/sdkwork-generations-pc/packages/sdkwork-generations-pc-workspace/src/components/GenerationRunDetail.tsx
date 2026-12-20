@@ -34,7 +34,7 @@ export function SdkworkGenerationRunDetail({
     ? "success"
     : run.status === "failed"
       ? "danger"
-      : run.status === "queued"
+      : run.status === "queued" || run.status === "requires_action"
         ? "warning"
         : "brand";
 
