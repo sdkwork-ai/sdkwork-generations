@@ -14,16 +14,17 @@ use cloudrouter_open_sdk::models::{
     ElevenLabsTextToSpeechResponse, KlingAvatarCreateRequest, KlingImageGenerationRequest,
     KlingImageGenerationTask, KlingMotionControlRequest, KlingVideoGenerationRequest,
     KlingVideoGenerationTask, MiniMaxMusicGenerationRequest, MiniMaxMusicGenerationResponse,
-    MurekaMusicGenerationRequest, MurekaMusicGenerationTask, OpenAiAudioTranscription,
-    OpenAiAudioTranscriptionRequest, OpenAiAudioTranslation, OpenAiAudioTranslationRequest,
-    OpenAiImageEditRequest, OpenAiImageGenerationRequest, OpenAiImageList,
-    OpenAiSpeechCreateRequest, OpenAiVideo, OpenAiVideoCreateRequest, OpenAiVideoExtendRequest,
-    ProviderGeneratedMedia, ProviderTaskError, SunoMusicGenerationRequest,
-    SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse, ViduImageGenerationTask,
-    ViduImageToVideoRequest, ViduReferenceToImageRequest, ViduReferenceToVideoRequest,
-    ViduStartEndToVideoRequest, ViduTaskCreationsResponse, ViduTemplateRequest, ViduTemplateTask,
-    ViduTextToVideoRequest, ViduVideoGenerationTask, VolcengineContentGenerationTask,
-    VolcengineContentGenerationTaskCreateRequest, VolcengineContentGenerationTaskCreateResponse,
+    MinimaxTextToSpeechRequest, MinimaxTextToSpeechResponse, MurekaMusicGenerationRequest,
+    MurekaMusicGenerationTask, OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest,
+    OpenAiAudioTranslation, OpenAiAudioTranslationRequest, OpenAiImageEditRequest,
+    OpenAiImageGenerationRequest, OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo,
+    OpenAiVideoCreateRequest, OpenAiVideoExtendRequest, ProviderGeneratedMedia, ProviderTaskError,
+    SunoMusicGenerationRequest, SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse,
+    ViduImageGenerationTask, ViduImageToVideoRequest, ViduReferenceToImageRequest,
+    ViduReferenceToVideoRequest, ViduStartEndToVideoRequest, ViduTaskCreationsResponse,
+    ViduTemplateRequest, ViduTemplateTask, ViduTextToVideoRequest, ViduVideoGenerationTask,
+    VolcengineContentGenerationTask, VolcengineContentGenerationTaskCreateRequest,
+    VolcengineContentGenerationTaskCreateResponse,
 };
 use cloudrouter_open_sdk::{SdkworkAiClient, SdkworkError};
 use sdkwork_utils_rust::caller_identity::CallerCredentials;
@@ -490,6 +491,17 @@ pub trait MediaSdkGateway: Send + Sync {
         &self,
         body: &OpenAiSpeechCreateRequest,
     ) -> Result<Vec<u8>, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn minimax_create_text_to_speech(
+        &self,
+        body: &MinimaxTextToSpeechRequest,
+    ) -> Result<MinimaxTextToSpeechResponse, SdkworkError> {
         let _ = body;
         Err(SdkworkError::HttpStatus {
             status: 599,
@@ -1243,6 +1255,13 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         self.client()?.audio().create_speech(body).await
     }
 
+    async fn minimax_create_text_to_speech(
+        &self,
+        body: &MinimaxTextToSpeechRequest,
+    ) -> Result<MinimaxTextToSpeechResponse, SdkworkError> {
+        self.client()?.audio_minimax().create_v1_t2a_v(body).await
+    }
+
     async fn openai_create_transcription(
         &self,
         body: &OpenAiAudioTranscriptionRequest,
@@ -1690,6 +1709,8 @@ pub mod test_support {
         pub last_openai_transcription_request: Mutex<Option<OpenAiAudioTranscriptionRequest>>,
         pub openai_translation: Mutex<Option<OpenAiAudioTranslation>>,
         pub last_openai_translation_request: Mutex<Option<OpenAiAudioTranslationRequest>>,
+        pub minimax_speech: Mutex<Option<MinimaxTextToSpeechResponse>>,
+        pub last_minimax_speech_request: Mutex<Option<MinimaxTextToSpeechRequest>>,
         pub minimax_music_generation: Mutex<Option<MiniMaxMusicGenerationResponse>>,
         pub last_minimax_music_request: Mutex<Option<MiniMaxMusicGenerationRequest>>,
         pub suno_create_task: Mutex<Option<SunoMusicGenerationResponse>>,
@@ -1757,6 +1778,8 @@ pub mod test_support {
                 last_openai_transcription_request: Mutex::new(None),
                 openai_translation: Mutex::new(None),
                 last_openai_translation_request: Mutex::new(None),
+                minimax_speech: Mutex::new(None),
+                last_minimax_speech_request: Mutex::new(None),
                 minimax_music_generation: Mutex::new(None),
                 last_minimax_music_request: Mutex::new(None),
                 suno_create_task: Mutex::new(None),
@@ -1893,6 +1916,21 @@ pub mod test_support {
                 .ok_or_else(|| SdkworkError::HttpStatus {
                     status: 599,
                     body: "no scripted openai speech response".to_string(),
+                })
+        }
+
+        async fn minimax_create_text_to_speech(
+            &self,
+            body: &MinimaxTextToSpeechRequest,
+        ) -> Result<MinimaxTextToSpeechResponse, SdkworkError> {
+            *self.last_minimax_speech_request.lock().unwrap() = Some(body.clone());
+            self.minimax_speech
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted minimax speech response".to_string(),
                 })
         }
 

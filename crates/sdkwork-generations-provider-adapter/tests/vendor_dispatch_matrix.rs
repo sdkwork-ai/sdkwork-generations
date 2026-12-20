@@ -93,7 +93,7 @@ const REJECTION_CASES: &[RejectionCase] = &[
     },
     RejectionCase {
         label: "voice/speech",
-        unwired_vendors: &["suno", "minimax", "kling", "vidu"],
+        unwired_vendors: &["suno", "kling", "vidu"],
     },
     RejectionCase {
         label: "sfx",

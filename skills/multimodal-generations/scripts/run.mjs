@@ -24,7 +24,7 @@ const FIELDS = {
   'video.motion': [...BASE, 'prompt', 'referenceImages', 'referenceVideos', 'referenceAssets', 'vendor'],
   'music.generate': [...BASE, 'prompt', 'lyrics', 'audioUrl', 'vendor', 'tags', 'title', 'durationSeconds', 'negativeTags', 'isInstrumental', 'lyricsOptimizer', 'sampleRate', 'audioBitrate', 'audioFormat'],
   'soundEffect.generate': [...BASE, 'prompt', 'vendor', 'durationSeconds', 'responseFormat', 'loop', 'promptInfluence'],
-  'speech.generate': [...BASE, 'model', 'text', 'voice', 'voiceId', 'language', 'responseFormat', 'speed', 'stability', 'similarity', 'style', 'seed'],
+  'speech.generate': [...BASE, 'model', 'text', 'voice', 'voiceId', 'language', 'responseFormat', 'audioFormat', 'sampleRate', 'audioBitrate', 'emotion', 'speed', 'stability', 'similarity', 'style', 'seed'],
   'audio.transcribe': [...BASE, 'audioUrl', 'language', 'prompt', 'responseFormat'],
   'audio.translate': [...BASE, 'audioUrl', 'language', 'prompt', 'responseFormat'],
 }
@@ -278,6 +278,10 @@ function buildSpeech(input) {
   set(parameters, 'voiceId', optionalText(input, 'voiceId'))
   set(parameters, 'language', optionalText(input, 'language'))
   set(parameters, 'responseFormat', optionalText(input, 'responseFormat'))
+  set(parameters, 'audioFormat', optionalText(input, 'audioFormat'))
+  set(parameters, 'sampleRate', optionalNumber(input, 'sampleRate', { integer: true, minimum: 1 }))
+  set(parameters, 'audioBitrate', optionalNumber(input, 'audioBitrate', { integer: true, minimum: 1 }))
+  set(parameters, 'emotion', optionalText(input, 'emotion'))
   set(parameters, 'speed', optionalNumber(input, 'speed', { minimum: 0.1 }))
   set(parameters, 'stability', optionalNumber(input, 'stability', { minimum: 0, maximum: 1 }))
   set(parameters, 'similarity', optionalNumber(input, 'similarity', { minimum: 0, maximum: 1 }))

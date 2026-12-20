@@ -1057,7 +1057,10 @@ mod tests {
                 ],
             ),
             ("music", &["suno", "minimax", "elevenlabs", "mureka"]),
-            ("voice", &["openai", "elevenlabs", "volcengine", "jimeng"]),
+            (
+                "voice",
+                &["openai", "elevenlabs", "volcengine", "jimeng", "minimax"],
+            ),
             ("sfx", &["elevenlabs"]),
         ];
         for (creation_type, vendors) in table {

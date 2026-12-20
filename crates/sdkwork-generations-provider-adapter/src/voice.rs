@@ -3,15 +3,17 @@
 //! Speech synthesis is vendor-unified like image generation: one adapter
 //! dispatching to per-vendor surfaces — OpenAI-compatible audio speech
 //! (`gpt-4o-mini-tts`), ElevenLabs text-to-speech (`voice_id` path surface),
-//! and Volcengine Ark speech (`/api/v3/audio/speech`, OpenAI-shaped body).
-//! Transcription and translation stay on the OpenAI-compatible surface.
+//! Volcengine Ark speech (`/api/v3/audio/speech`, OpenAI-shaped body), and
+//! MiniMax T2A v2 (`/v1/t2a_v2`, decoded from hex audio). Transcription and
+//! translation stay on the OpenAI-compatible surface.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use cloudrouter_open_sdk::models::{
-    ElevenLabsTextToSpeechRequest, ElevenLabsVoiceSettings, OpenAiAudioTranscriptionRequest,
-    OpenAiAudioTranslationRequest, OpenAiFileReferenceInput, OpenAiSpeechCreateRequest,
+    ElevenLabsTextToSpeechRequest, ElevenLabsVoiceSettings, MinimaxTextToSpeechRequest,
+    MinimaxTextToSpeechResponse, OpenAiAudioTranscriptionRequest, OpenAiAudioTranslationRequest,
+    OpenAiFileReferenceInput, OpenAiSpeechCreateRequest,
 };
 use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
 use sdkwork_intelligence_generations_service::domain::models::{
@@ -104,6 +106,9 @@ impl GenerationProvider for VoiceGenerationProviderAdapter {
                     )
                     .await
                 }
+                "minimax" => {
+                    self::surfaces::dispatch_speech_minimax(provider, &record, &inputs).await
+                }
                 other => Err(GenerationsError::Provider(format!(
                     "voice vendor {other:?} is not supported by the generations provider adapter"
                 ))),
@@ -154,6 +159,15 @@ mod surfaces {
         selection: &VendorSelection,
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        if inputs.emotion.is_some()
+            || inputs.sample_rate.is_some()
+            || inputs.audio_bitrate.is_some()
+        {
+            return Err(GenerationsError::InvalidInput(
+                "elevenlabs speech does not support emotion, sampleRate, or audioBitrate; omit those controls or choose minimax"
+                    .to_string(),
+            ));
+        }
         let voice_id = inputs
             .voice_id
             .clone()
@@ -172,13 +186,13 @@ mod surfaces {
             voice_settings: voice_settings(inputs),
             ..Default::default()
         };
+        let output_format = inputs
+            .audio_format
+            .as_deref()
+            .or(inputs.response_format.as_deref());
         let response = adapter
             .gateway
-            .elevenlabs_create_text_to_speech(
-                &voice_id,
-                &request,
-                inputs.response_format.as_deref(),
-            )
+            .elevenlabs_create_text_to_speech(&voice_id, &request, output_format)
             .await
             .map_err(|error| GenerationsError::Provider(error.to_string()))?;
         let url = response
@@ -191,7 +205,7 @@ mod surfaces {
                     response.status, response.id
                 ))
             })?;
-        let mime = audio_mime_from_format(inputs.response_format.as_deref());
+        let mime = audio_mime_from_format(output_format);
         let mut usage = GenerationUsage::new("elevenlabs");
         usage.model = Some(model);
         let _ = selection;
@@ -233,6 +247,115 @@ mod surfaces {
         Ok(succeeded_outcome(
             record,
             vec![audio_result(record, &data_url(&bytes, mime), mime, None)],
+            Some(usage),
+            Vec::new(),
+        ))
+    }
+
+    pub(super) async fn dispatch_speech_minimax(
+        adapter: &VoiceGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        if inputs.stability.is_some()
+            || inputs.similarity.is_some()
+            || inputs.style.is_some()
+            || inputs.seed.is_some()
+        {
+            return Err(GenerationsError::InvalidInput(
+                "minimax speech does not support stability, similarity, style, or seed; omit those controls or choose elevenlabs"
+                    .to_string(),
+            ));
+        }
+        let Some(voice_id) = inputs.voice_id.clone().or_else(|| inputs.voice.clone()) else {
+            return Err(GenerationsError::InvalidInput(
+                "minimax speech requires a voiceId or voice".to_string(),
+            ));
+        };
+        let model = model_or_default(inputs, "speech-2.6-hd");
+        let mut audio_setting = std::collections::HashMap::new();
+        if let Some(format) = inputs
+            .audio_format
+            .as_deref()
+            .or(inputs.response_format.as_deref())
+        {
+            audio_setting.insert("format".to_string(), format.to_string());
+        }
+        if let Some(sample_rate) = inputs.sample_rate {
+            audio_setting.insert("sample_rate".to_string(), sample_rate.to_string());
+        }
+        if let Some(bitrate) = inputs.audio_bitrate {
+            audio_setting.insert("bitrate".to_string(), bitrate.to_string());
+        }
+        let mut voice_setting = std::collections::HashMap::new();
+        voice_setting.insert("voice_id".to_string(), voice_id);
+        if let Some(speed) = inputs.speed {
+            voice_setting.insert("speed".to_string(), speed.to_string());
+        }
+        if let Some(emotion) = inputs.emotion.clone() {
+            voice_setting.insert("emotion".to_string(), emotion);
+        }
+        let request = MinimaxTextToSpeechRequest {
+            audio_setting: (!audio_setting.is_empty()).then_some(audio_setting),
+            language_boost: inputs.language.clone(),
+            model: model.clone(),
+            output_format: Some("hex".to_string()),
+            stream: Some(false),
+            text: inputs.prompt.clone(),
+            voice_setting: Some(voice_setting),
+            ..Default::default()
+        };
+        let response = adapter
+            .gateway
+            .minimax_create_text_to_speech(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        if let Some(base) = response.base_resp.as_ref() {
+            if let Some(code) = base.status_code {
+                if code != 0 {
+                    return Err(GenerationsError::Provider(format!(
+                        "minimax speech synthesis failed with status {code}: {}",
+                        base.status_msg.as_deref().unwrap_or("no message")
+                    )));
+                }
+            }
+        }
+        let Some(audio) = response
+            .data
+            .as_ref()
+            .and_then(|data| data.get("audio"))
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|audio| !audio.is_empty())
+        else {
+            return Err(GenerationsError::Provider(
+                "minimax speech synthesis returned no audio".to_string(),
+            ));
+        };
+        let mime = audio_mime_from_format(
+            inputs
+                .audio_format
+                .as_deref()
+                .or(inputs.response_format.as_deref()),
+        );
+        let locator = if audio.starts_with("http://") || audio.starts_with("https://") {
+            audio.to_string()
+        } else {
+            data_url(&decode_hex_audio(audio)?, mime)
+        };
+        let audio_seconds = response
+            .extra_info
+            .as_ref()
+            .and_then(|extra| extra.get("audio_length"))
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .map(|milliseconds| milliseconds / 1000.0)
+            .unwrap_or_default();
+        let mut usage = GenerationUsage::new("minimax");
+        usage.model = Some(model);
+        usage.audio_seconds = audio_seconds;
+        Ok(succeeded_outcome(
+            record,
+            vec![audio_result(record, &locator, mime, Some(audio_seconds))],
             Some(usage),
             Vec::new(),
         ))
@@ -353,9 +476,13 @@ fn reject_unmapped_speech_controls(
         || inputs.stability.is_some()
         || inputs.similarity.is_some()
         || inputs.style.is_some()
+        || inputs.emotion.is_some()
+        || inputs.audio_format.is_some()
+        || inputs.sample_rate.is_some()
+        || inputs.audio_bitrate.is_some()
     {
         return Err(GenerationsError::InvalidInput(format!(
-            "{vendor} speech does not support language, seed, stability, similarity, or style; choose elevenlabs or omit those controls"
+            "{vendor} speech does not support language, seed, stability, similarity, style, emotion, audioFormat, sampleRate, or audioBitrate; choose elevenlabs/minimax or omit those controls"
         )));
     }
     Ok(())
@@ -379,6 +506,27 @@ fn data_url(bytes: &[u8], mime: &str) -> String {
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
     )
+}
+
+fn decode_hex_audio(value: &str) -> Result<Vec<u8>, GenerationsError> {
+    let value = value.trim();
+    if value.len() % 2 != 0 {
+        return Err(GenerationsError::Provider(
+            "minimax speech returned odd-length hex audio".to_string(),
+        ));
+    }
+    let digits = value.as_bytes();
+    let mut bytes = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.chunks_exact(2) {
+        let high = (pair[0] as char).to_digit(16).ok_or_else(|| {
+            GenerationsError::Provider("minimax speech returned invalid hex audio".to_string())
+        })?;
+        let low = (pair[1] as char).to_digit(16).ok_or_else(|| {
+            GenerationsError::Provider("minimax speech returned invalid hex audio".to_string())
+        })?;
+        bytes.push(((high << 4) | low) as u8);
+    }
+    Ok(bytes)
 }
 
 /// Map a requested response format onto the audio content type.
@@ -710,6 +858,78 @@ mod tests {
         assert_eq!(request.input, "hello world");
         assert_eq!(request.voice, "zh_female_cancan_mars");
         assert_eq!(request.response_format.as_deref(), Some("wav"));
+    }
+
+    #[tokio::test]
+    async fn speech_minimax_maps_voice_settings_and_decodes_hex_audio() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        let data = std::collections::HashMap::from([("audio".to_string(), "010203".to_string())]);
+        let extra_info =
+            std::collections::HashMap::from([("audio_length".to_string(), "7500".to_string())]);
+        *gateway.minimax_speech.lock().unwrap() =
+            Some(cloudrouter_open_sdk::models::MinimaxTextToSpeechResponse {
+                base_resp: Some(cloudrouter_open_sdk::models::MinimaxBaseResp {
+                    status_code: Some(0),
+                    status_msg: Some("success".to_string()),
+                }),
+                data: Some(data),
+                extra_info: Some(extra_info),
+                ..Default::default()
+            });
+        let command = speech_command(
+            "minimax",
+            "speech-2.6-hd",
+            serde_json::json!({
+                "voiceId": "male-qn-qingse",
+                "audioFormat": "wav",
+                "sampleRate": 24000,
+                "audioBitrate": 128000,
+                "speed": 1.1,
+                "language": "en",
+                "emotion": "happy"
+            }),
+        );
+        let outcome = dispatch(gateway.clone(), &command).await;
+        assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+        assert_eq!(outcome.record.source_provider.as_deref(), Some("minimax"));
+        let snapshot = outcome.results[0].resource_snapshot.as_ref().unwrap();
+        assert_eq!(snapshot.content_type.as_deref(), Some("audio/wav"));
+        assert_eq!(snapshot.url.as_deref(), Some("data:audio/wav;base64,AQID"));
+        let usage = outcome.usage.as_ref().unwrap();
+        assert_eq!(usage.model.as_deref(), Some("speech-2.6-hd"));
+        assert_eq!(usage.audio_seconds, 7.5);
+
+        let request = gateway
+            .last_minimax_speech_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("minimax speech request captured");
+        assert_eq!(request.model, "speech-2.6-hd");
+        assert_eq!(request.text, "hello world");
+        assert_eq!(request.output_format.as_deref(), Some("hex"));
+        assert_eq!(request.stream, Some(false));
+        assert_eq!(request.language_boost.as_deref(), Some("en"));
+        let audio_setting = request.audio_setting.as_ref().expect("audio settings");
+        assert_eq!(audio_setting.get("format").map(String::as_str), Some("wav"));
+        assert_eq!(
+            audio_setting.get("sample_rate").map(String::as_str),
+            Some("24000")
+        );
+        assert_eq!(
+            audio_setting.get("bitrate").map(String::as_str),
+            Some("128000")
+        );
+        let voice_setting = request.voice_setting.as_ref().expect("voice settings");
+        assert_eq!(
+            voice_setting.get("voice_id").map(String::as_str),
+            Some("male-qn-qingse")
+        );
+        assert_eq!(voice_setting.get("speed").map(String::as_str), Some("1.1"));
+        assert_eq!(
+            voice_setting.get("emotion").map(String::as_str),
+            Some("happy")
+        );
     }
 
     #[tokio::test]

@@ -172,10 +172,13 @@ Target: `generations.voice.speech`.
 | `voice` | `body.parameters.voice` |
 | `responseFormat` | `body.parameters.responseFormat` |
 | `voiceId` | `body.parameters.voiceId` (required by some vendors; use the vendor's real ID, not a display name) |
-| `language` | `body.parameters.language` (ElevenLabs `language_code`; OpenAI/Volcengine speech reject it) |
+| `language` | `body.parameters.language` (ElevenLabs `language_code` or MiniMax `language_boost`; OpenAI/Volcengine speech reject it) |
 | `speed` | Positive number -> `body.parameters.speed` |
-| `stability`, `similarity`, `style` | Numbers 0-1 -> `body.parameters.stability` / `similarity` / `style` (ElevenLabs `voice_settings`; OpenAI/Volcengine speech reject these controls) |
-| `seed` | Safe integer -> ElevenLabs `seed`; OpenAI/Volcengine speech reject it |
+| `audioFormat` | `body.parameters.audioFormat` (MiniMax `audio_setting.format`; ElevenLabs output_format query) |
+| `sampleRate`, `audioBitrate` | Positive integers -> `body.parameters.sampleRate` / `audioBitrate` (MiniMax `audio_setting`) |
+| `emotion` | `body.parameters.emotion` (MiniMax `voice_setting.emotion`) |
+| `stability`, `similarity`, `style` | Numbers 0-1 -> `body.parameters.stability` / `similarity` / `style` (ElevenLabs `voice_settings`; OpenAI/Volcengine/MiniMax speech reject these controls) |
+| `seed` | Safe integer -> ElevenLabs `seed`; OpenAI/Volcengine/MiniMax speech reject it |
 
 `vendor` is not accepted for this action.
 
