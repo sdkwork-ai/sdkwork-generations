@@ -85,6 +85,10 @@ pub fn build_app_routes() -> axum::Router<GenerationsServiceState> {
             "/app/v3/api/generations/voice/translation",
             axum::routing::post(create_translation),
         )
+        .route(
+            "/app/v3/api/generations/voice/options",
+            axum::routing::get(get_voice_options),
+        )
         // Single record
         .route(
             "/app/v3/api/generations/{generationId}",
@@ -217,6 +221,20 @@ async fn list_generations(
         Ok((items, page_info)) => {
             success(serde_json::json!({ "items": items, "pageInfo": page_info }))
         }
+        Err(error) => failure(&error),
+    }
+}
+
+/// GET /app/v3/api/generations/voice/options
+///
+/// Provider, model, voice and backend-default options for speech generation.
+async fn get_voice_options(
+    State(state): State<GenerationsServiceState>,
+    Extension(extension): Extension<GenerationsRequestContext>,
+) -> axum::response::Response {
+    let context = context_from_extension(&extension);
+    match crate::service::speech_options::speech_options(&state, &context).await {
+        Ok(options) => success(serde_json::to_value(options).unwrap_or(Value::Null)),
         Err(error) => failure(&error),
     }
 }

@@ -19,6 +19,7 @@ use cloudrouter_open_sdk::models::{
     OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest, OpenAiAudioTranslation,
     OpenAiAudioTranslationRequest, OpenAiImageEditRequest, OpenAiImageGenerationRequest,
     OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo, OpenAiVideoCreateRequest,
+    OpenAiVoiceList,
     OpenAiVideoExtendRequest, ProviderGeneratedMedia, ProviderTaskError,
     SunoMusicGenerationRequest, SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse,
     ViduImageGenerationTask, ViduImageToVideoRequest, ViduReferenceToImageRequest,
@@ -108,6 +109,14 @@ pub trait MediaSdkGateway: Send + Sync {
     /// `(base URL, credential fingerprint)` so one caller's client can never be
     /// reused with another caller's tokens.
     fn with_caller(&self, caller: &CallerCredentials) -> Arc<dyn MediaSdkGateway>;
+
+    /// Lists the Cloud Router voice catalog (all speech vendors, with metadata).
+    async fn list_audio_voices(&self) -> Result<OpenAiVoiceList, SdkworkError> {
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
 
     // -- Image --------------------------------------------------------------
 
@@ -851,6 +860,13 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
             clients: Arc::clone(&self.clients),
             caller: caller.clone(),
         })
+    }
+
+    async fn list_audio_voices(&self) -> Result<OpenAiVoiceList, SdkworkError> {
+        self.client()?
+            .audio()
+            .list_voices(None, None, None, None)
+            .await
     }
 
     async fn openai_create_image_generation(
@@ -1763,6 +1779,7 @@ pub mod test_support {
         pub volcengine_video_retrieve_task: Mutex<Option<VolcengineContentGenerationTask>>,
         pub last_volcengine_video_retrieve_task_id: Mutex<Option<String>>,
         pub last_volcengine_video_request: Mutex<Option<serde_json::Value>>,
+        pub audio_voice_list: Mutex<Option<OpenAiVoiceList>>,
     }
 
     impl Default for ScriptedGateway {
@@ -1834,6 +1851,7 @@ pub mod test_support {
                 volcengine_video_retrieve_task: Mutex::new(None),
                 last_volcengine_video_retrieve_task_id: Mutex::new(None),
                 last_volcengine_video_request: Mutex::new(None),
+                audio_voice_list: Mutex::new(None),
             }
         }
     }
@@ -1845,6 +1863,17 @@ pub mod test_support {
         /// binding implement their own recording gateway.
         fn with_caller(&self, _caller: &CallerCredentials) -> Arc<dyn MediaSdkGateway> {
             Arc::new(ScriptedGateway::default())
+        }
+
+        async fn list_audio_voices(&self) -> Result<OpenAiVoiceList, SdkworkError> {
+            self.audio_voice_list
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted audio voice list response".to_string(),
+                })
         }
 
         async fn openai_create_image_generation(

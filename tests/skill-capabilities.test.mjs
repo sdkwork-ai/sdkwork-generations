@@ -27,6 +27,7 @@ function fixture() {
     "if (process.env.SKILL_TEST_MODE === 'auth-required') send({ status: 'auth-required', error: { code: 'iam.login_required', message: 'Sign in to continue.', retryable: false } });",
     "else if (op === 'generations.retrieve') send({ status: 'ok', result: { id: request.input.path.generationId, status: process.env.SKILL_TEST_MODE === 'running' ? 'queued' : 'succeeded' } });",
     "else if (op === 'generations.results.list') send({ status: 'ok', result: { items: [{ id: 'result-1', generationId: request.input.path.generationId, resultType: 'image', resourceSnapshot: { url: 'https://cdn.example.test/result.png', kind: 'image', contentType: 'image/png', width: 1024, height: 1024 } }], pageInfo: { mode: 'cursor', hasMore: false } } });",
+    "else if (op === 'generations.voice.options') send({ status: 'ok', result: { defaults: { vendor: 'openai', model: 'gpt-4o-mini-tts', voiceId: 'alloy', voiceCatalogKey: 'openai/alloy' }, providers: [{ vendor: 'openai', default: true, models: [{ catalogKey: 'openai/gpt-4o-mini-tts', model: 'gpt-4o-mini-tts', default: true, voiceIds: ['alloy'] }] }, { vendor: 'elevenlabs', default: false, models: [{ catalogKey: 'elevenlabs/eleven_multilingual_v2', model: 'eleven_multilingual_v2', default: true, voiceIds: [] }] }], voices: [{ id: 'openai/alloy', catalogKey: 'openai/alloy', voiceId: 'alloy', displayName: 'Alloy', vendorCode: 'openai', vendor: 'openai', voiceKind: 'builtin', provisioningMode: 'static', boundModels: ['openai/gpt-4o-mini-tts'], defaultForModels: ['openai/gpt-4o-mini-tts'], selectable: true, dynamicLibrary: false }, { id: 'elevenlabs/_catalog_dynamic', catalogKey: 'elevenlabs/_catalog_dynamic', voiceId: '_catalog_dynamic', displayName: 'ElevenLabs Voice Library', vendorCode: 'elevenlabs', vendor: 'elevenlabs', voiceKind: 'neural', provisioningMode: 'vendor_api', boundModels: ['elevenlabs/eleven_multilingual_v2'], defaultForModels: ['elevenlabs/eleven_multilingual_v2'], selectable: false, dynamicLibrary: true }] } });",
     "else send({ status: 'ok', result: { id: 'generation-1', status: 'queued' } });",
   ].join('\n'));
   return { directory, bridge, capture };
@@ -114,6 +115,41 @@ test('speech.generate forwards the selected speech vendor', () => {
     assert.equal(create.target.operationId, 'generations.voice.speech');
     assert.equal(create.input.body.parameters.vendor, 'minimax');
     assert.equal(create.input.body.parameters.voiceId, 'voice-id');
+  });
+});
+
+test('speech.options reads provider, model, voice, and default choices with local filters', () => {
+  withFixture(context => {
+    const all = output(run(context, 'run.mjs', { action: 'speech.options' }));
+    assert.equal(all.status, 'ok');
+    assert.equal(all.result.action, 'speech.options');
+    assert.equal(all.result.defaults.voiceId, 'alloy');
+    assert.deepEqual(all.result.providers.map(provider => provider.vendor), ['openai', 'elevenlabs']);
+    assert.deepEqual(all.result.voices.map(voice => voice.voiceId), ['alloy']);
+
+    const elevenlabs = output(run(context, 'run.mjs', {
+      action: 'speech.options',
+      vendor: 'elevenlabs',
+      includeDynamic: true,
+    }));
+    assert.deepEqual(elevenlabs.result.providers.map(provider => provider.vendor), ['elevenlabs']);
+    assert.equal(elevenlabs.result.voices.length, 1);
+    assert.equal(elevenlabs.result.voices[0].voiceId, '_catalog_dynamic');
+    assert.equal(elevenlabs.result.voices[0].selectable, false);
+
+    const filtered = output(run(context, 'run.mjs', {
+      action: 'speech.options',
+      model: 'eleven_multilingual_v2',
+      includeDynamic: true,
+    }));
+    assert.deepEqual(filtered.result.providers.map(provider => provider.vendor), ['elevenlabs']);
+    assert.equal(filtered.result.voices[0].voiceId, '_catalog_dynamic');
+    const requests = captured(context);
+    assert.equal(requests.length, 3);
+    for (const request of requests) {
+      assert.equal(request.target.operationId, 'generations.voice.options');
+      assert.deepEqual(request.input, {});
+    }
   });
 });
 

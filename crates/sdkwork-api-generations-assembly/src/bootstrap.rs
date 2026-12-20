@@ -63,8 +63,20 @@ async fn assemble_business_routes(
     let admin_repository = Arc::new(
         crate::admin_repository::PostgresGenerationAdminRepository::new(pool.clone()),
     );
+    let speech_catalog: Option<
+        Arc<dyn sdkwork_intelligence_generations_service::ports::SpeechCatalogPort>,
+    > = match sdkwork_generations_provider_adapter::CloudRouterSpeechCatalog::from_env() {
+        Ok(catalog) => Some(Arc::new(catalog)),
+        Err(error) => {
+            tracing::error!(
+                error = %error,
+                "generations speech voice catalog disabled; voice options will answer 502"
+            );
+            None
+        }
+    };
 
-    let state = sdkwork_intelligence_generations_service::GenerationsServiceState::new(
+    let mut state = sdkwork_intelligence_generations_service::GenerationsServiceState::new(
         generation_repo,
         result_repo,
         timeline_repo,
@@ -77,6 +89,9 @@ async fn assemble_business_routes(
         Arc::new(sdkwork_intelligence_generations_service::UnconfiguredGenerationPricingPort)
     }))
     .with_admin_repository(admin_repository);
+    if let Some(speech_catalog) = speech_catalog {
+        state = state.with_speech_catalog_port(speech_catalog);
+    }
 
     let app_router = sdkwork_routes_generations_app_api::build_router().with_state(state.clone());
     let backend_router = sdkwork_routes_generations_backend_api::build_router().with_state(state);

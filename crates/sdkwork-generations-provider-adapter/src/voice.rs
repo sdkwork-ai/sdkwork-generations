@@ -34,6 +34,8 @@ use crate::{succeeded_outcome, with_resolved_vendor};
 pub struct VoiceGenerationProviderAdapter {
     gateway: Arc<dyn MediaSdkGateway>,
     default_vendor: String,
+    default_model: Option<String>,
+    default_voice_id: Option<String>,
 }
 
 impl VoiceGenerationProviderAdapter {
@@ -42,7 +44,21 @@ impl VoiceGenerationProviderAdapter {
         Self {
             gateway,
             default_vendor: default_vendor.into(),
+            default_model: None,
+            default_voice_id: None,
         }
+    }
+
+    /// Backend-selected speech defaults, applied only when the caller omits
+    /// `model` / `voiceId` / `voice`.
+    pub fn with_speech_defaults(
+        mut self,
+        default_model: Option<String>,
+        default_voice_id: Option<String>,
+    ) -> Self {
+        self.default_model = default_model;
+        self.default_voice_id = default_voice_id;
+        self
     }
 
     /// Caller-bound clone: the gateway carries the authenticated caller's dual
@@ -51,6 +67,8 @@ impl VoiceGenerationProviderAdapter {
         Self {
             gateway: self.gateway.with_caller(caller),
             default_vendor: self.default_vendor.clone(),
+            default_model: self.default_model.clone(),
+            default_voice_id: self.default_voice_id.clone(),
         }
     }
 }
@@ -132,13 +150,18 @@ mod surfaces {
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
         reject_unmapped_speech_controls("openai", inputs)?;
-        let model = model_or_default(inputs, "gpt-4o-mini-tts");
+        let model = model_or_default_with(adapter, inputs, "gpt-4o-mini-tts");
         let request = OpenAiSpeechCreateRequest {
             input: inputs.prompt.clone(),
             model: model.clone(),
             response_format: inputs.response_format.clone(),
             speed: inputs.speed,
-            voice: inputs.voice.clone().unwrap_or_else(|| "alloy".to_string()),
+            voice: inputs
+                .voice
+                .clone()
+                .or_else(|| inputs.voice_id.clone())
+                .or_else(|| adapter.default_voice_id.clone())
+                .unwrap_or_else(|| "alloy".to_string()),
             ..Default::default()
         };
         let bytes = speech_bytes(adapter.gateway.openai_create_speech(&request).await)?;
@@ -172,12 +195,13 @@ mod surfaces {
             .voice_id
             .clone()
             .or_else(|| inputs.voice.clone())
+            .or_else(|| adapter.default_voice_id.clone())
             .ok_or_else(|| {
                 GenerationsError::InvalidInput(
                     "elevenlabs speech requires a voiceId (ElevenLabs voice id)".to_string(),
                 )
             })?;
-        let model = model_or_default(inputs, "eleven_multilingual_v2");
+        let model = model_or_default_with(adapter, inputs, "eleven_multilingual_v2");
         let request = ElevenLabsTextToSpeechRequest {
             language_code: inputs.language.clone(),
             model_id: Some(model.clone()),
@@ -224,7 +248,7 @@ mod surfaces {
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
         reject_unmapped_speech_controls("volcengine", inputs)?;
-        let model = model_or_default(inputs, "doubao-tts");
+        let model = model_or_default_with(adapter, inputs, "doubao-tts");
         let request = OpenAiSpeechCreateRequest {
             input: inputs.prompt.clone(),
             model: model.clone(),
@@ -236,6 +260,7 @@ mod surfaces {
                 .voice
                 .clone()
                 .or_else(|| inputs.voice_id.clone())
+                .or_else(|| adapter.default_voice_id.clone())
                 .unwrap_or_else(|| "zh_female_cancan_mars".to_string()),
             ..Default::default()
         };
@@ -267,12 +292,17 @@ mod surfaces {
                     .to_string(),
             ));
         }
-        let Some(voice_id) = inputs.voice_id.clone().or_else(|| inputs.voice.clone()) else {
+        let Some(voice_id) = inputs
+            .voice_id
+            .clone()
+            .or_else(|| inputs.voice.clone())
+            .or_else(|| adapter.default_voice_id.clone())
+        else {
             return Err(GenerationsError::InvalidInput(
                 "minimax speech requires a voiceId or voice".to_string(),
             ));
         };
-        let model = model_or_default(inputs, "speech-2.6-hd");
+        let model = model_or_default_with(adapter, inputs, "speech-2.6-hd");
         let mut audio_setting = std::collections::HashMap::new();
         if let Some(format) = inputs
             .audio_format
@@ -590,6 +620,21 @@ fn audio_result(
 fn model_or_default(inputs: &GenerationCommandInputs, default: &str) -> String {
     if inputs.model.trim().is_empty() {
         default.to_string()
+    } else {
+        inputs.model.clone()
+    }
+}
+
+fn model_or_default_with(
+    adapter: &VoiceGenerationProviderAdapter,
+    inputs: &GenerationCommandInputs,
+    fallback: &str,
+) -> String {
+    if inputs.model.trim().is_empty() {
+        adapter
+            .default_model
+            .clone()
+            .unwrap_or_else(|| fallback.to_string())
     } else {
         inputs.model.clone()
     }

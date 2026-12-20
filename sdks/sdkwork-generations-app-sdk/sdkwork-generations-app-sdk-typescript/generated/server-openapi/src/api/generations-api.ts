@@ -3,7 +3,7 @@ import type { HttpClient } from '../http/client';
 import type { QueryParams, RetryConfig } from '@sdkwork/sdk-common';
 type ApiRequestOptions = { signal?: AbortSignal; timeout?: number; retry?: Partial<RetryConfig>; };
 
-import type { CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationActionRequest, GenerationModality, GenerationPricingEstimate, GenerationPricingEstimateRequest, GenerationRecord, GenerationResult, GenerationStatus, GenerationTimelineEvent, SaveGenerationResultToAssetsRequest } from '../types';
+import type { CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationActionRequest, GenerationModality, GenerationPricingEstimate, GenerationPricingEstimateRequest, GenerationRecord, GenerationResult, GenerationStatus, GenerationTimelineEvent, SaveGenerationResultToAssetsRequest, SpeechOptions } from '../types';
 
 
 export class GenerationsPricingApi {
@@ -126,6 +126,10 @@ async translation(body: CreateGenerationCommandRequest, params: GenerationsVoice
       {}
     );
     return this.client.request<GenerationRecord>(appApiPath(`/generations/voice/translation`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, ...(requestOptions?.retry !== undefined ? { retry: requestOptions.retry } : {}), body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+  }
+
+async options(requestOptions?: ApiRequestOptions): Promise<SpeechOptions> {
+  return this.client.request<SpeechOptions>(appApiPath(`/generations/voice/options`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'data' });
   }
 }
 

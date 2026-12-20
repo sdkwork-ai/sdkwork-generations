@@ -24,8 +24,23 @@ needs a specific format. Return the actual audio URL; do not describe a sound th
 `speech.generate` turns text into speech. Preserve the spoken text, language, names, and punctuation
 unless the user asks for an edit. When the request names a vendor or model (`openai`, `elevenlabs`,
 `volcengine`, or `minimax`), pass it through as `vendor`; do not force every vendor onto the
-OpenAI speech default. Use `voice` and `speed` only when supplied or required by the
-destination. Do not invent a voice id; let the service choose its default when unspecified. Show
+OpenAI speech default.
+
+When the user asks which providers, models, or voices are available, or wants help choosing one,
+call `speech.options`. It returns `providers` (each with `vendor` and `models`), `voices`, and the
+backend `defaults` (`vendor`, `model`, `voiceId`, `voiceCatalogKey`). It can be narrowed with
+`vendor`, `model`, `q`, and `limit`; `includeDynamic` also exposes vendor-managed library markers.
+A voice option is selectable only when `selectable` is true. Never send the
+`_catalog_dynamic` placeholder as a voice id: it identifies a vendor-managed library, not a voice.
+For a library or a custom/cloned voice, use the exact vendor-scoped voice id supplied by the user
+or returned by the vendor, and keep the matching `vendor`; do not re-home a cloned voice onto a
+different vendor.
+
+Use `voice` and `speed` only when supplied or required by the destination; prefer `voiceId` for a
+concrete vendor voice or cloned voice id. Do not invent a voice id. When the user did not specify a
+provider, model, or voice, omit those fields: the service applies its backend-configured defaults,
+also shown in `speech.options.defaults`. Do not substitute the first returned option for the
+backend default. Show
 the speakable script before or with audio, review pronunciation, and report the voice/settings so
 the user can adjust them. Expand symbols and numbers into speakable forms, and split unusually
 long copy at paragraph boundaries when the user requested and available execution tools can

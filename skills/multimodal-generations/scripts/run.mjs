@@ -10,6 +10,7 @@ import {
   optionalText,
   optionalTextArray,
   pollOptions,
+  readSpeechOptions,
   readInputObject,
   requiredText,
 } from './lib/generation-flow.mjs'
@@ -25,6 +26,7 @@ const FIELDS = {
   'music.generate': [...BASE, 'prompt', 'lyrics', 'audioUrl', 'vendor', 'tags', 'title', 'durationSeconds', 'negativeTags', 'isInstrumental', 'lyricsOptimizer', 'sampleRate', 'audioBitrate', 'audioFormat'],
   'soundEffect.generate': [...BASE, 'prompt', 'vendor', 'durationSeconds', 'responseFormat', 'loop', 'promptInfluence'],
   'speech.generate': [...BASE, 'model', 'text', 'vendor', 'voice', 'voiceId', 'language', 'responseFormat', 'audioFormat', 'sampleRate', 'audioBitrate', 'emotion', 'speed', 'stability', 'similarity', 'style', 'seed'],
+  'speech.options': [...BASE, 'vendor', 'model', 'q', 'includeDynamic', 'limit'],
   'audio.transcribe': [...BASE, 'audioUrl', 'language', 'prompt', 'responseFormat'],
   'audio.translate': [...BASE, 'audioUrl', 'language', 'prompt', 'responseFormat'],
 }
@@ -314,10 +316,51 @@ function buildOperation(input) {
     case 'music.generate': return buildMusic(input)
     case 'soundEffect.generate': return buildSoundEffect(input)
     case 'speech.generate': return buildSpeech(input)
+    case 'speech.options': return { operationId: 'generations.voice.options' }
     case 'audio.transcribe': return buildAudioAnalysis(input, 'generations.voice.transcription')
     case 'audio.translate': return buildAudioAnalysis(input, 'generations.voice.translation')
     default: throw new InputError('multimodal.unknown_action', 'action is not a supported multimodal generation action.', { field: 'action' })
   }
+}
+
+function normalizedVendor(value) {
+  const vendor = value.trim().toLowerCase()
+  if (vendor === 'bytedance' || vendor === 'doubao') return 'volcengine'
+  if (vendor === 'eleven-labs') return 'elevenlabs'
+  if (vendor === 'google' || vendor === 'gemini') return 'nano-banana'
+  return vendor
+}
+
+function speechOptionsResult(options, input) {
+  const vendor = optionalText(input, 'vendor')
+  const model = optionalText(input, 'model')
+  const q = optionalText(input, 'q')?.toLowerCase()
+  const includeDynamic = optionalBoolean(input, 'includeDynamic') ?? false
+  const limit = optionalNumber(input, 'limit', { integer: true, minimum: 1, maximum: 500 })
+  const vendorMatches = (provider) => vendor === undefined
+    || normalizedVendor(provider.vendor) === normalizedVendor(vendor)
+  const modelMatches = (catalogKey, wireModel) => model === undefined
+    || catalogKey === model
+    || wireModel === model
+    || catalogKey?.endsWith(`/${model}`) === true
+  let providers = options.providers.filter(vendorMatches)
+  if (model !== undefined) {
+    providers = providers
+      .map((provider) => ({
+        ...provider,
+        models: (provider.models ?? []).filter((entry) => modelMatches(entry.catalogKey, entry.model)),
+      }))
+      .filter((provider) => provider.models.length > 0)
+  }
+  let voices = options.voices.filter((voice) => vendorMatches(voice)
+    && (includeDynamic || voice.selectable === true)
+    && (model === undefined
+      || (voice.boundModels ?? []).some((catalogKey) => modelMatches(catalogKey, catalogKey?.split('/').at(-1))))
+    && (q === undefined
+      || [voice.displayName, voice.voiceId, voice.catalogKey, voice.vendor]
+        .some((value) => typeof value === 'string' && value.toLowerCase().includes(q))))
+  if (limit !== undefined) voices = voices.slice(0, limit)
+  return { ...options, providers, voices }
 }
 
 async function main() {
@@ -325,7 +368,7 @@ async function main() {
     process.stdout.write([
       'Multimodal generation through the owning Generations app-api.',
       'Reads one JSON object on stdin with an action and its fields; see references/request-contract.md.',
-      'Actions: image.generate, image.edit, video.generate, video.extend, video.avatar, video.motion, music.generate, soundEffect.generate, speech.generate, audio.transcribe, audio.translate.',
+      'Actions: image.generate, image.edit, video.generate, video.extend, video.avatar, video.motion, music.generate, soundEffect.generate, speech.generate, speech.options, audio.transcribe, audio.translate.',
       '',
     ].join('\n'))
     return
@@ -346,6 +389,14 @@ async function main() {
     const allowed = new Set(FIELDS[action])
     for (const key of Object.keys(input)) {
       if (!allowed.has(key)) throw new InputError('multimodal.field_not_supported', `${key} is not supported for ${action}.`, { field: key, action })
+    }
+    if (action === 'speech.options') {
+      const response = await readSpeechOptions()
+      if (response.status === 'ok') {
+        response.result = { ...speechOptionsResult(response.result, input), action }
+      }
+      emitResponse(response)
+      return
     }
     const { operationId, body } = buildOperation(input)
     const idempotencyKey = optionalText(input, 'idempotencyKey') ?? randomUUID()

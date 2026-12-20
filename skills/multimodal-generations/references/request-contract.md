@@ -191,6 +191,31 @@ Vendor-specific speech controls are rejected by vendors that do not support them
 `similarity`, `style`, and `seed` are not available on OpenAI/Volcengine/MiniMax speech.
 Omit unsupported fields or choose the owning vendor instead of assuming shared defaults.
 
+### `speech.options`
+
+Target: `generations.voice.options`.
+
+Read-only speech provider, model, voice, and backend-default options. It has no creation response
+and never accepts a generation payload. Fields:
+
+| Field | Meaning |
+|---|---|
+| `vendor` | Optional provider filter (`openai`, `elevenlabs`, `volcengine`, `minimax`) |
+| `model` | Optional model filter; matches `catalogKey`, the wire model, or a bound model suffix |
+| `q` | Optional case-insensitive search over voice display name, id, catalog key, and vendor |
+| `includeDynamic` | Boolean; include `selectable:false` vendor voice-library markers (default false) |
+| `limit` | Integer 1-500; maximum voices returned after filtering |
+
+The result has `defaults`, `providers` (provider `vendor` plus `models`, each with `catalogKey`,
+`model`, `default`, `voiceIds`), and `voices` (with `catalogKey`, `voiceId`, `vendor`, `voiceKind`,
+`provisioningMode`, `boundModels`, `defaultForModels`, `selectable`, `dynamicLibrary`).
+`defaults` comes from the backend configuration (`GENERATIONS_VOICE_DEFAULT_VENDOR`,
+`GENERATIONS_VOICE_DEFAULT_MODEL`, `GENERATIONS_VOICE_DEFAULT_VOICE_ID`); when the user omitted a
+choice, omit the field from `speech.generate` so the same defaults are applied server-side.
+`selectable:false` entries are library descriptors, not wire voice ids. A custom or cloned voice
+must be sent with its exact vendor voice id and the same `vendor`; never translate one vendor's
+cloned voice id to another vendor.
+
 ### `audio.transcribe` and `audio.translate`
 
 Targets: `generations.voice.transcription` and `generations.voice.translation`.

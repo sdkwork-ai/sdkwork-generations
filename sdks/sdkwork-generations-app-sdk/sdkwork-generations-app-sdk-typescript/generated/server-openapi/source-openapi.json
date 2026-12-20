@@ -2471,6 +2471,64 @@
           }
         }
       }
+    },
+    "/app/v3/api/generations/voice/options": {
+      "get": {
+        "tags": [
+          "generationsApi"
+        ],
+        "operationId": "generations.voice.options",
+        "x-sdkwork-owner": "sdkwork-generations",
+        "x-sdkwork-api-authority": "sdkwork-generations-app-api",
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Speech provider, model, voice and backend-default options.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SpeechOptions"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Voice catalog unavailable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3432,6 +3490,183 @@
             "description": "When the estimate was computed (RFC 3339)."
           }
         }
+      },
+      "SpeechDefaults": {
+        "type": "object",
+        "properties": {
+          "vendor": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "voiceId": {
+            "type": "string"
+          },
+          "voiceCatalogKey": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SpeechModelOption": {
+        "type": "object",
+        "required": [
+          "catalogKey",
+          "model"
+        ],
+        "properties": {
+          "catalogKey": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "voiceIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SpeechProviderOption": {
+        "type": "object",
+        "required": [
+          "vendor"
+        ],
+        "properties": {
+          "vendor": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpeechModelOption"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SpeechVoiceOption": {
+        "type": "object",
+        "required": [
+          "id",
+          "catalogKey",
+          "voiceId",
+          "displayName",
+          "vendor",
+          "vendorCode",
+          "voiceKind",
+          "provisioningMode",
+          "selectable",
+          "dynamicLibrary"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "catalogKey": {
+            "type": "string"
+          },
+          "voiceId": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "vendorCode": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "string"
+          },
+          "voiceKind": {
+            "type": "string"
+          },
+          "provisioningMode": {
+            "type": "string"
+          },
+          "primaryLocale": {
+            "type": "string"
+          },
+          "gender": {
+            "type": "string"
+          },
+          "styles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "previewAudioUrl": {
+            "type": "string"
+          },
+          "vendorListEndpoint": {
+            "type": "string"
+          },
+          "wireParameter": {
+            "type": "string"
+          },
+          "boundModels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "defaultForModels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "selectable": {
+            "type": "boolean"
+          },
+          "dynamicLibrary": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SpeechOptions": {
+        "type": "object",
+        "required": [
+          "defaults",
+          "providers",
+          "voices"
+        ],
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/SpeechDefaults"
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpeechProviderOption"
+            }
+          },
+          "voices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpeechVoiceOption"
+            }
+          }
+        },
+        "additionalProperties": false
       }
     }
   }

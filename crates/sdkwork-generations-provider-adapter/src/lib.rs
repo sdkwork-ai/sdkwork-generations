@@ -13,6 +13,7 @@ pub mod image;
 pub mod music;
 pub mod registry;
 pub mod sfx;
+pub mod speech_catalog;
 pub mod usage;
 pub mod video;
 pub mod vendor;
@@ -23,6 +24,7 @@ pub use image::ImageGenerationProviderAdapter;
 pub use music::MusicGenerationProviderAdapter;
 pub use registry::{build_providers, build_providers_from_env};
 pub use sfx::SoundEffectGenerationProviderAdapter;
+pub use speech_catalog::CloudRouterSpeechCatalog;
 pub use video::VideoGenerationProviderAdapter;
 pub use voice::VoiceGenerationProviderAdapter;
 

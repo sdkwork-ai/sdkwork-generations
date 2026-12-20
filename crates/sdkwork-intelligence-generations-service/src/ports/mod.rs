@@ -8,6 +8,7 @@ pub mod admin;
 pub mod delivery;
 pub mod provider;
 pub mod repository;
+pub mod speech_catalog;
 
 pub use admin::{
     GenerationAdminRepository, ListDispatchJobsParams, ListSourceEventsParams,
@@ -24,4 +25,8 @@ pub use repository::{
     ActionReservation, CreationReservation, CreateGenerationParams, GenerationOwnerScope, GenerationRepository, GenerationResultRepository,
     ListGenerationsParams, ListResultsParams, ListTimelineParams, TimelineRepository,
     UpdateGenerationProviderStateParams,
+};
+pub use speech_catalog::{
+    SpeechCatalogPort, SpeechDefaults, SpeechModelOption, SpeechOptions, SpeechProviderOption,
+    SpeechVoiceOption,
 };

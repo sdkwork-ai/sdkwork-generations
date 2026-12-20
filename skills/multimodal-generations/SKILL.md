@@ -100,6 +100,7 @@ Do not use this skill for:
 | Music from text or lyrics | `music.generate` | `generations.music.textToMusic` or `generations.music.lyricsToMusic` |
 | Sound effect | `soundEffect.generate` | `generations.soundEffects.create` |
 | Speech synthesis | `speech.generate` | `generations.voice.speech` |
+| Speech provider/model/voice choices and defaults | `speech.options` | `generations.voice.options` |
 | Audio transcription | `audio.transcribe` | `generations.voice.transcription` |
 | Audio translation to English | `audio.translate` | `generations.voice.translation` |
 

@@ -18,7 +18,7 @@ use crate::ports::{
     ActionReservation, AssetPort, CreationReservation, GenerationAdminRepository, GenerationDispatchOutcome, GenerationOwnerScope,
     GenerationProvider, GenerationRepository, GenerationResultRepository, GenerationUsageFact,
     GenerationUsagePort, GenerationUsageSource, ListGenerationsParams, ListResultsParams,
-    ListTimelineParams, TimelineRepository, UpdateGenerationProviderStateParams,
+    ListTimelineParams, SpeechCatalogPort, TimelineRepository, UpdateGenerationProviderStateParams,
 };
 
 pub use super::handlers::build_app_routes;
@@ -42,6 +42,7 @@ pub struct GenerationsServiceState {
     usage_port: Arc<dyn GenerationUsagePort>,
     pricing_port: Arc<dyn GenerationPricingPort>,
     admin_repository: Option<Arc<dyn GenerationAdminRepository>>,
+    speech_catalog: Option<Arc<dyn SpeechCatalogPort>>,
 }
 
 impl GenerationsServiceState {
@@ -69,6 +70,7 @@ impl GenerationsServiceState {
             usage_port,
             pricing_port: Arc::new(UnconfiguredGenerationPricingPort),
             admin_repository: None,
+            speech_catalog: None,
         }
     }
 
@@ -86,6 +88,20 @@ impl GenerationsServiceState {
     ) -> Self {
         self.admin_repository = Some(admin_repository);
         self
+    }
+
+    /// Wire the speech voice-catalog reader used by the options endpoint.
+    pub fn with_speech_catalog_port(
+        mut self,
+        speech_catalog: Arc<dyn SpeechCatalogPort>,
+    ) -> Self {
+        self.speech_catalog = Some(speech_catalog);
+        self
+    }
+
+    /// The speech catalog port, when this composition mounted it.
+    pub fn speech_catalog(&self) -> Option<&Arc<dyn SpeechCatalogPort>> {
+        self.speech_catalog.as_ref()
     }
 
     /// Get the operator repository, when this deployment mounted the backend API.

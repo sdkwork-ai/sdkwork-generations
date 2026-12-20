@@ -18,6 +18,8 @@ pub struct ModalityDefaultVendors {
     pub music: String,
     pub voice: String,
     pub sfx: String,
+    pub voice_model: Option<String>,
+    pub voice_id: Option<String>,
 }
 
 impl Default for ModalityDefaultVendors {
@@ -28,6 +30,8 @@ impl Default for ModalityDefaultVendors {
             music: "suno".to_string(),
             voice: "openai".to_string(),
             sfx: "elevenlabs".to_string(),
+            voice_model: None,
+            voice_id: None,
         }
     }
 }
@@ -41,6 +45,9 @@ impl ModalityDefaultVendors {
             music: env_vendor("GENERATIONS_MUSIC_DEFAULT_VENDOR", &Self::default().music),
             voice: env_vendor("GENERATIONS_VOICE_DEFAULT_VENDOR", &Self::default().voice),
             sfx: env_vendor("GENERATIONS_SFX_DEFAULT_VENDOR", &Self::default().sfx),
+            voice_model: env_optional("GENERATIONS_VOICE_DEFAULT_MODEL"),
+            voice_id: env_optional("GENERATIONS_VOICE_DEFAULT_VOICE_ID")
+                .or_else(|| env_optional("GENERATIONS_VOICE_DEFAULT_VOICE")),
         }
     }
 }
@@ -51,6 +58,13 @@ fn env_vendor(key: &str, fallback: &str) -> String {
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| fallback.to_string())
+}
+
+fn env_optional(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
 }
 
 /// Build the full provider set against the environment-configured gateway.
@@ -90,7 +104,8 @@ pub fn build_providers_for_gateway(
         Box::new(VoiceGenerationProviderAdapter::new(
             Arc::clone(&gateway),
             vendors.voice,
-        )),
+        )
+        .with_speech_defaults(vendors.voice_model, vendors.voice_id)),
         Box::new(SoundEffectGenerationProviderAdapter::new(
             gateway,
             vendors.sfx,

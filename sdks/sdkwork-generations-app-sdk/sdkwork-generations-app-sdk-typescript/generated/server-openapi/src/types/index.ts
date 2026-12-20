@@ -27,6 +27,11 @@ export type { SdkWorkCommandResponse } from './sdk-work-command-response';
 export type { GenerationPricingEstimateRequest } from './generation-pricing-estimate-request';
 export type { GenerationPricingEstimateLine } from './generation-pricing-estimate-line';
 export type { GenerationPricingEstimate } from './generation-pricing-estimate';
+export type { SpeechDefaults } from './speech-defaults';
+export type { SpeechModelOption } from './speech-model-option';
+export type { SpeechProviderOption } from './speech-provider-option';
+export type { SpeechVoiceOption } from './speech-voice-option';
+export type { SpeechOptions } from './speech-options';
 export type { GenerationsListResponse } from './generations-list-response';
 export type { GenerationsImagesTextToResponse202 } from './generations-images-text-to-response202';
 export type { GenerationsImagesEditResponse202 } from './generations-images-edit-response202';
@@ -49,3 +54,4 @@ export type { GenerationsRetryResponse202 } from './generations-retry-response20
 export type { GenerationsFavoriteResponse } from './generations-favorite-response';
 export type { GenerationsResultsSaveToAssetsResponse } from './generations-results-save-to-assets-response';
 export type { GenerationsPricingEstimateResponse } from './generations-pricing-estimate-response';
+export type { GenerationsVoiceOptionsResponse } from './generations-voice-options-response';

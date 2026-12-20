@@ -86,6 +86,23 @@ function success(result) {
   return { protocolVersion: PROTOCOL_VERSION, requestId: randomUUID(), status: 'ok', result }
 }
 
+/// Read speech providers, models, voices and backend defaults from the owning
+/// Generations app-api operation.
+export async function readSpeechOptions() {
+  const response = await invokeCapability({
+    sdk: GENERATIONS_SDK,
+    operationId: 'generations.voice.options',
+    input: {},
+  })
+  if (response.status !== 'ok') return response
+  const result = response.result
+  if (!isObject(result) || !isObject(result.defaults)
+    || !Array.isArray(result.providers) || !Array.isArray(result.voices)) {
+    return localError('failed', 'generation.invalid_options', 'The speech options response was invalid.')
+  }
+  return response
+}
+
 function errorWithContext(response, generationId, operationId) {
   if (response.status === 'ok') return response
   return {

@@ -42,6 +42,18 @@ pub struct GenerationsConfig {
     /// Voice generation provider configuration (speech, transcription, translation).
     #[serde(default)]
     pub voice_provider: Option<ProviderConfig>,
+
+    /// Backend-selected default speech vendor (`GENERATIONS_VOICE_DEFAULT_VENDOR`).
+    #[serde(default)]
+    pub voice_default_vendor: Option<String>,
+
+    /// Backend-selected default speech model (`GENERATIONS_VOICE_DEFAULT_MODEL`).
+    #[serde(default)]
+    pub voice_default_model: Option<String>,
+
+    /// Backend-selected default speech voice id (`GENERATIONS_VOICE_DEFAULT_VOICE_ID`).
+    #[serde(default)]
+    pub voice_default_voice_id: Option<String>,
 }
 
 fn default_auto_save() -> bool {
@@ -58,6 +70,9 @@ impl Default for GenerationsConfig {
             music_provider: None,
             sfx_provider: None,
             voice_provider: None,
+            voice_default_vendor: None,
+            voice_default_model: None,
+            voice_default_voice_id: None,
         }
     }
 }
@@ -76,8 +91,19 @@ impl GenerationsConfig {
             music_provider: load_provider_config("MUSIC_PROVIDER"),
             sfx_provider: load_provider_config("SFX_PROVIDER"),
             voice_provider: load_provider_config("VOICE_PROVIDER"),
+            voice_default_vendor: env_non_empty("GENERATIONS_VOICE_DEFAULT_VENDOR"),
+            voice_default_model: env_non_empty("GENERATIONS_VOICE_DEFAULT_MODEL"),
+            voice_default_voice_id: env_non_empty("GENERATIONS_VOICE_DEFAULT_VOICE_ID")
+                .or_else(|| env_non_empty("GENERATIONS_VOICE_DEFAULT_VOICE")),
         }
     }
+}
+
+fn env_non_empty(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 /// Load a named provider configuration from env var prefix.

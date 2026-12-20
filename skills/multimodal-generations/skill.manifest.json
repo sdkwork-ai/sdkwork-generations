@@ -12,7 +12,7 @@
   "files": [
     {
       "path": "references/audio.md",
-      "sha256": "9e965067744945efd4c36f7bf0b95c8f998844d706ca7d7363044ca17894552b"
+      "sha256": "35fc99deb5f4420b3bf6314d5a93cca247caeca4b7eeea0feba7ba4df0ffb591"
     },
     {
       "path": "references/brand-design.md",
@@ -56,7 +56,7 @@
     },
     {
       "path": "references/request-contract.md",
-      "sha256": "884d3ba4cf37417514c812064d414a3b74465d4ddeb3ba023e84b353e1d616cc"
+      "sha256": "186deb30e712f69b40e7e5b0ef000f954e7cd1baa6cacc68b889a25d271010d7"
     },
     {
       "path": "references/video.md",
@@ -72,7 +72,7 @@
     },
     {
       "path": "scripts/lib/generation-flow.mjs",
-      "sha256": "96dabf229bf29d7515ae503a5ef62936ebb530322f14560dac70b5a018b56686"
+      "sha256": "93042e6c1be472aeb2abc94979d7c1e127a7af66821ea4e39b12d5a6ae649d8d"
     },
     {
       "path": "scripts/manage.mjs",
@@ -84,11 +84,11 @@
     },
     {
       "path": "scripts/run.mjs",
-      "sha256": "536145d3d64359102f9774156b88227dd6123f30a531ad9c8116bf437e011e00"
+      "sha256": "733aee97920c09c810c0b0f95fada57f769923e681dadc766f1c15630b0ba4a8"
     },
     {
       "path": "SKILL.md",
-      "sha256": "d366fbbcb7746ad94f978e2fa6bc8792fe799c131c7819e0279338009e8b27a9"
+      "sha256": "3483a599c46c1107d71d2a294aeaba364b638781ba617939128bf2d1b617e237"
     }
   ]
 }
