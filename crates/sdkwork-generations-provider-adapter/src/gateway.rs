@@ -1752,11 +1752,16 @@ pub mod test_support {
         pub last_openai_video_request: Mutex<Option<OpenAiVideoCreateRequest>>,
         /// One scripted task response for every Vidu video create surface.
         pub vidu_video_task: Mutex<Option<ViduVideoGenerationTask>>,
+        /// One scripted query response for every Vidu video retrieve surface.
+        pub vidu_video_creations: Mutex<Option<ViduTaskCreationsResponse>>,
+        pub last_vidu_video_retrieve_task_id: Mutex<Option<String>>,
         /// Last Vidu video create call: surface name plus serialized body.
         pub last_vidu_video_request: Mutex<Option<(String, serde_json::Value)>>,
         pub volcengine_image_response: Mutex<Option<VolcengineImageGenerationResponse>>,
         pub last_volcengine_image_request: Mutex<Option<VolcengineImageGenerationRequest>>,
         pub volcengine_video_task: Mutex<Option<VolcengineContentGenerationTaskCreateResponse>>,
+        pub volcengine_video_retrieve_task: Mutex<Option<VolcengineContentGenerationTask>>,
+        pub last_volcengine_video_retrieve_task_id: Mutex<Option<String>>,
         pub last_volcengine_video_request: Mutex<Option<serde_json::Value>>,
     }
 
@@ -1821,9 +1826,13 @@ pub mod test_support {
                 last_openai_video_request: Mutex::new(None),
                 vidu_image_creations: Mutex::new(None),
                 last_vidu_image_retrieve_task_id: Mutex::new(None),
+                vidu_video_creations: Mutex::new(None),
+                last_vidu_video_retrieve_task_id: Mutex::new(None),
                 volcengine_image_response: Mutex::new(None),
                 last_volcengine_image_request: Mutex::new(None),
                 volcengine_video_task: Mutex::new(None),
+                volcengine_video_retrieve_task: Mutex::new(None),
+                last_volcengine_video_retrieve_task_id: Mutex::new(None),
                 last_volcengine_video_request: Mutex::new(None),
             }
         }
@@ -2097,6 +2106,21 @@ pub mod test_support {
                 .ok_or_else(|| SdkworkError::HttpStatus {
                     status: 599,
                     body: "no scripted vidu template task response".to_string(),
+                })
+        }
+
+        async fn vidu_retrieve_video_creations(
+            &self,
+            task_id: &str,
+        ) -> Result<ViduTaskCreationsResponse, SdkworkError> {
+            *self.last_vidu_video_retrieve_task_id.lock().unwrap() = Some(task_id.to_string());
+            self.vidu_video_creations
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted vidu video retrieve response".to_string(),
                 })
         }
 
@@ -2412,6 +2436,24 @@ pub mod test_support {
                 .ok_or_else(|| SdkworkError::HttpStatus {
                     status: 599,
                     body: "no scripted volcengine video response".to_string(),
+                })
+        }
+
+        async fn volcengine_retrieve_video_task(
+            &self,
+            task_id: &str,
+        ) -> Result<VolcengineContentGenerationTask, SdkworkError> {
+            *self
+                .last_volcengine_video_retrieve_task_id
+                .lock()
+                .unwrap() = Some(task_id.to_string());
+            self.volcengine_video_retrieve_task
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted volcengine video retrieve response".to_string(),
                 })
         }
     }

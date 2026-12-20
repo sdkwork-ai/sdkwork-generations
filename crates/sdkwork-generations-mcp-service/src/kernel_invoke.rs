@@ -17,19 +17,26 @@ use crate::port::GenerationsMcpPort;
 pub const CAPABILITY_DOCUMENT: &str = "\
 sdkwork-generations MCP capabilities
 
-Image generation: openai (gpt-image-2 generations/edits), nano-banana (gemini), \
-vidu (reference-to-image), kling (image generation), volcengine (doubao seedream).
-Video generation: openai (sora create/extend), kling, vidu (text/image/start-end), \
-volcengine (seedance); digital-human lip-sync (avatar, kling) and motion mimicry \
-(kling/vidu) use the same generation record pipeline.
-Speech synthesis: openai (gpt-4o-mini-tts), transcription and translation via whisper.
-Music generation: suno (text-to-music and lyrics-to-music).
-Sound effects: elevenlabs. Video extension: the same video surfaces accept a source video.
+  Image generation: openai (gpt-image generations/edits), nano-banana/google (gemini), \
+  vidu (reference-to-image), kling (image generation), volcengine/jimeng (doubao seedream), \
+  minimax (image-01). Posters use the image generation actions.
+  Video generation: openai (sora create/extend), google veo, kling, vidu \
+  (text/image/reference/start-end/motion template), volcengine/jimeng (seedance); \
+  digital-human lip-sync (avatar, kling) and motion mimicry (kling/vidu) use the same \
+  generation record pipeline.
+  Speech synthesis: openai, elevenlabs, volcengine/jimeng, minimax; transcription and \
+  translation via the OpenAI-compatible whisper surface.
+  Music generation: suno, mureka, minimax, elevenlabs. Sound effects: elevenlabs.
+  Video extension: the same video surfaces accept a source video.
 
 Vendor dispatch happens through the cloudrouter media gateway (account-pool routed).
-Async vendors expose generation.retrieve tools; a retrieve waits for completion \
-by default (budget clamped to ~2 minutes) and returns the final or in-flight snapshot.
-";
+  Async vendors expose generation.*.retrieve tools: kling image/video, vidu image/video, \
+  openai video, google veo, volcengine/jimeng video, suno music, and mureka music. \
+  A queued/running task is accepted work: poll the same generation id with the matching \
+  retrieve tool; never create a second job because a poll timed out. A retrieve waits \
+  for completion by default (budget clamped to ~2 minutes) and returns the final or \
+  in-flight snapshot. Vendor-terminal failed/canceled statuses include their error detail.
+  ";
 
 /// Invoke a generations tool by its unnamespaced tool name.
 pub fn invoke(

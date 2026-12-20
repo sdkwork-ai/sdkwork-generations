@@ -94,11 +94,29 @@ pub(crate) fn pending_outcome(
 ) -> GenerationDispatchOutcome {
     let mut pending = record.clone();
     pending.status = GenerationStatus::Running;
-    pending.source_job_id = Some(task_id.to_string());
+    let task_id = task_id.trim();
+    if !task_id.is_empty() {
+        pending.source_job_id = Some(task_id.to_string());
+    }
     GenerationDispatchOutcome {
         record: pending,
         results: Vec::new(),
         timeline_events: events,
+        usage: None,
+    }
+}
+
+/// Build a canceled outcome when a vendor reports a terminal cancellation.
+///
+/// The polling loop only stops on a terminal status; leaving a canceled vendor
+/// task as `running` would keep it polling forever.
+pub(crate) fn canceled_outcome(record: &GenerationRecord) -> GenerationDispatchOutcome {
+    let mut canceled = record.clone();
+    canceled.status = GenerationStatus::Canceled;
+    GenerationDispatchOutcome {
+        record: canceled,
+        results: Vec::new(),
+        timeline_events: Vec::new(),
         usage: None,
     }
 }
@@ -135,9 +153,12 @@ pub(crate) fn task_event(record: &GenerationRecord, task_id: &str) -> Generation
 pub(crate) fn status_from_vendor(status: Option<&str>) -> GenerationStatus {
     match status.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("succeeded") | Some("succeed") | Some("completed") | Some("success")
-        | Some("complete") => GenerationStatus::Succeeded,
-        Some("failed") | Some("error") | Some("expired") => GenerationStatus::Failed,
-        Some("queued") | Some("pending") | Some("submitted") => GenerationStatus::Queued,
+        | Some("complete") | Some("done") | Some("finished") => GenerationStatus::Succeeded,
+        Some("failed") | Some("error") | Some("expired") | Some("timeout")
+        | Some("timed_out") | Some("timedout") => GenerationStatus::Failed,
+        Some("canceled") | Some("cancelled") => GenerationStatus::Canceled,
+        Some("queued") | Some("pending") | Some("submitted") | Some("created")
+        | Some("queueing") | Some("preparing") => GenerationStatus::Queued,
         _ => GenerationStatus::Running,
     }
 }
@@ -154,6 +175,18 @@ pub(crate) fn task_error_message(error: &cloudrouter_open_sdk::models::ProviderT
         (Some(code), None) => code.to_string(),
         (None, Some(message)) => message.to_string(),
         (None, None) => "unknown vendor task error".to_string(),
+    }
+}
+
+/// Append a vendor error code to a terminal task diagnostic.
+///
+/// Some vendor query responses carry only an `err_code` (Vidu) instead of a
+/// structured error message. Preserve the code so the timeline names the
+/// upstream rejection rather than a generic "task failed".
+pub(crate) fn vendor_failure_message(base: &str, code: Option<&str>) -> String {
+    match code.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(code) => format!("{base}: {code}"),
+        None => base.to_string(),
     }
 }
 

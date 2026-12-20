@@ -83,7 +83,7 @@ test('all eleven multimodal creation actions select the exact owning operation a
       ['music.generate', { prompt: 'Warm folk', tags: 'acoustic', durationSeconds: 20, isInstrumental: false, lyricsOptimizer: true }, 'generations.music.textToMusic'],
       ['music.generate', { lyrics: 'One line of a supplied song', title: 'Song' }, 'generations.music.lyricsToMusic'],
       ['soundEffect.generate', { prompt: 'A door closing', durationSeconds: 1.5, loop: true, promptInfluence: 0.4 }, 'generations.soundEffects.create'],
-      ['speech.generate', { text: 'Welcome', voice: 'warm', voiceId: 'voice-id', speed: 1.1, responseFormat: 'wav' }, 'generations.voice.speech'],
+      ['speech.generate', { text: 'Welcome', vendor: 'elevenlabs', voice: 'warm', voiceId: 'voice-id', speed: 1.1, responseFormat: 'wav' }, 'generations.voice.speech'],
       ['audio.transcribe', { audioUrl: 'https://example.test/interview.mp3', language: 'en', prompt: 'Names: BirdCoder' }, 'generations.voice.transcription'],
       ['audio.translate', { audioUrl: 'https://example.test/interview.mp3', language: 'en' }, 'generations.voice.translation'],
     ];
@@ -98,6 +98,22 @@ test('all eleven multimodal creation actions select the exact owning operation a
       assert.equal(create.target.operationId, operationId, action);
       assert.deepEqual(requests.map(request => request.target.operationId), [operationId, 'generations.retrieve', 'generations.results.list'], action);
     }
+  });
+});
+
+test('speech.generate forwards the selected speech vendor', () => {
+  withFixture(context => {
+    const response = output(run(context, 'run.mjs', {
+      action: 'speech.generate',
+      text: 'Welcome to SDKWork',
+      vendor: 'minimax',
+      voiceId: 'voice-id',
+    }));
+    assert.equal(response.status, 'ok');
+    const create = captured(context)[0];
+    assert.equal(create.target.operationId, 'generations.voice.speech');
+    assert.equal(create.input.body.parameters.vendor, 'minimax');
+    assert.equal(create.input.body.parameters.voiceId, 'voice-id');
   });
 });
 

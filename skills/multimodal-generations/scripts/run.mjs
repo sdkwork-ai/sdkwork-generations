@@ -24,7 +24,7 @@ const FIELDS = {
   'video.motion': [...BASE, 'prompt', 'referenceImages', 'referenceVideos', 'referenceAssets', 'vendor'],
   'music.generate': [...BASE, 'prompt', 'lyrics', 'audioUrl', 'vendor', 'tags', 'title', 'durationSeconds', 'negativeTags', 'isInstrumental', 'lyricsOptimizer', 'sampleRate', 'audioBitrate', 'audioFormat'],
   'soundEffect.generate': [...BASE, 'prompt', 'vendor', 'durationSeconds', 'responseFormat', 'loop', 'promptInfluence'],
-  'speech.generate': [...BASE, 'model', 'text', 'voice', 'voiceId', 'language', 'responseFormat', 'audioFormat', 'sampleRate', 'audioBitrate', 'emotion', 'speed', 'stability', 'similarity', 'style', 'seed'],
+  'speech.generate': [...BASE, 'model', 'text', 'vendor', 'voice', 'voiceId', 'language', 'responseFormat', 'audioFormat', 'sampleRate', 'audioBitrate', 'emotion', 'speed', 'stability', 'similarity', 'style', 'seed'],
   'audio.transcribe': [...BASE, 'audioUrl', 'language', 'prompt', 'responseFormat'],
   'audio.translate': [...BASE, 'audioUrl', 'language', 'prompt', 'responseFormat'],
 }
@@ -274,6 +274,7 @@ function buildSoundEffect(input) {
 function buildSpeech(input) {
   const body = commonBody(input, requiredText(input, 'text', 'speech.text_required'))
   const parameters = {}
+  set(parameters, 'vendor', optionalText(input, 'vendor'))
   set(parameters, 'voice', optionalText(input, 'voice'))
   set(parameters, 'voiceId', optionalText(input, 'voiceId'))
   set(parameters, 'language', optionalText(input, 'language'))

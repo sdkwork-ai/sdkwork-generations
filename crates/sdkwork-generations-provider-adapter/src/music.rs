@@ -110,8 +110,18 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
     async fn retrieve(
         &self,
         record: &GenerationRecord,
-        _context: &GenerationsRequestContext,
+        context: &GenerationsRequestContext,
     ) -> Result<Option<GenerationDispatchOutcome>, GenerationsError> {
+        // A retrieval is the second half of a user-scoped provider call. Bind
+        // the caller pair exactly like dispatch so the vendor query endpoint is
+        // authenticated without a process-wide service API key.
+        let bound;
+        let provider = if context.caller().is_empty() {
+            self
+        } else {
+            bound = self.bind_caller(context.caller());
+            &bound
+        };
         let Some(task_id) = record
             .source_job_id
             .as_deref()
@@ -122,7 +132,7 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
         let inputs = GenerationCommandInputs::default();
         match record.source_provider.as_deref() {
             Some("suno") => {
-                let task = self
+                let task = provider
                     .gateway
                     .suno_retrieve_music_generation(task_id)
                     .await
@@ -140,7 +150,13 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
                                     .clone()
                                     .map(|url| music_result(record, &url, track.duration))
                             })
-                            .collect();
+                            .collect::<Vec<_>>();
+                        if results.is_empty() {
+                            return Ok(Some(failed_outcome(
+                                record,
+                                "suno music task finished without tracks",
+                            )));
+                        }
                         let usage = usage_from_suno_task("suno", &inputs, &task);
                         Ok(Some(succeeded_outcome(
                             record,
@@ -150,7 +166,12 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
                         )))
                     }
                     GenerationStatus::Failed => {
-                        Ok(Some(failed_outcome(record, "suno music task failed")))
+                        let detail = task
+                            .error
+                            .as_ref()
+                            .map(crate::task_error_message)
+                            .unwrap_or_else(|| "suno music task failed".to_string());
+                        Ok(Some(failed_outcome(record, &detail)))
                     }
                     _ => Ok(Some(record_outcome({
                         let mut running = record.clone();
@@ -160,12 +181,20 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
                 }
             }
             Some("mureka") => {
-                let task = self
+                let task = provider
                     .gateway
                     .mureka_retrieve_music_generation(task_id)
                     .await
                     .map_err(crate::media_sdk_error)?;
                 let status = status_from_vendor(task.status.as_deref());
+                let vendor_error = task.error.as_ref().and_then(|fields| {
+                    let mut pairs: Vec<String> = fields
+                        .iter()
+                        .map(|(key, value)| format!("{key}: {value}"))
+                        .collect();
+                    pairs.sort();
+                    (!pairs.is_empty()).then(|| pairs.join("; "))
+                });
                 match status {
                     GenerationStatus::Succeeded => {
                         let Some(audio_url) = task
@@ -191,7 +220,9 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
                         )))
                     }
                     GenerationStatus::Failed => {
-                        Ok(Some(failed_outcome(record, "mureka music task failed")))
+                        let detail = vendor_error
+                            .unwrap_or_else(|| "mureka music task failed".to_string());
+                        Ok(Some(failed_outcome(record, &detail)))
                     }
                     _ => Ok(Some(record_outcome({
                         let mut running = record.clone();
@@ -1053,5 +1084,112 @@ mod tests {
                 .as_deref(),
             Some("https://cdn.example/track.mp3")
         );
+    }
+
+    #[tokio::test]
+    async fn music_suno_retrieve_keeps_pending_and_surfaces_vendor_failures() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        let adapter = MusicGenerationProviderAdapter::new(gateway.clone(), "suno");
+        let mut record = sample_record("text_to_music");
+        record.source_provider = Some("suno".to_string());
+        record.source_job_id = Some("suno-task-2".to_string());
+        record.status = GenerationStatus::Running;
+
+        *gateway.suno_retrieve_task.lock().unwrap() = Some(SunoMusicGenerationTaskResponse {
+            status: Some("running".to_string()),
+            task_id: Some("suno-task-2".to_string()),
+            ..Default::default()
+        });
+        let pending = adapter
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("suno retrieve produces an outcome");
+        assert_eq!(pending.record.status, GenerationStatus::Running);
+        assert_eq!(pending.record.source_job_id.as_deref(), Some("suno-task-2"));
+
+        *gateway.suno_retrieve_task.lock().unwrap() = Some(SunoMusicGenerationTaskResponse {
+            status: Some("failed".to_string()),
+            task_id: Some("suno-task-2".to_string()),
+            error: Some(cloudrouter_open_sdk::models::ProviderTaskError {
+                code: Some("quota_exhausted".to_string()),
+                message: Some("no credits".to_string()),
+                r#type: None,
+            }),
+            ..Default::default()
+        });
+        let failed = adapter
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("suno retrieve produces an outcome");
+        assert_eq!(failed.record.status, GenerationStatus::Failed);
+        assert!(failed
+            .timeline_events
+            .iter()
+            .filter_map(|event| event.message.as_deref())
+            .any(|message| {
+                message.contains("quota_exhausted") && message.contains("no credits")
+            }));
+
+        *gateway.suno_retrieve_task.lock().unwrap() = Some(SunoMusicGenerationTaskResponse {
+            status: Some("succeeded".to_string()),
+            task_id: Some("suno-task-2".to_string()),
+            ..Default::default()
+        });
+        let empty = adapter
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("suno retrieve produces an outcome");
+        assert_eq!(empty.record.status, GenerationStatus::Failed);
+        assert!(empty.results.is_empty());
+    }
+
+    #[tokio::test]
+    async fn music_mureka_retrieve_surfaces_error_fields_and_canceled_state() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        let adapter = MusicGenerationProviderAdapter::new(gateway.clone(), "suno");
+        let mut record = sample_record("text_to_music");
+        record.source_provider = Some("mureka".to_string());
+        record.source_job_id = Some("mureka-task-1".to_string());
+        record.status = GenerationStatus::Running;
+
+        *gateway.mureka_retrieve_task.lock().unwrap() = Some(
+            cloudrouter_open_sdk::models::MurekaMusicGenerationTask {
+                status: Some("failed".to_string()),
+                error: Some(std::collections::HashMap::from([
+                    ("code".to_string(), "bad_audio".to_string()),
+                    ("message".to_string(), "invalid source".to_string()),
+                ])),
+                ..Default::default()
+            },
+        );
+        let failed = adapter
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("mureka retrieve produces an outcome");
+        assert_eq!(failed.record.status, GenerationStatus::Failed);
+        assert!(failed
+            .timeline_events
+            .iter()
+            .filter_map(|event| event.message.as_deref())
+            .any(|message| {
+                message.contains("bad_audio") && message.contains("invalid source")
+            }));
+
+        *gateway.mureka_retrieve_task.lock().unwrap() = Some(
+            cloudrouter_open_sdk::models::MurekaMusicGenerationTask {
+                status: Some("cancelled".to_string()),
+                ..Default::default()
+            },
+        );
+        let canceled = adapter
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("mureka retrieve produces an outcome");
+        assert_eq!(canceled.record.status, GenerationStatus::Canceled);
     }
 }

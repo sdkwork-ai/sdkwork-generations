@@ -216,6 +216,10 @@ pub struct SynthesizeSpeechInput {
     pub idempotency_key: Option<String>,
     /// Text to synthesize.
     pub text: String,
+    /// Vendor slug (`openai`, `elevenlabs`, `volcengine`, or `minimax`).
+    /// Absent resolves the modality default.
+    #[serde(default)]
+    pub vendor: Option<String>,
     /// Voice identifier when the vendor supports selection.
     #[serde(default)]
     pub voice: Option<String>,

@@ -745,3 +745,128 @@ async fn kling_image_retrieve_reads_the_wrapped_query_envelope() {
     assert_eq!(request.path, "/kling/v1/tasks/kling-image-task-1");
     assert_service_identity(&request);
 }
+
+#[tokio::test]
+async fn caller_dual_tokens_reach_the_vendor_query_endpoint_on_retrieve() {
+    let vendor = start_mock_vendor(
+        r#"{"code":0,"message":"","request_id":"req-3","data":{"task_id":"kling-image-task-9","task_status":"succeed","task_status_msg":"","task_result":{"images":[{"index":0,"url":"https://cdn.example/vendor-kling-image-9.png"}]}}}"#,
+    )
+    .await;
+    let provider = ImageGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let mut record = record(GenerationModality::Image, "text_to_image");
+    record.source_provider = Some("kling".to_string());
+    record.source_job_id = Some("kling-image-task-9".to_string());
+    record.status = GenerationStatus::Running;
+    let caller_context = context().with_caller(
+        sdkwork_utils_rust::caller_identity::CallerCredentials::new(
+            Some("caller-auth-token".to_string()),
+            Some("caller-access-token".to_string()),
+        ),
+    );
+
+    let outcome = provider
+        .retrieve(&record, &caller_context)
+        .await
+        .expect("the mock vendor answered the caller-bound query")
+        .expect("the query produces an outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+
+    let request = vendor.take();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path, "/kling/v1/tasks/kling-image-task-9");
+    let headers = &request.headers;
+    assert!(
+        headers.contains("authorization: bearer caller-auth-token"),
+        "polling must carry the caller's auth token, headers: {headers}"
+    );
+    assert!(
+        headers.contains("access-token: caller-access-token"),
+        "polling must carry the caller's access token, headers: {headers}"
+    );
+    assert!(
+        !headers.contains("x-api-key: mock-vendor-api-key"),
+        "a caller-bound query must not fall back to the service API key: {headers}"
+    );
+    for forbidden in [
+        "x-sdkwork-tenant-id",
+        "x-tenant-id",
+        "x-user-id",
+        "x-platform",
+    ] {
+        assert!(
+            !headers.contains(forbidden),
+            "polling must not project identity headers; {forbidden} appeared: {headers}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn caller_dual_tokens_reach_kling_video_query_on_retrieve() {
+    let vendor = start_mock_vendor(
+        r#"{"task_id":"kling-video-task-9","state":"succeed","videos":[{"url":"https://cdn.example/kling-video-9.mp4"}]}"#,
+    )
+    .await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let mut record = record(GenerationModality::Video, "text_to_video");
+    record.source_provider = Some("kling".to_string());
+    record.source_job_id = Some("kling-video-task-9".to_string());
+    record.status = GenerationStatus::Running;
+    let caller_context = context().with_caller(
+        sdkwork_utils_rust::caller_identity::CallerCredentials::new(
+            Some("caller-auth-token".to_string()),
+            Some("caller-access-token".to_string()),
+        ),
+    );
+
+    let outcome = provider
+        .retrieve(&record, &caller_context)
+        .await
+        .expect("the mock vendor answered the caller-bound video query")
+        .expect("the query produces an outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+
+    let request = vendor.take();
+    assert_eq!(request.method, "GET");
+    assert_eq!(
+        request.path,
+        "/kling/v1/videos/generations/kling-video-task-9"
+    );
+    let headers = &request.headers;
+    assert!(headers.contains("authorization: bearer caller-auth-token"));
+    assert!(headers.contains("access-token: caller-access-token"));
+    assert!(!headers.contains("x-api-key: mock-vendor-api-key"));
+}
+
+#[tokio::test]
+async fn caller_dual_tokens_reach_suno_music_query_on_retrieve() {
+    let vendor = start_mock_vendor(
+        r#"{"status":"succeeded","task_id":"suno-task-9","tracks":[{"audio_url":"https://cdn.example/suno-track-9.mp3","duration":30.0}]}"#,
+    )
+    .await;
+    let provider = MusicGenerationProviderAdapter::new(gateway(&vendor.base_url), "suno");
+    let mut record = record(GenerationModality::Music, "text_to_music");
+    record.source_provider = Some("suno".to_string());
+    record.source_job_id = Some("suno-task-9".to_string());
+    record.status = GenerationStatus::Running;
+    let caller_context = context().with_caller(
+        sdkwork_utils_rust::caller_identity::CallerCredentials::new(
+            Some("caller-auth-token".to_string()),
+            Some("caller-access-token".to_string()),
+        ),
+    );
+
+    let outcome = provider
+        .retrieve(&record, &caller_context)
+        .await
+        .expect("the mock vendor answered the caller-bound music query")
+        .expect("the query produces an outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+
+    let request = vendor.take();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path, "/suno/v1/music/generations/suno-task-9");
+    let headers = &request.headers;
+    assert!(headers.contains("authorization: bearer caller-auth-token"));
+    assert!(headers.contains("access-token: caller-access-token"));
+    assert!(!headers.contains("x-api-key: mock-vendor-api-key"));
+}

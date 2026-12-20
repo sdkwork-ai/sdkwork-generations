@@ -29,8 +29,8 @@ use crate::gateway::{
 use crate::usage::{usage_from_media, usage_from_openai_image_list, MediaUsageKind};
 use crate::vendor::{resolve_vendor, GenerationCommandInputs, VendorSelection};
 use crate::{
-    failed_outcome, pending_outcome, record_outcome, status_from_vendor, succeeded_outcome,
-    task_event, with_resolved_vendor,
+    canceled_outcome, failed_outcome, pending_outcome, record_outcome, status_from_vendor,
+    succeeded_outcome, task_event, vendor_failure_message, with_resolved_vendor,
 };
 
 /// Image generation provider dispatching through the media gateway.
@@ -120,8 +120,19 @@ impl GenerationProvider for ImageGenerationProviderAdapter {
     async fn retrieve(
         &self,
         record: &GenerationRecord,
-        _context: &GenerationsRequestContext,
+        context: &GenerationsRequestContext,
     ) -> Result<Option<GenerationDispatchOutcome>, GenerationsError> {
+        // The refresh path receives the authenticated request context too.
+        // Polling must carry the same caller identity as dispatch: without this
+        // binding a deployment without a service API key polls the open-api
+        // query endpoint unauthenticated and every task looks stuck forever.
+        let bound;
+        let provider = if context.caller().is_empty() {
+            self
+        } else {
+            bound = self.bind_caller(context.caller());
+            &bound
+        };
         let Some(task_id) = record
             .source_job_id
             .as_deref()
@@ -137,7 +148,7 @@ impl GenerationProvider for ImageGenerationProviderAdapter {
             // failed, so no vendor task id is ever persisted for it and the
             // refresh path has nothing to poll.
             "kling" => {
-                let task = self
+                let task = provider
                     .gateway
                     .kling_retrieve_image_generation(task_id)
                     .await
@@ -154,19 +165,52 @@ impl GenerationProvider for ImageGenerationProviderAdapter {
                 )))
             }
             "vidu" => {
-                let task = self
+                let task = provider
                     .gateway
                     .vidu_retrieve_image_creations(task_id)
                     .await
                     .map_err(crate::media_sdk_error)?;
-                let mut results = Vec::new();
-                for creation in task.creations.iter().flatten() {
-                    if let Some(url) = creation.image_url.clone().or_else(|| creation.url.clone()) {
-                        results.push(image_result(record, &url, None));
+                let status = status_from_vendor(task.state.as_deref());
+                let err_code = task
+                    .err_code
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|code| !code.is_empty());
+                match status {
+                    GenerationStatus::Succeeded => {
+                        let mut results = Vec::new();
+                        for creation in task.creations.iter().flatten() {
+                            if let Some(url) = creation
+                                .image_url
+                                .clone()
+                                .or_else(|| creation.url.clone())
+                                .or_else(|| creation.uri.clone())
+                            {
+                                results.push(image_result(record, &url, None));
+                            }
+                        }
+                        if results.is_empty() {
+                            return Ok(Some(failed_outcome(
+                                record,
+                                "vidu image task finished without media",
+                            )));
+                        }
+                        let usage = crate::usage::usage_from_vidu_creations(
+                            &vendor, &inputs, &task,
+                        );
+                        Ok(Some(finish_outcome(record, results, Some(usage))))
                     }
+                    GenerationStatus::Failed => Ok(Some(failed_outcome(
+                        record,
+                        &vendor_failure_message("vidu image task failed", err_code),
+                    ))),
+                    GenerationStatus::Canceled => Ok(Some(canceled_outcome(record))),
+                    _ if err_code.is_some() => Ok(Some(failed_outcome(
+                        record,
+                        &vendor_failure_message("vidu image task failed", err_code),
+                    ))),
+                    _ => Ok(Some(pending_outcome(record, task_id, Vec::new()))),
                 }
-                let usage = crate::usage::usage_from_vidu_creations(&vendor, &inputs, &task);
-                Ok(Some(finish_outcome(record, results, Some(usage))))
             }
             _ => Ok(None),
         }
@@ -629,6 +673,7 @@ mod surfaces {
             GenerationStatus::Failed => Err(GenerationsError::Provider(
                 error.unwrap_or_else(|| format!("vendor task {task_id} failed")),
             )),
+            GenerationStatus::Canceled => Ok(canceled_outcome(record)),
             _ => Ok(pending_outcome(
                 record,
                 task_id,
@@ -849,7 +894,7 @@ fn vendor_from_record(record: &GenerationRecord) -> String {
 mod tests {
     use std::sync::Arc;
 
-    use cloudrouter_open_sdk::models::OpenAiImage;
+    use cloudrouter_open_sdk::models::{OpenAiImage, ViduCreation, ViduTaskCreationsResponse};
     use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
     use sdkwork_intelligence_generations_service::domain::models::{
         CreateGenerationCommandRequest, GenerationModality, GenerationStatus,
@@ -1640,5 +1685,133 @@ mod tests {
                 .as_deref(),
             Some("https://cdn.example/gemini.png")
         );
+    }
+
+    #[tokio::test]
+    async fn vidu_image_retrieve_pends_then_collects_successful_creations() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.vidu_image_creations.lock().unwrap() = Some(ViduTaskCreationsResponse {
+            state: Some("processing".to_string()),
+            task_id: Some("vidu-image-1".to_string()),
+            ..Default::default()
+        });
+        let provider = ImageGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut record = sample_record("text_to_image");
+        record.source_provider = Some("vidu".to_string());
+        record.source_job_id = Some("vidu-image-1".to_string());
+        record.status = GenerationStatus::Running;
+
+        let pending = provider
+            .retrieve(&record, &context())
+            .await
+            .expect("vidu image retrieve succeeds")
+            .expect("vidu image retrieve produces an outcome");
+        assert_eq!(pending.record.status, GenerationStatus::Running);
+        assert!(pending.results.is_empty());
+        assert_eq!(
+            pending.record.source_job_id.as_deref(),
+            Some("vidu-image-1"),
+            "a pending query must keep polling the same task"
+        );
+        assert_eq!(
+            gateway
+                .last_vidu_image_retrieve_task_id
+                .lock()
+                .unwrap()
+                .as_deref(),
+            Some("vidu-image-1")
+        );
+
+        *gateway.vidu_image_creations.lock().unwrap() = Some(ViduTaskCreationsResponse {
+            state: Some("success".to_string()),
+            task_id: Some("vidu-image-1".to_string()),
+            creations: Some(vec![
+                ViduCreation {
+                    image_url: Some("https://cdn.example/vidu-image.png".to_string()),
+                    ..Default::default()
+                },
+                ViduCreation {
+                    uri: Some("https://cdn.example/vidu-image-uri.png".to_string()),
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        });
+        let done = provider
+            .retrieve(&record, &context())
+            .await
+            .expect("vidu image retrieve succeeds")
+            .expect("vidu image retrieve produces an outcome");
+        assert_eq!(done.record.status, GenerationStatus::Succeeded);
+        assert_eq!(done.results.len(), 2);
+        let urls: Vec<&str> = done
+            .results
+            .iter()
+            .filter_map(|result| {
+                result
+                    .resource_snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.url.as_deref())
+            })
+            .collect();
+        assert!(urls.contains(&"https://cdn.example/vidu-image.png"));
+        assert!(urls.contains(&"https://cdn.example/vidu-image-uri.png"));
+    }
+
+    #[tokio::test]
+    async fn vidu_image_retrieve_maps_failed_canceled_and_empty_success() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        let provider = ImageGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut record = sample_record("text_to_image");
+        record.source_provider = Some("vidu".to_string());
+        record.source_job_id = Some("vidu-image-2".to_string());
+        record.status = GenerationStatus::Running;
+
+        *gateway.vidu_image_creations.lock().unwrap() = Some(ViduTaskCreationsResponse {
+            state: Some("failed".to_string()),
+            err_code: Some("invalid_parameter".to_string()),
+            task_id: Some("vidu-image-2".to_string()),
+            ..Default::default()
+        });
+        let failed = provider
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("vidu image retrieve produces an outcome");
+        assert_eq!(failed.record.status, GenerationStatus::Failed);
+        assert!(failed
+            .timeline_events
+            .iter()
+            .filter_map(|event| event.message.as_deref())
+            .any(|message| message.contains("invalid_parameter")));
+
+        *gateway.vidu_image_creations.lock().unwrap() = Some(ViduTaskCreationsResponse {
+            state: Some("cancelled".to_string()),
+            task_id: Some("vidu-image-2".to_string()),
+            ..Default::default()
+        });
+        let canceled = provider
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("vidu image retrieve produces an outcome");
+        assert_eq!(canceled.record.status, GenerationStatus::Canceled);
+
+        *gateway.vidu_image_creations.lock().unwrap() = Some(ViduTaskCreationsResponse {
+            state: Some("success".to_string()),
+            task_id: Some("vidu-image-2".to_string()),
+            ..Default::default()
+        });
+        let empty = provider
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("vidu image retrieve produces an outcome");
+        assert_eq!(
+            empty.record.status,
+            GenerationStatus::Failed,
+            "a terminal success without media must not look like a completed image"
+        );
+        assert!(empty.results.is_empty());
     }
 }

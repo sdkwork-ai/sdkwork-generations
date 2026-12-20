@@ -238,7 +238,8 @@ impl McpProvider for GenerationsMcpProvider {
         )
         .with_description(
             "Supported media generation vendors and dispatch surfaces (openai, \
-             nano-banana, vidu, kling, volcengine, suno).",
+             google/nano-banana, vidu, kling, volcengine/jimeng, minimax, suno, \
+             mureka, elevenlabs). Async vendors require polling the same generation id.",
         )])
     }
 

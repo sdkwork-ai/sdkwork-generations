@@ -508,6 +508,14 @@ pub fn voice_analysis_parameters(
 /// Parameters shared by speech synthesis on both MCP front ends.
 pub fn speech_parameters(input: &SynthesizeSpeechInput) -> serde_json::Value {
     let mut parameters = serde_json::Map::new();
+    if let Some(vendor) = input
+        .vendor
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        parameters.insert("vendor".to_string(), serde_json::json!(vendor));
+    }
     for (field, value) in [
         ("voice", input.voice.as_deref()),
         ("voiceId", input.voice_id.as_deref()),
@@ -960,8 +968,9 @@ mod audio_parameter_tests {
     #[test]
     fn speech_parameters_keep_voice_id_and_response_format() {
         let input: SynthesizeSpeechInput = serde_json::from_value(serde_json::json!({
-            "text": "Welcome to SDKWork",
-            "voice": "alloy",
+        "text": "Welcome to SDKWork",
+        "vendor": "minimax",
+        "voice": "alloy",
             "voiceId": "voice-123",
             "responseFormat": "mp3",
             "speed": 1.1,
@@ -973,6 +982,7 @@ mod audio_parameter_tests {
         }))
         .expect("speech input parses");
         let parameters = speech_parameters(&input);
+        assert_eq!(parameters["vendor"], "minimax");
         assert_eq!(parameters["voice"], "alloy");
         assert_eq!(parameters["voiceId"], "voice-123");
         assert_eq!(parameters["responseFormat"], "mp3");

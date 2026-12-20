@@ -22,7 +22,9 @@ needs a specific format. Return the actual audio URL; do not describe a sound th
 ## Speech
 
 `speech.generate` turns text into speech. Preserve the spoken text, language, names, and punctuation
-unless the user asks for an edit. Use `voice` and `speed` only when supplied or required by the
+unless the user asks for an edit. When the request names a vendor or model (`openai`, `elevenlabs`,
+`volcengine`, or `minimax`), pass it through as `vendor`; do not force every vendor onto the
+OpenAI speech default. Use `voice` and `speed` only when supplied or required by the
 destination. Do not invent a voice id; let the service choose its default when unspecified. Show
 the speakable script before or with audio, review pronunciation, and report the voice/settings so
 the user can adjust them. Expand symbols and numbers into speakable forms, and split unusually

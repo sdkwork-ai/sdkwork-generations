@@ -35,8 +35,8 @@ use crate::vendor::{
     resolve_vendor, validate_video_aspect_ratio, validate_video_duration, GenerationCommandInputs,
 };
 use crate::{
-    failed_outcome, pending_outcome, record_outcome, status_from_vendor, succeeded_outcome,
-    task_event, with_resolved_vendor,
+    canceled_outcome, failed_outcome, pending_outcome, record_outcome, status_from_vendor,
+    succeeded_outcome, task_event, vendor_failure_message, with_resolved_vendor,
 };
 
 /// Video generation provider dispatching through the media gateway.
@@ -167,8 +167,19 @@ impl GenerationProvider for VideoGenerationProviderAdapter {
     async fn retrieve(
         &self,
         record: &GenerationRecord,
-        _context: &GenerationsRequestContext,
+        context: &GenerationsRequestContext,
     ) -> Result<Option<GenerationDispatchOutcome>, GenerationsError> {
+        // Polling is a user-scoped continuation of dispatch and must carry the
+        // same caller credentials. A caller-less handle would fall back to a
+        // service API key that a standalone deployment does not provision, so
+        // every asynchronous vendor would stay stuck on its query endpoint.
+        let bound;
+        let provider = if context.caller().is_empty() {
+            self
+        } else {
+            bound = self.bind_caller(context.caller());
+            &bound
+        };
         let Some(task_id) = record
             .source_job_id
             .as_deref()
@@ -179,7 +190,7 @@ impl GenerationProvider for VideoGenerationProviderAdapter {
         let inputs = GenerationCommandInputs::default();
         match record.source_provider.as_deref().unwrap_or_default() {
             "openai" => {
-                let video = self
+                let video = provider
                     .gateway
                     .openai_retrieve_video(task_id)
                     .await
@@ -187,7 +198,7 @@ impl GenerationProvider for VideoGenerationProviderAdapter {
                 Ok(Some(outcome_from_openai_video(record, &video)))
             }
             "nano-banana" | "veo" | "google" | "gemini" => {
-                let operation = self
+                let operation = provider
                     .gateway
                     .gemini_retrieve_video_operation(task_id)
                     .await
@@ -197,7 +208,7 @@ impl GenerationProvider for VideoGenerationProviderAdapter {
                 )))
             }
             "kling" => {
-                let task = self
+                let task = provider
                     .gateway
                     .kling_retrieve_video_generation(task_id)
                     .await
@@ -213,23 +224,40 @@ impl GenerationProvider for VideoGenerationProviderAdapter {
                 )))
             }
             "vidu" => {
-                let task = self
+                let task = provider
                     .gateway
                     .vidu_retrieve_video_creations(task_id)
                     .await
                     .map_err(crate::media_sdk_error)?;
                 let results = vidu_results(record, &task);
                 let usage = usage_from_vidu_creations("vidu", &inputs, &task);
+                let err_code = task
+                    .err_code
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|code| !code.is_empty());
                 Ok(Some(match status_from_vendor(task.state.as_deref()) {
                     GenerationStatus::Succeeded => {
-                        succeeded_outcome(record, results, Some(usage), Vec::new())
+                        if results.is_empty() {
+                            failed_outcome(record, "vidu video task finished without media")
+                        } else {
+                            succeeded_outcome(record, results, Some(usage), Vec::new())
+                        }
                     }
-                    GenerationStatus::Failed => failed_outcome(record, "vidu video task failed"),
+                    GenerationStatus::Failed => failed_outcome(
+                        record,
+                        &vendor_failure_message("vidu video task failed", err_code),
+                    ),
+                    GenerationStatus::Canceled => canceled_outcome(record),
+                    _ if err_code.is_some() => failed_outcome(
+                        record,
+                        &vendor_failure_message("vidu video task failed", err_code),
+                    ),
                     _ => pending_outcome(record, task_id, Vec::new()),
                 }))
             }
             "volcengine" | "jimeng" => {
-                let task = self
+                let task = provider
                     .gateway
                     .volcengine_retrieve_video_task(task_id)
                     .await
@@ -1012,17 +1040,17 @@ fn outcome_from_openai_video(
                 .clone()
                 .or_else(|| video.url.clone())
                 .unwrap_or_default();
-            let results = if url.is_empty() {
-                Vec::new()
-            } else {
-                vec![video_result(record, &url)]
-            };
+            if url.is_empty() {
+                return failed_outcome(record, "openai video completed without a media URL");
+            }
+            let results = vec![video_result(record, &url)];
             let mut usage = GenerationUsage::new("openai");
             usage.model = video.model.clone();
             usage.video_seconds = video.seconds.unwrap_or_default() as f64;
             succeeded_outcome(record, results, Some(usage), Vec::new())
         }
         GenerationStatus::Failed => failed_outcome(record, "openai video generation failed"),
+        GenerationStatus::Canceled => canceled_outcome(record),
         _ => {
             let mut running = record.clone();
             running.status = status;
@@ -1047,7 +1075,13 @@ fn outcome_from_media_task(
                 .iter()
                 .filter_map(|entry| entry.url.clone().or_else(|| entry.uri.clone()))
                 .map(|url| video_result(record, &url))
-                .collect();
+                .collect::<Vec<_>>();
+            if results.is_empty() {
+                return failed_outcome(
+                    record,
+                    &format!("{vendor} video task finished without media"),
+                );
+            }
             let mut usage = usage_from_media(
                 vendor,
                 &GenerationCommandInputs::default(),
@@ -1068,6 +1102,7 @@ fn outcome_from_media_task(
             record,
             &error.unwrap_or_else(|| format!("{vendor} video task failed")),
         ),
+        GenerationStatus::Canceled => canceled_outcome(record),
         _ => pending_outcome(record, task_id.unwrap_or_default(), Vec::new()),
     }
 }
@@ -1092,13 +1127,19 @@ fn finish_media_task_dispatch(
                 .iter()
                 .filter_map(|entry| entry.url.clone().or_else(|| entry.uri.clone()))
                 .map(|url| video_result(record, &url))
-                .collect();
+                .collect::<Vec<_>>();
+            if results.is_empty() {
+                return Err(GenerationsError::Provider(format!(
+                    "{vendor} task succeeded without media"
+                )));
+            }
             let usage = usage_from_media(vendor, inputs, &media, MediaUsageKind::Video);
             Ok(succeeded_outcome(record, results, Some(usage), Vec::new()))
         }
         GenerationStatus::Failed => Err(GenerationsError::Provider(
             error.unwrap_or_else(|| format!("vendor task {task_id} failed")),
         )),
+        GenerationStatus::Canceled => Ok(canceled_outcome(record)),
         _ => Ok(pending_outcome(
             record,
             task_id,
@@ -1114,7 +1155,13 @@ fn vidu_results(
     task.creations
         .iter()
         .flatten()
-        .filter_map(|creation| creation.video_url.clone().or_else(|| creation.url.clone()))
+        .filter_map(|creation| {
+            creation
+                .video_url
+                .clone()
+                .or_else(|| creation.url.clone())
+                .or_else(|| creation.uri.clone())
+        })
         .map(|url| video_result(record, &url))
         .collect()
 }
@@ -1122,9 +1169,9 @@ fn vidu_results(
 fn status_from_openai_video_status(status: &str) -> GenerationStatus {
     match status.trim().to_ascii_lowercase().as_str() {
         "completed" | "succeeded" => GenerationStatus::Succeeded,
-        "failed" => GenerationStatus::Failed,
-        "queued" | "pending" => GenerationStatus::Queued,
-        _ => GenerationStatus::Running,
+        "failed" | "error" => GenerationStatus::Failed,
+        "canceled" | "cancelled" => GenerationStatus::Canceled,
+        _ => status_from_vendor(Some(status)),
     }
 }
 
@@ -1200,7 +1247,7 @@ mod video_lifecycle_tests {
 
     use cloudrouter_open_sdk::models::{
         KlingVideoGenerationTask, OpenAiVideo, ProviderGeneratedMedia, ViduTemplateTask,
-        VolcengineContentGenerationTaskCreateResponse,
+        ViduCreation, ViduTaskCreationsResponse, VolcengineContentGenerationTaskCreateResponse,
     };
     use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
     use sdkwork_intelligence_generations_service::domain::models::{
@@ -2685,6 +2732,215 @@ mod video_lifecycle_tests {
                 "https://cdn.example/end.png"
             ])
         );
+    }
+
+    #[tokio::test]
+    async fn vidu_video_retrieve_pends_then_collects_successful_creations() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.vidu_video_creations.lock().unwrap() = Some(ViduTaskCreationsResponse {
+            state: Some("processing".to_string()),
+            task_id: Some("vidu-video-1".to_string()),
+            ..Default::default()
+        });
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut record = sample_record("text_to_video");
+        record.source_provider = Some("vidu".to_string());
+        record.source_job_id = Some("vidu-video-1".to_string());
+        record.status = GenerationStatus::Running;
+
+        let pending = provider
+            .retrieve(&record, &context())
+            .await
+            .expect("vidu video retrieve succeeds")
+            .expect("vidu video retrieve produces an outcome");
+        assert_eq!(pending.record.status, GenerationStatus::Running);
+        assert!(pending.results.is_empty());
+        assert_eq!(
+            pending.record.source_job_id.as_deref(),
+            Some("vidu-video-1")
+        );
+        assert_eq!(
+            gateway
+                .last_vidu_video_retrieve_task_id
+                .lock()
+                .unwrap()
+                .as_deref(),
+            Some("vidu-video-1")
+        );
+
+        *gateway.vidu_video_creations.lock().unwrap() = Some(ViduTaskCreationsResponse {
+            state: Some("success".to_string()),
+            task_id: Some("vidu-video-1".to_string()),
+            creations: Some(vec![ViduCreation {
+                video_url: Some("https://cdn.example/vidu-video.mp4".to_string()),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        });
+        let done = provider
+            .retrieve(&record, &context())
+            .await
+            .expect("vidu video retrieve succeeds")
+            .expect("vidu video retrieve produces an outcome");
+        assert_eq!(done.record.status, GenerationStatus::Succeeded);
+        assert_eq!(done.results.len(), 1);
+        assert_eq!(
+            done.results[0]
+                .resource_snapshot
+                .as_ref()
+                .unwrap()
+                .url
+                .as_deref(),
+            Some("https://cdn.example/vidu-video.mp4")
+        );
+    }
+
+    #[tokio::test]
+    async fn vidu_video_retrieve_maps_failed_canceled_and_empty_states() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut record = sample_record("text_to_video");
+        record.source_provider = Some("vidu".to_string());
+        record.source_job_id = Some("vidu-video-2".to_string());
+        record.status = GenerationStatus::Running;
+
+        *gateway.vidu_video_creations.lock().unwrap() = Some(ViduTaskCreationsResponse {
+            state: Some("failed".to_string()),
+            err_code: Some("content_blocked".to_string()),
+            task_id: Some("vidu-video-2".to_string()),
+            ..Default::default()
+        });
+        let failed = provider
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("vidu video retrieve produces an outcome");
+        assert_eq!(failed.record.status, GenerationStatus::Failed);
+        assert!(failed
+            .timeline_events
+            .iter()
+            .filter_map(|event| event.message.as_deref())
+            .any(|message| message.contains("content_blocked")));
+
+        *gateway.vidu_video_creations.lock().unwrap() = Some(ViduTaskCreationsResponse {
+            state: Some("canceled".to_string()),
+            task_id: Some("vidu-video-2".to_string()),
+            ..Default::default()
+        });
+        let canceled = provider
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("vidu video retrieve produces an outcome");
+        assert_eq!(canceled.record.status, GenerationStatus::Canceled);
+
+        *gateway.vidu_video_creations.lock().unwrap() = Some(ViduTaskCreationsResponse {
+            state: Some("success".to_string()),
+            task_id: Some("vidu-video-2".to_string()),
+            ..Default::default()
+        });
+        let empty = provider
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("vidu video retrieve produces an outcome");
+        assert_eq!(empty.record.status, GenerationStatus::Failed);
+        assert!(empty.results.is_empty());
+    }
+
+    #[tokio::test]
+    async fn volcengine_video_retrieve_maps_query_states_and_preserves_task_id() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut record = sample_record("text_to_video");
+        record.source_provider = Some("volcengine".to_string());
+        record.source_job_id = Some("volc-video-1".to_string());
+        record.status = GenerationStatus::Running;
+
+        *gateway.volcengine_video_retrieve_task.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": "volc-video-1",
+                "status": "running"
+            }))
+            .unwrap(),
+        );
+        let pending_outcome = provider
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("volcengine video retrieve produces an outcome");
+        assert_eq!(pending_outcome.record.status, GenerationStatus::Running);
+        assert_eq!(
+            pending_outcome.record.source_job_id.as_deref(),
+            Some("volc-video-1")
+        );
+        assert_eq!(
+            gateway
+                .last_volcengine_video_retrieve_task_id
+                .lock()
+                .unwrap()
+                .as_deref(),
+            Some("volc-video-1")
+        );
+
+        *gateway.volcengine_video_retrieve_task.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": "volc-video-1",
+                "status": "succeeded",
+                "content": { "video_url": "https://cdn.example/volc-video.mp4" }
+            }))
+            .unwrap(),
+        );
+        let done = provider
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("volcengine video retrieve produces an outcome");
+        assert_eq!(done.record.status, GenerationStatus::Succeeded);
+        assert_eq!(done.results.len(), 1);
+        assert_eq!(
+            done.results[0]
+                .resource_snapshot
+                .as_ref()
+                .unwrap()
+                .url
+                .as_deref(),
+            Some("https://cdn.example/volc-video.mp4")
+        );
+
+        *gateway.volcengine_video_retrieve_task.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": "volc-video-1",
+                "status": "failed",
+                "error": { "code": "InvalidParameter", "message": "bad seed" }
+            }))
+            .unwrap(),
+        );
+        let failed = provider
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("volcengine video retrieve produces an outcome");
+        assert_eq!(failed.record.status, GenerationStatus::Failed);
+        assert!(failed
+            .timeline_events
+            .iter()
+            .filter_map(|event| event.message.as_deref())
+            .any(|message| message.contains("InvalidParameter") && message.contains("bad seed")));
+
+        *gateway.volcengine_video_retrieve_task.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": "volc-video-1",
+                "status": "cancelled"
+            }))
+            .unwrap(),
+        );
+        let canceled = provider
+            .retrieve(&record, &context())
+            .await
+            .unwrap()
+            .expect("volcengine video retrieve produces an outcome");
+        assert_eq!(canceled.record.status, GenerationStatus::Canceled);
     }
 }
 
