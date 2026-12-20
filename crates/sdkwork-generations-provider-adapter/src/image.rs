@@ -1058,6 +1058,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unsupported_image_controls_fail_closed_before_dispatch() {
+        for vendor in ["google", "vidu", "kling", "jimeng"] {
+            let gateway = Arc::new(ScriptedGateway::default());
+            let provider = ImageGenerationProviderAdapter::new(gateway, "openai");
+            let mut parameters = reference_parameters(serde_json::json!([]));
+            parameters["vendor"] = serde_json::json!(vendor);
+            parameters["style"] = serde_json::json!("vivid");
+            let error = provider
+                .dispatch(
+                    &sample_record("text_to_image"),
+                    &command("catalog/image", Some(parameters)),
+                    &context(),
+                )
+                .await
+                .expect_err("style is only supported by OpenAI image generation");
+            assert!(
+                error.to_string().contains("does not support style"),
+                "{vendor} must reject style instead of dropping it: {error}"
+            );
+        }
+
+        for vendor in ["openai", "google", "vidu", "kling"] {
+            let gateway = Arc::new(ScriptedGateway::default());
+            let provider = ImageGenerationProviderAdapter::new(gateway, "openai");
+            let mut parameters = reference_parameters(serde_json::json!([]));
+            parameters["vendor"] = serde_json::json!(vendor);
+            parameters["watermark"] = serde_json::json!(true);
+            let error = provider
+                .dispatch(
+                    &sample_record("text_to_image"),
+                    &command("catalog/image", Some(parameters)),
+                    &context(),
+                )
+                .await
+                .expect_err("watermark is only supported by Volcengine/Jimeng image generation");
+            assert!(
+                error.to_string().contains("does not support watermark"),
+                "{vendor} must reject watermark instead of dropping it: {error}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn kling_retrieve_collects_succeeded_images() {
         let gateway = Arc::new(ScriptedGateway::default());
         *gateway.kling_image_retrieve_task.lock().unwrap() =

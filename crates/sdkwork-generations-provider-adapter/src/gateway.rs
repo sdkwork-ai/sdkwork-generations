@@ -1616,6 +1616,10 @@ pub mod test_support {
         pub last_volcengine_speech_request: Mutex<Option<OpenAiSpeechCreateRequest>>,
         pub openai_speech: Mutex<Option<Vec<u8>>>,
         pub last_openai_speech_request: Mutex<Option<OpenAiSpeechCreateRequest>>,
+        pub openai_transcription: Mutex<Option<OpenAiAudioTranscription>>,
+        pub last_openai_transcription_request: Mutex<Option<OpenAiAudioTranscriptionRequest>>,
+        pub openai_translation: Mutex<Option<OpenAiAudioTranslation>>,
+        pub last_openai_translation_request: Mutex<Option<OpenAiAudioTranslationRequest>>,
         pub minimax_music_generation: Mutex<Option<MiniMaxMusicGenerationResponse>>,
         pub last_minimax_music_request: Mutex<Option<MiniMaxMusicGenerationRequest>>,
         pub suno_create_task: Mutex<Option<SunoMusicGenerationResponse>>,
@@ -1637,6 +1641,7 @@ pub mod test_support {
         pub kling_video_retrieve_task: Mutex<Option<KlingVideoGenerationTask>>,
         pub openai_video_create: Mutex<Option<OpenAiVideo>>,
         pub openai_video_retrieve: Mutex<Option<OpenAiVideo>>,
+        pub last_openai_video_extend_request: Mutex<Option<OpenAiVideoExtendRequest>>,
         pub openai_image_edit_list: Mutex<Option<OpenAiImageList>>,
         pub last_openai_image_edit_request: Mutex<Option<OpenAiImageEditRequest>>,
         pub kling_image_create_task: Mutex<Option<ProviderImageGenerationTask>>,
@@ -1672,6 +1677,10 @@ pub mod test_support {
                 last_volcengine_speech_request: Mutex::new(None),
                 openai_speech: Mutex::new(None),
                 last_openai_speech_request: Mutex::new(None),
+                openai_transcription: Mutex::new(None),
+                last_openai_transcription_request: Mutex::new(None),
+                openai_translation: Mutex::new(None),
+                last_openai_translation_request: Mutex::new(None),
                 minimax_music_generation: Mutex::new(None),
                 last_minimax_music_request: Mutex::new(None),
                 suno_create_task: Mutex::new(None),
@@ -1693,6 +1702,7 @@ pub mod test_support {
                 kling_video_retrieve_task: Mutex::new(None),
                 openai_video_create: Mutex::new(None),
                 openai_video_retrieve: Mutex::new(None),
+                last_openai_video_extend_request: Mutex::new(None),
                 openai_image_edit_list: Mutex::new(None),
                 last_openai_image_edit_request: Mutex::new(None),
                 kling_image_create_task: Mutex::new(None),
@@ -1802,6 +1812,36 @@ pub mod test_support {
                 .ok_or_else(|| SdkworkError::HttpStatus {
                     status: 599,
                     body: "no scripted openai speech response".to_string(),
+                })
+        }
+
+        async fn openai_create_transcription(
+            &self,
+            body: &OpenAiAudioTranscriptionRequest,
+        ) -> Result<OpenAiAudioTranscription, SdkworkError> {
+            *self.last_openai_transcription_request.lock().unwrap() = Some(body.clone());
+            self.openai_transcription
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted openai transcription response".to_string(),
+                })
+        }
+
+        async fn openai_create_translation(
+            &self,
+            body: &OpenAiAudioTranslationRequest,
+        ) -> Result<OpenAiAudioTranslation, SdkworkError> {
+            *self.last_openai_translation_request.lock().unwrap() = Some(body.clone());
+            self.openai_translation
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted openai translation response".to_string(),
                 })
         }
 
@@ -1985,6 +2025,21 @@ pub mod test_support {
                 .ok_or_else(|| SdkworkError::HttpStatus {
                     status: 599,
                     body: "no scripted openai video create response".to_string(),
+                })
+        }
+
+        async fn openai_create_video_extension(
+            &self,
+            body: &OpenAiVideoExtendRequest,
+        ) -> Result<OpenAiVideo, SdkworkError> {
+            *self.last_openai_video_extend_request.lock().unwrap() = Some(body.clone());
+            self.openai_video_create
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted openai video extend response".to_string(),
                 })
         }
 

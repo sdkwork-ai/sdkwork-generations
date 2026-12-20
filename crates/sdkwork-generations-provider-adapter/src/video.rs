@@ -2027,6 +2027,145 @@ mod video_lifecycle_tests {
     }
 
     #[tokio::test]
+    async fn openai_video_extend_forwards_the_source_video_and_seconds() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.openai_video_create.lock().unwrap() = Some(OpenAiVideo {
+            id: "video-extend-1".to_string(),
+            status: "queued".to_string(),
+            ..Default::default()
+        });
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut command = command("openai/sora-2");
+        let prompt = command.prompt.clone();
+        command.parameters = Some(serde_json::json!({
+            "vendor": "openai",
+            "referenceVideos": [{ "url": "https://cdn.example/source.mp4" }],
+            "generationConfig": { "durationSeconds": 8 }
+        }));
+        provider
+            .dispatch(&sample_record("video_extend"), &command, &context())
+            .await
+            .expect("OpenAI video extension dispatch succeeds");
+
+        let request = gateway
+            .last_openai_video_extend_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("OpenAI video extension request captured");
+        assert_eq!(request.video, "https://cdn.example/source.mp4");
+        assert_eq!(request.seconds, "8");
+        assert_eq!(request.prompt, prompt);
+    }
+
+    #[tokio::test]
+    async fn vidu_text_to_video_forwards_supported_controls() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        let mut task = cloudrouter_open_sdk::models::ViduVideoGenerationTask::default();
+        task.task_id = Some("vidu-text-task".to_string());
+        *gateway.vidu_video_task.lock().unwrap() = Some(task);
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut command = command("vidu/viduq3-pro");
+        command.parameters = Some(serde_json::json!({
+            "vendor": "vidu",
+            "seed": 7,
+            "audio": true,
+            "watermark": true,
+            "generationConfig": {
+                "durationSeconds": 8,
+                "aspectRatio": "16:9",
+                "resolution": "1080p"
+            }
+        }));
+        provider
+            .dispatch(&sample_record("text_to_video"), &command, &context())
+            .await
+            .expect("Vidu text-to-video dispatch succeeds");
+
+        let (surface, request) = gateway
+            .last_vidu_video_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("Vidu text-to-video request captured");
+        assert_eq!(surface, "text2video");
+        assert_eq!(request["model"], "viduq3-pro");
+        assert_eq!(request["duration"], 8);
+        assert_eq!(request["aspect_ratio"], "16:9");
+        assert_eq!(request["resolution"], "1080p");
+        assert_eq!(request["seed"], 7);
+        assert_eq!(request["audio"], true);
+        assert_eq!(request["watermark"], true);
+    }
+
+    #[tokio::test]
+    async fn vidu_image_to_video_forwards_images_and_render_controls() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        let mut task = cloudrouter_open_sdk::models::ViduVideoGenerationTask::default();
+        task.task_id = Some("vidu-image-task".to_string());
+        *gateway.vidu_video_task.lock().unwrap() = Some(task);
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut command = command("vidu/viduq3-pro");
+        command.parameters = Some(serde_json::json!({
+            "vendor": "vidu",
+            "generationMode": "image_to_video",
+            "referenceImages": [{ "url": "https://cdn.example/start.png" }],
+            "seed": 9,
+            "audio": false,
+            "watermark": true,
+            "generationConfig": {
+                "durationSeconds": 6,
+                "resolution": "720p"
+            }
+        }));
+        provider
+            .dispatch(&sample_record("image_to_video"), &command, &context())
+            .await
+            .expect("Vidu image-to-video dispatch succeeds");
+
+        let (surface, request) = gateway
+            .last_vidu_video_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("Vidu image-to-video request captured");
+        assert_eq!(surface, "img2video");
+        assert_eq!(
+            request["images"],
+            serde_json::json!(["https://cdn.example/start.png"])
+        );
+        assert_eq!(request["duration"], 6);
+        assert_eq!(request["resolution"], "720p");
+        assert_eq!(request["seed"], 9);
+        assert_eq!(request["audio"], false);
+        assert_eq!(request["watermark"], true);
+    }
+
+    #[tokio::test]
+    async fn video_watermark_is_rejected_by_vendors_without_the_control() {
+        for (vendor, model) in [
+            ("openai", "openai/sora-2"),
+            ("kuaishou", "kuaishou/kling-v3"),
+        ] {
+            let gateway = Arc::new(ScriptedGateway::default());
+            let provider = VideoGenerationProviderAdapter::new(gateway, "openai");
+            let mut command = command(model);
+            command.parameters = Some(serde_json::json!({
+                "vendor": vendor,
+                "watermark": true
+            }));
+            let error = provider
+                .dispatch(&sample_record("text_to_video"), &command, &context())
+                .await
+                .expect_err("vendor without watermark must reject it");
+            assert!(
+                error.to_string().contains("does not support watermark"),
+                "{vendor} must fail closed instead of dropping watermark: {error}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn role_tagged_reference_assets_reach_the_seedance_frame_roles() {
         // End-to-end through the adapter: the composer's role-tagged
         // `referenceAssets` (not a flat image list) must produce the vendor's

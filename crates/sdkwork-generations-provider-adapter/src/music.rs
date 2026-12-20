@@ -611,6 +611,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn music_rejects_controls_that_the_vendor_cannot_forward() {
+        for (vendor, parameters, expected) in [
+            (
+                "suno",
+                serde_json::json!({"audioUrl": "https://cdn.example/reference.wav"}),
+                "does not support reference audio",
+            ),
+            (
+                "minimax",
+                serde_json::json!({"tags": "synth,dance"}),
+                "does not support tags",
+            ),
+        ] {
+            let gateway = Arc::new(ScriptedGateway::default());
+            let command = music_command(vendor, "music-model", parameters);
+            let adapter = MusicGenerationProviderAdapter::new(gateway, "suno");
+            let error = adapter
+                .dispatch(&sample_record("text_to_music"), &command, &context())
+                .await
+                .expect_err("vendor-specific controls must not be silently dropped");
+            assert!(
+                error.to_string().contains(expected),
+                "{vendor} must reject the unsupported control: {error}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn music_rejects_unknown_vendor() {
         let gateway = Arc::new(ScriptedGateway::default());
         let adapter = MusicGenerationProviderAdapter::new(gateway, "suno");

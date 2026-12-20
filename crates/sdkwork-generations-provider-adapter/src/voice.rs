@@ -651,6 +651,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn speech_rejects_voice_controls_that_the_vendor_cannot_forward() {
+        for vendor in ["openai", "volcengine"] {
+            let gateway = Arc::new(ScriptedGateway::default());
+            let command = speech_command(
+                vendor,
+                "tts-model",
+                serde_json::json!({
+                    "voice": "alloy",
+                    "stability": 0.4,
+                    "seed": 42
+                }),
+            );
+            let adapter = VoiceGenerationProviderAdapter::new(gateway, "openai");
+            let error = adapter
+                .dispatch(&sample_record(), &command, &context())
+                .await
+                .expect_err("ElevenLabs-only voice controls must be rejected");
+            assert!(
+                error.to_string().contains("does not support"),
+                "{vendor} must fail closed instead of dropping voice controls: {error}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn speech_volcengine_uses_ark_surface_and_wav_mime() {
         let gateway = Arc::new(ScriptedGateway::default());
         *gateway.volcengine_speech.lock().unwrap() = Some(vec![1u8, 2, 3, 4]);
@@ -685,6 +710,110 @@ mod tests {
         assert_eq!(request.input, "hello world");
         assert_eq!(request.voice, "zh_female_cancan_mars");
         assert_eq!(request.response_format.as_deref(), Some("wav"));
+    }
+
+    #[tokio::test]
+    async fn audio_transcription_forwards_audio_context_and_language() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.openai_transcription.lock().unwrap() =
+            Some(cloudrouter_open_sdk::models::OpenAiAudioTranscription {
+                text: "hello transcript".to_string(),
+                duration: Some(12.5),
+                language: Some("en".to_string()),
+                ..Default::default()
+            });
+        let provider = VoiceGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut record = sample_record();
+        record.operation_type = "transcription".to_string();
+        let command = speech_command(
+            "openai",
+            "whisper-1",
+            serde_json::json!({
+                "audioUrl": "https://cdn.example/clip.mp3",
+                "language": "en",
+                "responseFormat": "json"
+            }),
+        );
+        let outcome = provider
+            .dispatch(&record, &command, &context())
+            .await
+            .expect("transcription dispatch succeeds");
+        assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+        assert_eq!(
+            outcome.results[0].preview_text.as_deref(),
+            Some("hello transcript")
+        );
+        let usage = outcome.usage.as_ref().unwrap();
+        assert_eq!(usage.audio_seconds, 12.5);
+        assert_eq!(usage.model.as_deref(), Some("whisper-1"));
+
+        let request = gateway
+            .last_openai_transcription_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("transcription request captured");
+        assert_eq!(
+            request
+                .file
+                .additional_properties
+                .get("file")
+                .and_then(serde_json::Value::as_str),
+            Some("https://cdn.example/clip.mp3")
+        );
+        assert_eq!(request.language.as_deref(), Some("en"));
+        assert_eq!(request.prompt.as_deref(), Some("hello world"));
+        assert_eq!(request.response_format.as_deref(), Some("json"));
+    }
+
+    #[tokio::test]
+    async fn audio_translation_forwards_audio_context_and_parses_text() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.openai_translation.lock().unwrap() =
+            Some(cloudrouter_open_sdk::models::OpenAiAudioTranslation {
+                text: "bonjour le monde".to_string(),
+                duration: Some(7.5),
+                ..Default::default()
+            });
+        let provider = VoiceGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut record = sample_record();
+        record.operation_type = "translation".to_string();
+        let command = speech_command(
+            "openai",
+            "whisper-1",
+            serde_json::json!({
+                "audioUrl": "https://cdn.example/clip.mp3",
+                "language": "fr",
+                "responseFormat": "text"
+            }),
+        );
+        let outcome = provider
+            .dispatch(&record, &command, &context())
+            .await
+            .expect("translation dispatch succeeds");
+        assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+        assert_eq!(
+            outcome.results[0].preview_text.as_deref(),
+            Some("bonjour le monde")
+        );
+        assert_eq!(outcome.usage.as_ref().unwrap().audio_seconds, 7.5);
+
+        let request = gateway
+            .last_openai_translation_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("translation request captured");
+        assert_eq!(
+            request
+                .file
+                .additional_properties
+                .get("file")
+                .and_then(serde_json::Value::as_str),
+            Some("https://cdn.example/clip.mp3")
+        );
+        assert_eq!(request.prompt.as_deref(), Some("hello world"));
+        assert_eq!(request.response_format.as_deref(), Some("text"));
     }
 
     #[tokio::test]
