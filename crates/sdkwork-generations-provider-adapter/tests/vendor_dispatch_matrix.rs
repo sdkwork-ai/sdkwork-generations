@@ -89,7 +89,7 @@ const REJECTION_CASES: &[RejectionCase] = &[
     },
     RejectionCase {
         label: "music",
-        unwired_vendors: &["openai", "elevenlabs", "kling", "vidu", "volcengine"],
+        unwired_vendors: &["openai", "kling", "vidu", "volcengine"],
     },
     RejectionCase {
         label: "voice/speech",
@@ -104,7 +104,11 @@ const REJECTION_CASES: &[RejectionCase] = &[
 fn probe(
     label: &'static str,
     vendor: &str,
-) -> (Box<dyn GenerationProvider>, GenerationRecord, CreateGenerationCommandRequest) {
+) -> (
+    Box<dyn GenerationProvider>,
+    GenerationRecord,
+    CreateGenerationCommandRequest,
+) {
     let gateway = Arc::new(ScriptedGateway::default());
     match label {
         "image" => (
@@ -129,7 +133,8 @@ fn probe(
         ),
         "sfx" => (
             Box::new(SoundEffectGenerationProviderAdapter::new(
-                gateway, "elevenlabs",
+                gateway,
+                "elevenlabs",
             )),
             record(GenerationModality::Sfx, "sound_effects"),
             command(vendor, "catalog-model"),
@@ -208,14 +213,18 @@ fn every_adapter_declares_the_operations_it_dispatches() {
             vec!["speech", "transcription", "translation"],
         ),
         (
-            Box::new(SoundEffectGenerationProviderAdapter::new(gateway(), "elevenlabs")),
+            Box::new(SoundEffectGenerationProviderAdapter::new(
+                gateway(),
+                "elevenlabs",
+            )),
             vec!["sound_effects"],
         ),
     ];
     for (provider, expected) in cases {
         let declared = provider.operation_types();
         assert_eq!(
-            declared, expected,
+            declared,
+            expected,
             "{} must declare exactly the operations it can dispatch",
             provider.modality()
         );

@@ -137,7 +137,7 @@ Target: `generations.music.lyricsToMusic` when `lyrics` is present, otherwise
 |---|---|
 | `prompt` | `body.prompt` (empty string when only lyrics are supplied) |
 | `lyrics` | `body.parameters.lyrics` |
-| `audioUrl` | `body.parameters.audioUrl` (reference audio for MiniMax music-cover; Suno rejects it) |
+| `audioUrl` | `body.parameters.audioUrl` (reference audio for MiniMax music-cover or Mureka; Suno and ElevenLabs reject it) |
 | `vendor` | `body.parameters.vendor` |
 | `tags` | `body.parameters.tags` |
 | `title` | `body.parameters.title` |
@@ -147,7 +147,7 @@ Target: `generations.music.lyricsToMusic` when `lyrics` is present, otherwise
 | `lyricsOptimizer` | Boolean -> `body.parameters.lyricsOptimizer` |
 | `sampleRate` | Positive integer -> `body.parameters.sampleRate` |
 | `audioBitrate` | Positive integer -> `body.parameters.audioBitrate` |
-| `audioFormat` | `body.parameters.audioFormat` (vendor encoding such as `mp3`) |
+| `audioFormat` | `body.parameters.audioFormat` (vendor encoding such as `mp3`; MiniMax and ElevenLabs map it to their output format) |
 
 ### `soundEffect.generate`
 

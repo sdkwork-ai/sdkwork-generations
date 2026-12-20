@@ -9,20 +9,21 @@
 
 use async_trait::async_trait;
 use cloudrouter_open_sdk::models::{
-    ElevenLabsSoundGenerationRequest, ElevenLabsSoundGenerationResponse,
-    ElevenLabsTextToSpeechRequest, ElevenLabsTextToSpeechResponse, KlingAvatarCreateRequest,
-    KlingImageGenerationRequest, KlingImageGenerationTask, KlingMotionControlRequest,
-    KlingVideoGenerationRequest, KlingVideoGenerationTask, MiniMaxMusicGenerationRequest,
-    MiniMaxMusicGenerationResponse, OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest,
-    OpenAiAudioTranslation, OpenAiAudioTranslationRequest, OpenAiImageEditRequest,
-    OpenAiImageGenerationRequest, OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo,
-    OpenAiVideoCreateRequest, OpenAiVideoExtendRequest, ProviderGeneratedMedia, ProviderTaskError,
-    SunoMusicGenerationRequest, SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse,
-    ViduImageGenerationTask, ViduImageToVideoRequest, ViduReferenceToImageRequest,
-    ViduReferenceToVideoRequest, ViduStartEndToVideoRequest, ViduTaskCreationsResponse,
-    ViduTemplateRequest, ViduTemplateTask, ViduTextToVideoRequest, ViduVideoGenerationTask,
-    VolcengineContentGenerationTask, VolcengineContentGenerationTaskCreateRequest,
-    VolcengineContentGenerationTaskCreateResponse,
+    ElevenLabsMusicGenerationRequest, ElevenLabsSoundGenerationRequest,
+    ElevenLabsSoundGenerationResponse, ElevenLabsTextToSpeechRequest,
+    ElevenLabsTextToSpeechResponse, KlingAvatarCreateRequest, KlingImageGenerationRequest,
+    KlingImageGenerationTask, KlingMotionControlRequest, KlingVideoGenerationRequest,
+    KlingVideoGenerationTask, MiniMaxMusicGenerationRequest, MiniMaxMusicGenerationResponse,
+    MurekaMusicGenerationRequest, MurekaMusicGenerationTask, OpenAiAudioTranscription,
+    OpenAiAudioTranscriptionRequest, OpenAiAudioTranslation, OpenAiAudioTranslationRequest,
+    OpenAiImageEditRequest, OpenAiImageGenerationRequest, OpenAiImageList,
+    OpenAiSpeechCreateRequest, OpenAiVideo, OpenAiVideoCreateRequest, OpenAiVideoExtendRequest,
+    ProviderGeneratedMedia, ProviderTaskError, SunoMusicGenerationRequest,
+    SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse, ViduImageGenerationTask,
+    ViduImageToVideoRequest, ViduReferenceToImageRequest, ViduReferenceToVideoRequest,
+    ViduStartEndToVideoRequest, ViduTaskCreationsResponse, ViduTemplateRequest, ViduTemplateTask,
+    ViduTextToVideoRequest, ViduVideoGenerationTask, VolcengineContentGenerationTask,
+    VolcengineContentGenerationTaskCreateRequest, VolcengineContentGenerationTaskCreateResponse,
 };
 use cloudrouter_open_sdk::{SdkworkAiClient, SdkworkError};
 use sdkwork_utils_rust::caller_identity::CallerCredentials;
@@ -443,6 +444,40 @@ pub trait MediaSdkGateway: Send + Sync {
         &self,
         task_id: &str,
     ) -> Result<SunoMusicGenerationTaskResponse, SdkworkError> {
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn elevenlabs_create_music_generation(
+        &self,
+        body: &ElevenLabsMusicGenerationRequest,
+        output_format: Option<&str>,
+    ) -> Result<Vec<u8>, SdkworkError> {
+        let _ = (body, output_format);
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn mureka_create_music_generation(
+        &self,
+        body: &MurekaMusicGenerationRequest,
+    ) -> Result<MurekaMusicGenerationTask, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn mureka_retrieve_music_generation(
+        &self,
+        task_id: &str,
+    ) -> Result<MurekaMusicGenerationTask, SdkworkError> {
+        let _ = task_id;
         Err(SdkworkError::HttpStatus {
             status: 599,
             body: "gateway method not wired in this test double".to_string(),
@@ -1170,6 +1205,37 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
             .await
     }
 
+    async fn elevenlabs_create_music_generation(
+        &self,
+        body: &ElevenLabsMusicGenerationRequest,
+        output_format: Option<&str>,
+    ) -> Result<Vec<u8>, SdkworkError> {
+        self.client()?
+            .music_elevenlabs()
+            .create_v1_music(body, output_format)
+            .await
+    }
+
+    async fn mureka_create_music_generation(
+        &self,
+        body: &MurekaMusicGenerationRequest,
+    ) -> Result<MurekaMusicGenerationTask, SdkworkError> {
+        self.client()?
+            .music_mureka()
+            .create_v1_song_generate(body)
+            .await
+    }
+
+    async fn mureka_retrieve_music_generation(
+        &self,
+        task_id: &str,
+    ) -> Result<MurekaMusicGenerationTask, SdkworkError> {
+        self.client()?
+            .music_mureka()
+            .list_v1_song_query(task_id)
+            .await
+    }
+
     async fn openai_create_speech(
         &self,
         body: &OpenAiSpeechCreateRequest,
@@ -1629,6 +1695,12 @@ pub mod test_support {
         pub suno_create_task: Mutex<Option<SunoMusicGenerationResponse>>,
         pub last_suno_create_request: Mutex<Option<SunoMusicGenerationRequest>>,
         pub suno_retrieve_task: Mutex<Option<SunoMusicGenerationTaskResponse>>,
+        pub elevenlabs_music_bytes: Mutex<Option<Vec<u8>>>,
+        pub last_elevenlabs_music_request:
+            Mutex<Option<(ElevenLabsMusicGenerationRequest, Option<String>)>>,
+        pub mureka_create_task: Mutex<Option<MurekaMusicGenerationTask>>,
+        pub mureka_retrieve_task: Mutex<Option<MurekaMusicGenerationTask>>,
+        pub last_mureka_music_request: Mutex<Option<MurekaMusicGenerationRequest>>,
         pub kling_avatar_create_task: Mutex<Option<KlingVideoGenerationTask>>,
         pub last_kling_avatar_request: Mutex<Option<KlingAvatarCreateRequest>>,
         pub kling_motion_control_create_task: Mutex<Option<KlingVideoGenerationTask>>,
@@ -1690,6 +1762,11 @@ pub mod test_support {
                 suno_create_task: Mutex::new(None),
                 last_suno_create_request: Mutex::new(None),
                 suno_retrieve_task: Mutex::new(None),
+                elevenlabs_music_bytes: Mutex::new(None),
+                last_elevenlabs_music_request: Mutex::new(None),
+                mureka_create_task: Mutex::new(None),
+                mureka_retrieve_task: Mutex::new(None),
+                last_mureka_music_request: Mutex::new(None),
                 kling_avatar_create_task: Mutex::new(None),
                 last_kling_avatar_request: Mutex::new(None),
                 kling_motion_control_create_task: Mutex::new(None),
@@ -1890,6 +1967,52 @@ pub mod test_support {
                 .ok_or_else(|| SdkworkError::HttpStatus {
                     status: 599,
                     body: "no scripted suno music task response".to_string(),
+                })
+        }
+
+        async fn elevenlabs_create_music_generation(
+            &self,
+            body: &ElevenLabsMusicGenerationRequest,
+            output_format: Option<&str>,
+        ) -> Result<Vec<u8>, SdkworkError> {
+            *self.last_elevenlabs_music_request.lock().unwrap() =
+                Some((body.clone(), output_format.map(str::to_owned)));
+            self.elevenlabs_music_bytes
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted elevenlabs music bytes".to_string(),
+                })
+        }
+
+        async fn mureka_create_music_generation(
+            &self,
+            body: &MurekaMusicGenerationRequest,
+        ) -> Result<MurekaMusicGenerationTask, SdkworkError> {
+            *self.last_mureka_music_request.lock().unwrap() = Some(body.clone());
+            self.mureka_create_task
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted mureka create response".to_string(),
+                })
+        }
+
+        async fn mureka_retrieve_music_generation(
+            &self,
+            _task_id: &str,
+        ) -> Result<MurekaMusicGenerationTask, SdkworkError> {
+            self.mureka_retrieve_task
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted mureka retrieve response".to_string(),
                 })
         }
 

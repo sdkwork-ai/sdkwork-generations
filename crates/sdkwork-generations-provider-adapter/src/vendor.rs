@@ -1056,7 +1056,7 @@ mod tests {
                     "jimeng",
                 ],
             ),
-            ("music", &["suno", "minimax"]),
+            ("music", &["suno", "minimax", "elevenlabs", "mureka"]),
             ("voice", &["openai", "elevenlabs", "volcengine", "jimeng"]),
             ("sfx", &["elevenlabs"]),
         ];

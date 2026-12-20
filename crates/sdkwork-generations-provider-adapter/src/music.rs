@@ -1,14 +1,17 @@
 //! Music generation vendor adapters.
 //!
 //! Music is vendor-unified like image generation: one adapter dispatching to
-//! per-vendor surfaces 鈥?Suno task-style music generation (create + polled
-//! retrieve) and MiniMax synchronous music generation (`/v1/music_generation`
-//! with url output).
+//! per-vendor surfaces: Suno and Mureka task-style generation (create + polled
+//! retrieve), MiniMax synchronous URL music generation, and ElevenLabs
+//! synchronous audio-bytes music generation.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use cloudrouter_open_sdk::models::{MiniMaxMusicGenerationRequest, SunoMusicGenerationRequest};
+use cloudrouter_open_sdk::models::{
+    ElevenLabsMusicGenerationRequest, MiniMaxMusicGenerationRequest, MurekaMusicGenerationRequest,
+    SunoMusicGenerationRequest,
+};
 use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
 use sdkwork_intelligence_generations_service::domain::models::{
     CreateGenerationCommandRequest, GenerationModality, GenerationRecord, GenerationResult,
@@ -92,6 +95,12 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
             "minimax" => {
                 self::surfaces::dispatch_minimax(provider, &record, &selection, &inputs).await
             }
+            "elevenlabs" => {
+                self::surfaces::dispatch_elevenlabs(provider, &record, &selection, &inputs).await
+            }
+            "mureka" => {
+                self::surfaces::dispatch_mureka(provider, &record, &selection, &inputs).await
+            }
             other => Err(GenerationsError::Provider(format!(
                 "music vendor {other:?} is not supported by the generations provider adapter"
             ))),
@@ -110,43 +119,88 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
         else {
             return Ok(None);
         };
-        if record.source_provider.as_deref() != Some("suno") {
-            return Ok(None);
-        }
         let inputs = GenerationCommandInputs::default();
-        let task = self
-            .gateway
-            .suno_retrieve_music_generation(task_id)
-            .await
-            .map_err(crate::media_sdk_error)?;
-        let status = status_from_vendor(task.status.as_deref());
-        match status {
-            GenerationStatus::Succeeded => {
-                let results = task
-                    .tracks
-                    .iter()
-                    .flatten()
-                    .filter_map(|track| {
-                        track
-                            .audio_url
-                            .clone()
-                            .map(|url| music_result(record, &url, track.duration))
-                    })
-                    .collect();
-                let usage = usage_from_suno_task("suno", &inputs, &task);
-                Ok(Some(succeeded_outcome(
-                    record,
-                    results,
-                    Some(usage),
-                    Vec::new(),
-                )))
+        match record.source_provider.as_deref() {
+            Some("suno") => {
+                let task = self
+                    .gateway
+                    .suno_retrieve_music_generation(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                let status = status_from_vendor(task.status.as_deref());
+                match status {
+                    GenerationStatus::Succeeded => {
+                        let results = task
+                            .tracks
+                            .iter()
+                            .flatten()
+                            .filter_map(|track| {
+                                track
+                                    .audio_url
+                                    .clone()
+                                    .map(|url| music_result(record, &url, track.duration))
+                            })
+                            .collect();
+                        let usage = usage_from_suno_task("suno", &inputs, &task);
+                        Ok(Some(succeeded_outcome(
+                            record,
+                            results,
+                            Some(usage),
+                            Vec::new(),
+                        )))
+                    }
+                    GenerationStatus::Failed => {
+                        Ok(Some(failed_outcome(record, "suno music task failed")))
+                    }
+                    _ => Ok(Some(record_outcome({
+                        let mut running = record.clone();
+                        running.status = status;
+                        running
+                    }))),
+                }
             }
-            GenerationStatus::Failed => Ok(Some(failed_outcome(record, "suno music task failed"))),
-            _ => Ok(Some(record_outcome({
-                let mut running = record.clone();
-                running.status = status;
-                running
-            }))),
+            Some("mureka") => {
+                let task = self
+                    .gateway
+                    .mureka_retrieve_music_generation(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                let status = status_from_vendor(task.status.as_deref());
+                match status {
+                    GenerationStatus::Succeeded => {
+                        let Some(audio_url) = task
+                            .audio_url
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                        else {
+                            return Ok(Some(failed_outcome(
+                                record,
+                                "mureka music task finished without audio",
+                            )));
+                        };
+                        let duration = task.duration.map(|seconds| seconds as f64);
+                        let result = music_result(record, audio_url, duration);
+                        let mut usage = GenerationUsage::new("mureka");
+                        usage.audio_seconds = duration.unwrap_or_default();
+                        Ok(Some(succeeded_outcome(
+                            record,
+                            vec![result],
+                            Some(usage),
+                            Vec::new(),
+                        )))
+                    }
+                    GenerationStatus::Failed => {
+                        Ok(Some(failed_outcome(record, "mureka music task failed")))
+                    }
+                    _ => Ok(Some(record_outcome({
+                        let mut running = record.clone();
+                        running.status = status;
+                        running
+                    }))),
+                }
+            }
+            _ => Ok(None),
         }
     }
 }
@@ -307,6 +361,157 @@ mod surfaces {
             Vec::new(),
         ))
     }
+
+    pub(super) async fn dispatch_elevenlabs(
+        adapter: &MusicGenerationProviderAdapter,
+        record: &GenerationRecord,
+        _selection: &VendorSelection,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        if inputs.tags.is_some()
+            || inputs.title.is_some()
+            || inputs.negative_tags.is_some()
+            || inputs.sample_rate.is_some()
+            || inputs.audio_bitrate.is_some()
+            || inputs.audio_url.is_some()
+            || inputs.lyrics_optimizer.is_some()
+        {
+            return Err(GenerationsError::InvalidInput(
+                "elevenlabs music does not support tags, title, negativeTags, sampleRate, audioBitrate, audioUrl, or lyricsOptimizer; omit those fields"
+                    .to_string(),
+            ));
+        }
+        let request = ElevenLabsMusicGenerationRequest {
+            force_instrumental: inputs.is_instrumental,
+            generation_mode: inputs.mode.clone(),
+            lyrics_text: inputs.lyrics.clone(),
+            model_id: (!inputs.model.trim().is_empty()).then(|| inputs.model.clone()),
+            music_length_ms: inputs
+                .duration_seconds
+                .map(|seconds| (seconds * 1000.0).round() as i64),
+            prompt: Some(inputs.prompt.clone()).filter(|value| !value.trim().is_empty()),
+            seed: inputs.seed,
+            ..Default::default()
+        };
+        let output_format = inputs
+            .audio_format
+            .as_deref()
+            .or(inputs.response_format.as_deref());
+        let bytes = adapter
+            .gateway
+            .elevenlabs_create_music_generation(&request, output_format)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        if bytes.is_empty() {
+            return Err(GenerationsError::Provider(
+                "elevenlabs music generation returned no audio bytes".to_string(),
+            ));
+        }
+        let mime = elevenlabs_music_mime(output_format);
+        let mut usage = GenerationUsage::new("elevenlabs");
+        usage.model = (!inputs.model.trim().is_empty()).then(|| inputs.model.clone());
+        usage.audio_seconds = inputs.duration_seconds.unwrap_or_default();
+        Ok(succeeded_outcome(
+            record,
+            vec![music_result_with_mime(
+                record,
+                &data_uri(&bytes, mime),
+                mime,
+                inputs.duration_seconds,
+            )],
+            Some(usage),
+            Vec::new(),
+        ))
+    }
+
+    pub(super) async fn dispatch_mureka(
+        adapter: &MusicGenerationProviderAdapter,
+        record: &GenerationRecord,
+        _selection: &VendorSelection,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        if inputs.is_instrumental.is_some()
+            || inputs.lyrics_optimizer.is_some()
+            || inputs.sample_rate.is_some()
+            || inputs.audio_bitrate.is_some()
+            || inputs.audio_format.is_some()
+            || inputs.negative_tags.is_some()
+            || inputs.seed.is_some()
+        {
+            return Err(GenerationsError::InvalidInput(
+                "mureka music does not support instrumental, lyricsOptimizer, sampleRate, audioBitrate, audioFormat, negativeTags, or seed; omit those fields"
+                    .to_string(),
+            ));
+        }
+        let model = if inputs.model.trim().is_empty() {
+            "mureka-v7.5".to_string()
+        } else {
+            inputs.model.clone()
+        };
+        let tags = inputs
+            .tags
+            .as_deref()
+            .map(|tags| {
+                tags.split(',')
+                    .map(str::trim)
+                    .filter(|tag| !tag.is_empty())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|tags| !tags.is_empty());
+        let request = MurekaMusicGenerationRequest {
+            callback_url: None,
+            duration: inputs
+                .duration_seconds
+                .map(|seconds| seconds.round() as i64),
+            lyrics: inputs.lyrics.clone(),
+            model: model.clone(),
+            prompt: Some(inputs.prompt.clone()).filter(|value| !value.trim().is_empty()),
+            reference_audio_url: inputs.audio_url.clone(),
+            tags,
+            title: inputs.title.clone(),
+        };
+        let task = adapter
+            .gateway
+            .mureka_create_music_generation(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        if status_from_vendor(task.status.as_deref()) == GenerationStatus::Failed {
+            return Err(GenerationsError::Provider(
+                "mureka music task failed".to_string(),
+            ));
+        }
+        let Some(task_id) = task
+            .task_id
+            .as_deref()
+            .or(task.id.as_deref())
+            .filter(|value| !value.trim().is_empty())
+        else {
+            if let Some(audio_url) = task.audio_url.as_deref() {
+                let mut usage = GenerationUsage::new("mureka");
+                usage.model = Some(model);
+                usage.audio_seconds = task.duration.unwrap_or_default() as f64;
+                return Ok(succeeded_outcome(
+                    record,
+                    vec![music_result(
+                        record,
+                        audio_url,
+                        task.duration.map(|seconds| seconds as f64),
+                    )],
+                    Some(usage),
+                    Vec::new(),
+                ));
+            }
+            return Err(GenerationsError::Provider(
+                "mureka music task response is missing task_id".to_string(),
+            ));
+        };
+        Ok(pending_outcome(
+            record,
+            task_id,
+            vec![task_event(record, task_id)],
+        ))
+    }
 }
 
 fn compose_lyrics_prompt(inputs: &GenerationCommandInputs) -> String {
@@ -365,6 +570,34 @@ fn audio_mime_from_format(format: Option<&str>) -> &'static str {
         },
         None => "audio/mpeg",
     }
+}
+
+fn elevenlabs_music_mime(format: Option<&str>) -> &'static str {
+    let format = format
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if format.starts_with("wav") {
+        "audio/wav"
+    } else if format.starts_with("ogg") {
+        "audio/ogg"
+    } else if format.starts_with("aac") {
+        "audio/aac"
+    } else if format.starts_with("flac") {
+        "audio/flac"
+    } else if format.starts_with("pcm") {
+        "audio/pcm"
+    } else {
+        "audio/mpeg"
+    }
+}
+
+fn data_uri(bytes: &[u8], mime: &str) -> String {
+    use base64::Engine as _;
+    format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
 }
 
 fn music_result(
@@ -625,6 +858,127 @@ mod tests {
             .await
             .expect_err("minimax base_resp failure must surface");
         assert!(error.to_string().contains("1004"));
+    }
+
+    #[tokio::test]
+    async fn music_elevenlabs_dispatch_returns_audio_and_forwards_controls() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.elevenlabs_music_bytes.lock().unwrap() = Some(b"music-bytes".to_vec());
+        let command = music_command(
+            "elevenlabs",
+            "music_v2",
+            serde_json::json!({
+                "lyrics": "la la",
+                "isInstrumental": true,
+                "audioFormat": "wav",
+                "seed": 77,
+                "generationConfig": { "durationSeconds": 12 }
+            }),
+        );
+        let outcome = dispatch(gateway.clone(), &sample_record("lyrics_to_music"), &command).await;
+        assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+        assert_eq!(
+            outcome.record.source_provider.as_deref(),
+            Some("elevenlabs")
+        );
+        let snapshot = outcome.results[0].resource_snapshot.as_ref().unwrap();
+        assert_eq!(snapshot.content_type.as_deref(), Some("audio/wav"));
+        assert!(snapshot
+            .url
+            .as_deref()
+            .unwrap()
+            .starts_with("data:audio/wav;base64,"));
+        let usage = outcome.usage.as_ref().unwrap();
+        assert_eq!(usage.model.as_deref(), Some("music_v2"));
+        assert_eq!(usage.audio_seconds, 12.0);
+
+        let (request, output_format) = gateway
+            .last_elevenlabs_music_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("elevenlabs music request captured");
+        assert_eq!(request.model_id.as_deref(), Some("music_v2"));
+        assert_eq!(request.prompt.as_deref(), Some("rainy night synth"));
+        assert_eq!(request.lyrics_text.as_deref(), Some("la la"));
+        assert_eq!(request.music_length_ms, Some(12_000));
+        assert_eq!(request.force_instrumental, Some(true));
+        assert_eq!(request.seed, Some(77));
+        assert_eq!(output_format.as_deref(), Some("wav"));
+    }
+
+    #[tokio::test]
+    async fn music_mureka_create_pends_and_retrieve_collects_audio() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.mureka_create_task.lock().unwrap() =
+            Some(cloudrouter_open_sdk::models::MurekaMusicGenerationTask {
+                task_id: Some("mureka-task-1".to_string()),
+                status: Some("pending".to_string()),
+                ..Default::default()
+            });
+        let command = music_command(
+            "mureka",
+            "mureka-v8",
+            serde_json::json!({
+                "lyrics": "[Verse] moonlight",
+                "tags": "synth, dance",
+                "title": "Neon Drive",
+                "audioUrl": "https://cdn.example/reference.wav",
+                "generationConfig": { "durationSeconds": 30 }
+            }),
+        );
+        let outcome = dispatch(gateway.clone(), &sample_record("lyrics_to_music"), &command).await;
+        assert_eq!(outcome.record.status, GenerationStatus::Running);
+        assert_eq!(outcome.record.source_provider.as_deref(), Some("mureka"));
+        assert_eq!(
+            outcome.record.source_job_id.as_deref(),
+            Some("mureka-task-1")
+        );
+
+        let request = gateway
+            .last_mureka_music_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("mureka request captured");
+        assert_eq!(request.model, "mureka-v8");
+        assert_eq!(request.prompt.as_deref(), Some("rainy night synth"));
+        assert_eq!(request.lyrics.as_deref(), Some("[Verse] moonlight"));
+        assert_eq!(
+            request.tags,
+            Some(vec!["synth".to_string(), "dance".to_string()])
+        );
+        assert_eq!(request.title.as_deref(), Some("Neon Drive"));
+        assert_eq!(
+            request.reference_audio_url.as_deref(),
+            Some("https://cdn.example/reference.wav")
+        );
+        assert_eq!(request.duration, Some(30));
+
+        *gateway.mureka_retrieve_task.lock().unwrap() =
+            Some(cloudrouter_open_sdk::models::MurekaMusicGenerationTask {
+                status: Some("succeeded".to_string()),
+                audio_url: Some("https://cdn.example/mureka-song.mp3".to_string()),
+                duration: Some(45),
+                ..Default::default()
+            });
+        let adapter = MusicGenerationProviderAdapter::new(gateway, "suno");
+        let retrieved = adapter
+            .retrieve(&outcome.record, &context())
+            .await
+            .expect("mureka retrieve succeeds")
+            .expect("mureka task was retrieved");
+        assert_eq!(retrieved.record.status, GenerationStatus::Succeeded);
+        assert_eq!(
+            retrieved.results[0]
+                .resource_snapshot
+                .as_ref()
+                .unwrap()
+                .url
+                .as_deref(),
+            Some("https://cdn.example/mureka-song.mp3")
+        );
+        assert_eq!(retrieved.usage.unwrap().audio_seconds, 45.0);
     }
 
     #[tokio::test]
