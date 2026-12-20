@@ -1677,7 +1677,8 @@ mod video_lifecycle_tests {
         let mut command = command("vidu/motion_control_2.5");
         command.parameters = Some(serde_json::json!({
             "referenceImages": [{ "url": "https://cdn.example/person.png" }],
-            "referenceVideos": [{ "url": "https://cdn.example/dance.mp4" }]
+            "referenceVideos": [{ "url": "https://cdn.example/dance.mp4" }],
+            "watermark": true
         }));
         let outcome = provider
             .dispatch(&sample_record("motion_mimicry"), &command, &context())
@@ -1696,6 +1697,7 @@ mod video_lifecycle_tests {
             .clone()
             .expect("vidu template request captured");
         assert_eq!(request.template, "motion_control_2.5");
+        assert_eq!(request.watermark, Some(true));
         assert_eq!(request.images, vec!["https://cdn.example/person.png"]);
         assert_eq!(
             request.video_urls.as_deref(),
@@ -2510,6 +2512,46 @@ mod video_lifecycle_tests {
             roles,
             vec!["reference_image", "reference_image", "reference_image"]
         );
+    }
+
+    #[tokio::test]
+    async fn kling_text_to_video_forwards_mode_sampling_duration_and_negative_prompt() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        let mut task = KlingVideoGenerationTask::default();
+        task.task_id = Some("kling-param-task".to_string());
+        task.state = Some("submitted".to_string());
+        *gateway.kling_video_create_task.lock().unwrap() = Some(task);
+        let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut command = command("kuaishou/kling-v3");
+        let prompt = command.prompt.clone();
+        command.parameters = Some(serde_json::json!({
+            "vendor": "kuaishou",
+            "mode": "pro",
+            "cfgScale": 0.7,
+            "negativePrompt": "blurry",
+            "generationConfig": {
+                "durationSeconds": 5,
+                "aspectRatio": "16:9"
+            }
+        }));
+        provider
+            .dispatch(&sample_record("text_to_video"), &command, &context())
+            .await
+            .expect("Kling text-to-video dispatch succeeds");
+
+        let request = gateway
+            .last_kling_video_create_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("Kling request captured");
+        assert_eq!(request.model.as_deref(), Some("kling-v3"));
+        assert_eq!(request.prompt, prompt);
+        assert_eq!(request.aspect_ratio.as_deref(), Some("16:9"));
+        assert_eq!(request.duration, Some(5));
+        assert_eq!(request.mode.as_deref(), Some("pro"));
+        assert_eq!(request.cfg_scale, Some(0.7));
+        assert_eq!(request.negative_prompt.as_deref(), Some("blurry"));
     }
 
     #[tokio::test]

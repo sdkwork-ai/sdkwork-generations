@@ -502,13 +502,30 @@ mod tests {
         });
         let command = music_command(
             "suno",
-            "",
-            serde_json::json!({"tags": "synth,dance", "title": "Neon Drive"}),
+            "suno-v5",
+            serde_json::json!({
+                "tags": "synth,dance",
+                "title": "Neon Drive",
+                "negativeTags": "metal,noise",
+                "generationConfig": { "durationSeconds": 30 }
+            }),
         );
-        let outcome = dispatch(gateway, &sample_record("text_to_music"), &command).await;
+        let outcome = dispatch(gateway.clone(), &sample_record("text_to_music"), &command).await;
         assert_eq!(outcome.record.status, GenerationStatus::Running);
         assert_eq!(outcome.record.source_provider.as_deref(), Some("suno"));
         assert_eq!(outcome.record.source_job_id.as_deref(), Some("suno-task-1"));
+        let request = gateway
+            .last_suno_create_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("suno request captured");
+        assert_eq!(request.model.as_deref(), Some("suno-v5"));
+        assert_eq!(request.tags.as_deref(), Some("synth,dance"));
+        assert_eq!(request.title.as_deref(), Some("Neon Drive"));
+        assert_eq!(request.negative_tags.as_deref(), Some("metal,noise"));
+        assert_eq!(request.duration, Some(30.0));
+        assert_eq!(request.prompt, "rainy night synth");
     }
 
     #[tokio::test]
