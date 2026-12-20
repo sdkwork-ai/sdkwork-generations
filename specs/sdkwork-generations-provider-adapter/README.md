@@ -33,3 +33,31 @@ the generation status and keep polling identically on a pending task. Vendor err
 are surfaced in the timeline; a terminal success without returned media fails instead of reporting
 an empty success. See `APP_SDK_INTEGRATION_SPEC.md` section 5.2.1 and 5.2.3 for the caller and
 registry rules.
+
+## Speech voice catalog and backend defaults
+
+`CloudRouterSpeechCatalog` reads `GET /v1/audio/voices` from `sdkwork-cloudrouter`. That endpoint
+projects the models voice catalog into the OpenAI voice-list envelope and adds `metadata` for every
+voice: `catalogKey`, `vendorCode`, `voiceId`, `voiceKind`, `provisioningMode`, `boundModels`,
+`defaultForModels`, `selectable`, and `dynamicLibrary`. It is the catalog query surface for speech
+providers, models, voices and vendor-managed/cloned voice libraries; Cloud Router keeps the POST
+voice management route on its upstream path.
+
+The Generations app API exposes the same ownership through
+`GET /app/v3/api/generations/voice/options` (`generations.voice.options`). Providers, models,
+voices and `defaults` are returned together; `selectable:false` entries such as
+`_catalog_dynamic` identify a vendor library and must never be sent as a wire voice id. A
+selectable voice may be a built-in or a catalog `cloned` voice; use its `voiceId` with the matching
+`vendor`. A caller-supplied cloned/custom voice id is forwarded to that vendor without remapping.
+
+Backend defaults are environment settings shared by the provider adapter and the options endpoint:
+
+- `GENERATIONS_VOICE_DEFAULT_VENDOR` (default `openai`) selects the speech provider.
+- `GENERATIONS_VOICE_DEFAULT_MODEL` overrides the per-vendor default model.
+- `GENERATIONS_VOICE_DEFAULT_VOICE_ID` (alias `GENERATIONS_VOICE_DEFAULT_VOICE`) selects a
+  built-in or cloned voice id; when absent the catalog default for the chosen model is used.
+
+When the user omits `vendor`, `model`, `voice`, or `voiceId`, the adapter leaves the value unset
+until dispatch and uses these backend values (or the vendor's existing hard-coded fallback). An
+explicit user choice always wins. The options endpoint reports the resolved values so a skill can
+ask the user to choose, but it must not replace a missing choice with the first returned option.

@@ -799,6 +799,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn speech_uses_backend_default_model_and_cloned_voice_when_omitted() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.elevenlabs_text_to_speech.lock().unwrap() = Some(ElevenLabsTextToSpeechResponse {
+            audio_url: Some("https://cdn.example/speech.mp3".to_string()),
+            id: Some("tts-1".to_string()),
+            status: Some("succeeded".to_string()),
+            url: None,
+        });
+        let command = speech_command(VENDOR_ELEVENLABS, "", serde_json::json!({}));
+        let adapter = VoiceGenerationProviderAdapter::new(gateway.clone(), "openai")
+            .with_speech_defaults(
+                Some("eleven_multilingual_v2".to_string()),
+                Some("cloned-voice-123".to_string()),
+            );
+        let outcome = adapter
+            .dispatch(&sample_record(), &command, &context())
+            .await
+            .expect("default model and cloned voice must dispatch");
+        assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+        let (voice_id, request, _format) = gateway
+            .last_elevenlabs_text_to_speech
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("elevenlabs speech request captured");
+        assert_eq!(voice_id, "cloned-voice-123");
+        assert_eq!(request.model_id.as_deref(), Some("eleven_multilingual_v2"));
+    }
+
+    #[tokio::test]
     async fn speech_elevenlabs_similarity_only_still_builds_voice_settings() {
         let gateway = Arc::new(ScriptedGateway::default());
         *gateway.elevenlabs_text_to_speech.lock().unwrap() = Some(ElevenLabsTextToSpeechResponse {
