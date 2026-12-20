@@ -1549,6 +1549,10 @@ pub struct VolcengineImageGenerationRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watermark: Option<bool>,
@@ -1572,6 +1576,13 @@ pub struct VolcengineImageGenerationResponse {
 pub struct VolcengineImageData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Base64 image payload returned when the caller requested
+    /// `response_format = "b64_json"`; official Ark image responses use
+    /// `b64_json` instead of `url` in that mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub b64_json: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
 }

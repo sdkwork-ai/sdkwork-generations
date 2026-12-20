@@ -24,7 +24,7 @@ use sdkwork_utils_rust::caller_identity::CallerCredentials;
 
 use crate::gateway::{
     GeminiImageGenerationInstance, GeminiImageGenerationParameters, GeminiImageGenerationRequest,
-    MediaSdkGateway, VolcengineImageGenerationRequest,
+    MediaSdkGateway, VolcengineImageData, VolcengineImageGenerationRequest,
 };
 use crate::usage::{usage_from_media, usage_from_openai_image_list, MediaUsageKind};
 use crate::vendor::{resolve_vendor, GenerationCommandInputs, VendorSelection};
@@ -183,21 +183,52 @@ mod surfaces {
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
         let _ = selection;
+        reject_unsupported_image_watermark("openai", inputs)?;
         let model = model_or_default(inputs, "gpt-image-2");
         if record.operation_type == "image_edit" {
-            let Some(reference) = inputs.first_reference_image() else {
-                return Err(GenerationsError::InvalidInput(
-                    "image_edit requires at least one reference image".to_string(),
-                ));
-            };
-            let request = OpenAiImageEditRequest {
-                images: vec![OpenAiImageReferenceInput {
+            let images: Vec<OpenAiImageReferenceInput> = inputs
+                .reference_images
+                .iter()
+                .map(|reference| reference.trim())
+                .filter(|reference| !reference.is_empty())
+                .map(|reference| OpenAiImageReferenceInput {
                     additional_properties: [("url".to_string(), serde_json::json!(reference))]
                         .into_iter()
                         .collect(),
-                }],
+                })
+                .collect();
+            if images.is_empty() {
+                return Err(GenerationsError::InvalidInput(
+                    "image_edit requires at least one reference image".to_string(),
+                ));
+            }
+            if images.len() > 16 {
+                return Err(GenerationsError::InvalidInput(
+                    "openai image_edit accepts at most 16 reference images".to_string(),
+                ));
+            }
+            let request = OpenAiImageEditRequest {
+                images,
                 model: Some(model.clone()),
                 prompt: inputs.prompt.clone(),
+                n: inputs.image_count,
+                quality: inputs.quality.clone(),
+                size: inputs.size.clone(),
+                background: inputs.background.clone(),
+                moderation: inputs.moderation.clone(),
+                input_fidelity: inputs.input_fidelity.clone(),
+                output_format: inputs.output_format.clone(),
+                mask: inputs
+                    .mask_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(|url| {
+                        std::collections::HashMap::from([(
+                            "image_url".to_string(),
+                            url.to_string(),
+                        )])
+                    }),
                 ..Default::default()
             };
             let list = adapter
@@ -220,6 +251,10 @@ mod surfaces {
                 prompt: inputs.prompt.clone(),
                 quality: inputs.quality.clone(),
                 response_format: inputs.response_format.clone(),
+                output_format: inputs.output_format.clone(),
+                background: inputs.background.clone(),
+                moderation: inputs.moderation.clone(),
+                style: inputs.image_style.clone(),
                 size: inputs.size.clone(),
                 ..Default::default()
             };
@@ -245,6 +280,8 @@ mod surfaces {
         _selection: &VendorSelection,
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("google", inputs)?;
+        reject_unsupported_image_watermark("google", inputs)?;
         // The wired Gemini image ingress is the vendor-native
         // `/google/v1beta/models/{model}:generateImages` face (the
         // `/nano-banana/...` aggregator face is contract-published but the
@@ -314,6 +351,8 @@ mod surfaces {
         _selection: &VendorSelection,
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("vidu", inputs)?;
+        reject_unsupported_image_watermark("vidu", inputs)?;
         // The Vidu image surface is one endpoint for all three modes: no
         // `images` is text-to-image, one or more `images` is image editing /
         // reference-to-image. Requiring references here rejected every
@@ -351,6 +390,8 @@ mod surfaces {
         _selection: &VendorSelection,
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("kling", inputs)?;
+        reject_unsupported_image_watermark("kling", inputs)?;
         // The Kling image surface declares exactly one reference field
         // (`image`); `image_reference` is a usage hint (subject|face) and
         // `element_list` references the Kling element library. There is no
@@ -373,8 +414,11 @@ mod surfaces {
         let request = cloudrouter_open_sdk::models::KlingImageGenerationRequest {
             model_name: (!inputs.model.is_empty()).then(|| inputs.model.clone()),
             prompt: inputs.prompt.clone(),
-            image: references.first().map(|value| (*value).to_string()),
+            image: inputs.first_reference_image(),
             aspect_ratio: inputs.aspect_ratio.clone(),
+            n: inputs.image_count,
+            negative_prompt: inputs.negative_prompt.clone(),
+            resolution: inputs.resolution.clone(),
             callback_url: None,
             ..Default::default()
         };
@@ -400,43 +444,36 @@ mod surfaces {
         _selection: &VendorSelection,
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("volcengine", inputs)?;
         let request = VolcengineImageGenerationRequest {
             model: model_or_default(inputs, "doubao-seedream-4-0-250828"),
             prompt: inputs.prompt.clone(),
             image: (!inputs.reference_images.is_empty()).then(|| inputs.reference_images.clone()),
             size: inputs.size.clone(),
             response_format: inputs.response_format.clone(),
+            background: inputs.background.clone(),
+            output_format: inputs.output_format.clone(),
             seed: inputs.seed,
-            watermark: None,
+            watermark: inputs.watermark,
         };
         let response = adapter
             .gateway
             .volcengine_create_image_generation(&request)
             .await
             .map_err(crate::media_sdk_error)?;
+        let images = response.data.unwrap_or_default();
+        let results = images
+            .iter()
+            .filter_map(volcengine_image_locator)
+            .map(|(url, mime_type)| image_result(record, &url, mime_type))
+            .collect::<Vec<_>>();
         let mut usage = GenerationUsage::new("volcengine");
         usage.model = Some(model_or_default(inputs, "doubao-seedream"));
-        usage.image_count = response
-            .data
-            .iter()
-            .flatten()
-            .count()
-            .try_into()
-            .unwrap_or_default();
+        usage.image_count = results.len() as i64;
         if let Some(vendor_usage) = response.usage.as_ref() {
             usage.input_tokens = vendor_usage.total_tokens.unwrap_or_default();
         }
-        Ok(finish_outcome(
-            record,
-            response
-                .data
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|image| image.url.clone())
-                .map(|url| image_result(record, &url, None))
-                .collect(),
-            Some(usage),
-        ))
+        Ok(finish_outcome(record, results, Some(usage)))
     }
 
     /// Build the dispatch outcome for a task-style image response that may
@@ -563,6 +600,41 @@ fn openai_b64_data_uri(image: &cloudrouter_open_sdk::models::OpenAiImage) -> Opt
     })
 }
 
+/// Resolve one Ark image record to a renderable locator. Ark returns either
+/// `url` or `b64_json` depending on `response_format`; base64 output must not
+/// be dropped just because no download URL exists.
+fn volcengine_image_locator(image: &VolcengineImageData) -> Option<(String, Option<&'static str>)> {
+    if let Some(url) = image
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return Some((url.to_string(), None));
+    }
+    let payload = image
+        .b64_json
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let mime_type = match image
+        .output_format
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "image/png",
+    };
+    Some((
+        format!("data:{mime_type};base64,{payload}"),
+        Some(mime_type),
+    ))
+}
+
 fn image_result(record: &GenerationRecord, url: &str, mime_type: Option<&str>) -> GenerationResult {
     GenerationResult {
         id: format!("{}:image-{}", record.id, uuid::Uuid::new_v4()),
@@ -599,6 +671,35 @@ fn model_or_default(inputs: &GenerationCommandInputs, default: &str) -> String {
     } else {
         inputs.model.clone()
     }
+}
+
+fn reject_openai_only_image_controls(
+    vendor: &str,
+    inputs: &GenerationCommandInputs,
+) -> Result<(), GenerationsError> {
+    if inputs.mask_url.is_some() || inputs.input_fidelity.is_some() {
+        return Err(GenerationsError::InvalidInput(format!(
+            "{vendor} image surface does not support mask or inputFidelity; choose the openai/gpt-image vendor or omit those fields"
+        )));
+    }
+    if inputs.image_style.is_some() {
+        return Err(GenerationsError::InvalidInput(format!(
+            "{vendor} image surface does not support style; choose the openai/gpt-image vendor or omit it"
+        )));
+    }
+    Ok(())
+}
+
+fn reject_unsupported_image_watermark(
+    vendor: &str,
+    inputs: &GenerationCommandInputs,
+) -> Result<(), GenerationsError> {
+    if inputs.watermark.is_some() {
+        return Err(GenerationsError::InvalidInput(format!(
+            "{vendor} image surface does not support watermark; choose volcengine/jimeng or omit it"
+        )));
+    }
+    Ok(())
 }
 
 fn vendor_from_record(record: &GenerationRecord) -> String {
@@ -694,14 +795,16 @@ mod tests {
                 usage: None,
             });
         let provider = ImageGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut parameters = reference_parameters(serde_json::json!([]));
+        parameters["background"] = serde_json::json!("transparent");
+        parameters["moderation"] = serde_json::json!("low");
+        parameters["outputFormat"] = serde_json::json!("webp");
+        parameters["style"] = serde_json::json!("vivid");
 
         let outcome = provider
             .dispatch(
                 &sample_record("text_to_image"),
-                &command(
-                    "openai/gpt-image-2",
-                    Some(reference_parameters(serde_json::json!([]))),
-                ),
+                &command("openai/gpt-image-2", Some(parameters)),
                 &context(),
             )
             .await
@@ -721,6 +824,10 @@ mod tests {
         assert_eq!(request.size.as_deref(), Some("1024x1024"));
         assert_eq!(request.quality.as_deref(), Some("high"));
         assert_eq!(request.response_format.as_deref(), Some("url"));
+        assert_eq!(request.background.as_deref(), Some("transparent"));
+        assert_eq!(request.moderation.as_deref(), Some("low"));
+        assert_eq!(request.output_format.as_deref(), Some("webp"));
+        assert_eq!(request.style.as_deref(), Some("vivid"));
         assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
         assert_eq!(
             outcome.results[0]
@@ -766,7 +873,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn openai_image_edit_forwards_the_reference_url() {
+    async fn openai_image_edit_forwards_all_references_mask_and_output_options() {
         let gateway = Arc::new(ScriptedGateway::default());
         *gateway.openai_image_edit_list.lock().unwrap() =
             Some(cloudrouter_open_sdk::models::OpenAiImageList {
@@ -778,16 +885,20 @@ mod tests {
                 usage: None,
             });
         let provider = ImageGenerationProviderAdapter::new(gateway.clone(), "openai");
+        let mut parameters = reference_parameters(serde_json::json!([
+            { "url": "https://cdn.example/ref-1.png" },
+            { "url": "https://cdn.example/ref-2.png" }
+        ]));
+        parameters["mask"] = serde_json::json!("https://cdn.example/mask.png");
+        parameters["background"] = serde_json::json!("transparent");
+        parameters["moderation"] = serde_json::json!("low");
+        parameters["inputFidelity"] = serde_json::json!("high");
+        parameters["outputFormat"] = serde_json::json!("webp");
 
         provider
             .dispatch(
                 &sample_record("image_edit"),
-                &command(
-                    "openai/gpt-image-2",
-                    Some(reference_parameters(serde_json::json!([
-                        { "url": "https://cdn.example/ref.png" }
-                    ]))),
-                ),
+                &command("openai/gpt-image-2", Some(parameters)),
                 &context(),
             )
             .await
@@ -800,18 +911,39 @@ mod tests {
             .clone()
             .expect("openai edit request captured");
         assert_eq!(request.prompt, "a precise router diagram");
-        let reference = request
+        let references: Vec<&str> = request
             .images
-            .first()
-            .cloned()
-            .expect("reference rides the edit request");
+            .iter()
+            .filter_map(|reference| {
+                reference
+                    .additional_properties
+                    .get("url")
+                    .and_then(serde_json::Value::as_str)
+            })
+            .collect();
         assert_eq!(
-            reference
-                .additional_properties
-                .get("url")
-                .and_then(serde_json::Value::as_str),
-            Some("https://cdn.example/ref.png")
+            references,
+            vec![
+                "https://cdn.example/ref-1.png",
+                "https://cdn.example/ref-2.png"
+            ],
+            "every reference and its user-given order reach the edit request"
         );
+        assert_eq!(
+            request
+                .mask
+                .as_ref()
+                .and_then(|mask| mask.get("image_url"))
+                .map(String::as_str),
+            Some("https://cdn.example/mask.png")
+        );
+        assert_eq!(request.n, Some(2));
+        assert_eq!(request.size.as_deref(), Some("1024x1024"));
+        assert_eq!(request.quality.as_deref(), Some("high"));
+        assert_eq!(request.background.as_deref(), Some("transparent"));
+        assert_eq!(request.moderation.as_deref(), Some("low"));
+        assert_eq!(request.input_fidelity.as_deref(), Some("high"));
+        assert_eq!(request.output_format.as_deref(), Some("webp"));
     }
 
     #[tokio::test]
@@ -828,6 +960,8 @@ mod tests {
             { "url": "https://cdn.example/ref.png" }
         ]));
         parameters["vendor"] = serde_json::json!("kling");
+        parameters["negativePrompt"] = serde_json::json!("blurry, watermark");
+        parameters["resolution"] = serde_json::json!("2k");
         let outcome = provider
             .dispatch(
                 &sample_record("text_to_image"),
@@ -849,6 +983,12 @@ mod tests {
             Some("https://cdn.example/ref.png")
         );
         assert_eq!(request.aspect_ratio.as_deref(), Some("1:1"));
+        assert_eq!(request.n, Some(2));
+        assert_eq!(
+            request.negative_prompt.as_deref(),
+            Some("blurry, watermark")
+        );
+        assert_eq!(request.resolution.as_deref(), Some("2k"));
         assert_eq!(outcome.record.status, GenerationStatus::Running);
         assert_eq!(
             outcome.record.source_job_id.as_deref(),
@@ -888,6 +1028,33 @@ mod tests {
             gateway.last_kling_image_request.lock().unwrap().is_none(),
             "no contract-invalid request reaches the vendor"
         );
+    }
+
+    #[tokio::test]
+    async fn openai_only_mask_controls_are_not_silently_dropped_by_other_vendors() {
+        for vendor in ["google", "vidu", "kling", "jimeng"] {
+            let gateway = Arc::new(ScriptedGateway::default());
+            let provider = ImageGenerationProviderAdapter::new(gateway, "openai");
+            let mut parameters = reference_parameters(serde_json::json!([
+                { "url": "https://cdn.example/ref.png" }
+            ]));
+            parameters["vendor"] = serde_json::json!(vendor);
+            parameters["mask"] = serde_json::json!("https://cdn.example/mask.png");
+            let error = provider
+                .dispatch(
+                    &sample_record("image_edit"),
+                    &command("catalog/image-edit", Some(parameters)),
+                    &context(),
+                )
+                .await
+                .expect_err("vendors without mask support must reject it");
+            assert!(
+                error
+                    .to_string()
+                    .contains("does not support mask or inputFidelity"),
+                "{vendor} must fail closed instead of dropping the mask: {error}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1035,6 +1202,9 @@ mod tests {
             { "url": "https://cdn.example/ref.png" }
         ]));
         parameters["vendor"] = serde_json::json!("jimeng");
+        parameters["background"] = serde_json::json!("transparent");
+        parameters["outputFormat"] = serde_json::json!("png");
+        parameters["watermark"] = serde_json::json!(true);
         let outcome = provider
             .dispatch(
                 &sample_record("text_to_image"),
@@ -1057,6 +1227,9 @@ mod tests {
         );
         assert_eq!(request.size.as_deref(), Some("1024x1024"));
         assert_eq!(request.response_format.as_deref(), Some("url"));
+        assert_eq!(request.background.as_deref(), Some("transparent"));
+        assert_eq!(request.output_format.as_deref(), Some("png"));
+        assert_eq!(request.watermark, Some(true));
         assert_eq!(request.seed, None, "no seed supplied by the fixture");
         assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
         assert_eq!(
@@ -1071,6 +1244,54 @@ mod tests {
         let usage = outcome.usage.expect("volcengine usage is reported");
         assert_eq!(usage.image_count, 1);
         assert_eq!(usage.input_tokens, 1200);
+    }
+
+    #[tokio::test]
+    async fn volcengine_base64_image_response_becomes_a_data_uri() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.volcengine_image_response.lock().unwrap() = Some(
+            serde_json::from_str(
+                r#"{
+                    "data": [
+                        { "b64_json": "aW1hZ2U=", "output_format": "jpeg" }
+                    ],
+                    "usage": { "generated_images": 1, "total_tokens": 1200 }
+                }"#,
+            )
+            .expect("volcengine base64 response fixture"),
+        );
+        let provider = ImageGenerationProviderAdapter::new(gateway.clone(), "openai");
+
+        let mut parameters = reference_parameters(serde_json::json!([]));
+        parameters["vendor"] = serde_json::json!("volcengine");
+        parameters["responseFormat"] = serde_json::json!("b64_json");
+        parameters["outputFormat"] = serde_json::json!("jpeg");
+        let outcome = provider
+            .dispatch(
+                &sample_record("text_to_image"),
+                &command("volcengine/doubao-seedream-4-0-250828", Some(parameters)),
+                &context(),
+            )
+            .await
+            .expect("volcengine base64 dispatch succeeds");
+
+        let request = gateway
+            .last_volcengine_image_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("volcengine request captured");
+        assert_eq!(request.response_format.as_deref(), Some("b64_json"));
+        assert_eq!(
+            outcome.results[0]
+                .resource_snapshot
+                .as_ref()
+                .unwrap()
+                .url
+                .as_deref(),
+            Some("data:image/jpeg;base64,aW1hZ2U=")
+        );
+        assert_eq!(outcome.usage.unwrap().image_count, 1);
     }
 
     #[tokio::test]

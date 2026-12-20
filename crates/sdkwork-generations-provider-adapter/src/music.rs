@@ -161,6 +161,18 @@ mod surfaces {
         _selection: &VendorSelection,
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        if inputs.audio_url.is_some()
+            || inputs.is_instrumental.is_some()
+            || inputs.lyrics_optimizer.is_some()
+            || inputs.sample_rate.is_some()
+            || inputs.audio_bitrate.is_some()
+            || inputs.audio_format.is_some()
+        {
+            return Err(GenerationsError::InvalidInput(
+                "suno music does not support reference audio or MiniMax audio controls; choose minimax or omit those fields"
+                    .to_string(),
+            ));
+        }
         let prompt = if record.operation_type == "lyrics_to_music" {
             compose_lyrics_prompt(inputs)
         } else {
@@ -208,12 +220,23 @@ mod surfaces {
         _selection: &VendorSelection,
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        if inputs.tags.is_some()
+            || inputs.title.is_some()
+            || inputs.negative_tags.is_some()
+            || inputs.duration_seconds.is_some()
+        {
+            return Err(GenerationsError::InvalidInput(
+                "minimax music does not support tags, title, negativeTags, or durationSeconds; choose suno or omit those fields"
+                    .to_string(),
+            ));
+        }
         let model = if inputs.model.trim().is_empty() {
             "music-3.0".to_string()
         } else {
             inputs.model.clone()
         };
         let request = MiniMaxMusicGenerationRequest {
+            audio_url: inputs.audio_url.clone(),
             audio_setting: build_minimax_audio_setting(inputs),
             is_instrumental: inputs.is_instrumental,
             lyrics: minimax_lyrics(record, inputs),
@@ -533,7 +556,8 @@ mod tests {
                 "lyrics": "[Verse]\nmoonlight",
                 "audioFormat": "wav",
                 "sampleRate": 44100,
-                "isInstrumental": false
+                "isInstrumental": false,
+                "audioUrl": "https://cdn.example/reference-song.wav"
             }),
         );
         let outcome = dispatch(gateway.clone(), &sample_record("lyrics_to_music"), &command).await;
@@ -556,6 +580,10 @@ mod tests {
             .expect("minimax request captured");
         assert_eq!(request.model, "music-3.0");
         assert_eq!(request.output_format.as_deref(), Some("url"));
+        assert_eq!(
+            request.audio_url.as_deref(),
+            Some("https://cdn.example/reference-song.wav")
+        );
         assert_eq!(request.lyrics.as_deref(), Some("[Verse]\nmoonlight"));
         let setting = request.audio_setting.as_ref().unwrap();
         assert_eq!(setting.sample_rate, Some(44100));

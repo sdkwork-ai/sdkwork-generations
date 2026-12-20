@@ -5,8 +5,8 @@
 //! extracted from the command `parameters` object with vendor-specific names
 //! kept alongside the shared generation config keys.
 
-use serde_json::Value;
 use sdkwork_intelligence_generations_service::domain::models::CreateGenerationCommandRequest;
+use serde_json::Value;
 
 /// Canonical vendor slugs supported by the adapters.
 pub const VENDOR_OPENAI: &str = "openai";
@@ -33,7 +33,10 @@ pub struct VendorSelection {
 ///
 /// Precedence: explicit `parameters.vendor` > `vendor/` model prefix > default
 /// vendor for the modality.
-pub fn resolve_vendor(command: &CreateGenerationCommandRequest, default_vendor: &str) -> VendorSelection {
+pub fn resolve_vendor(
+    command: &CreateGenerationCommandRequest,
+    default_vendor: &str,
+) -> VendorSelection {
     let raw_model = command.model.as_deref().unwrap_or_default().trim();
     let parameters = command.parameters.as_ref();
     let explicit_vendor = parameters
@@ -149,8 +152,8 @@ pub fn normalize_generation_mode(value: &str) -> String {
             "start_end_frame"
         }
         "first_frame" | "firstframe" | "start_frame" => "image_to_video",
-        "multi_reference" | "multireference" | "multi_ref" | "omni_reference"
-        | "omnireference" | "all_around" => "reference_to_video",
+        "multi_reference" | "multireference" | "multi_ref" | "omni_reference" | "omnireference"
+        | "all_around" => "reference_to_video",
         other => other,
     }
     .to_string()
@@ -164,7 +167,20 @@ pub struct GenerationCommandInputs {
     pub image_count: Option<i64>,
     pub size: Option<String>,
     pub quality: Option<String>,
+    /// OpenAI image style preset (`vivid`/`natural`), distinct from the
+    /// numeric ElevenLabs `style` exaggeration parameter.
+    pub image_style: Option<String>,
     pub response_format: Option<String>,
+    /// OpenAI/gpt-image output format (`png`/`webp`/`jpeg`).
+    pub output_format: Option<String>,
+    /// Optional edit mask URL; sent only by surfaces that support inpainting.
+    pub mask_url: Option<String>,
+    /// Output background mode (`transparent`/`opaque`/`auto`).
+    pub background: Option<String>,
+    /// Content-moderation level.
+    pub moderation: Option<String>,
+    /// Edit input fidelity preset (`low`/`high`/`auto`).
+    pub input_fidelity: Option<String>,
     pub aspect_ratio: Option<String>,
     pub resolution: Option<String>,
     pub duration_seconds: Option<f64>,
@@ -190,6 +206,9 @@ pub struct GenerationCommandInputs {
     pub mode: Option<String>,
     pub cfg_scale: Option<f64>,
     pub loop_enabled: Option<bool>,
+    /// Vendor watermark toggle for surfaces that expose one (Seedance,
+    /// Volcengine images, Vidu video).
+    pub watermark: Option<bool>,
     /// Whether the vendor should return synchronized audio (video) when the
     /// model supports it.
     pub audio: Option<bool>,
@@ -197,6 +216,10 @@ pub struct GenerationCommandInputs {
     /// model profile (`reference_to_video`, `start_end_frame`, ...).
     pub generation_mode: Option<String>,
     pub reference_images: Vec<String>,
+    /// Role-tagged first frame when `referenceAssets` names one. Adapters use
+    /// this before positional images so a trailing frame listed earlier cannot
+    /// be mistaken for the start frame.
+    pub first_frame_image: Option<String>,
     pub reference_image_tail: Option<String>,
     pub reference_videos: Vec<String>,
     pub audio_url: Option<String>,
@@ -333,7 +356,12 @@ impl GenerationCommandInputs {
 
         let reference_assets: Vec<String> = reference_asset_entries
             .iter()
-            .filter(|entry| matches!(asset_role(entry).as_str(), "reference_image" | "first_frame" | "last_frame"))
+            .filter(|entry| {
+                matches!(
+                    asset_role(entry).as_str(),
+                    "reference_image" | "first_frame" | "last_frame"
+                )
+            })
             .filter_map(|entry| asset_locator(entry))
             .collect();
         // The last frame has a dedicated wire field; a role-tagged tail frame
@@ -341,6 +369,10 @@ impl GenerationCommandInputs {
         let asset_image_tail: Option<String> = reference_asset_entries
             .iter()
             .filter(|entry| asset_role(entry) == "last_frame")
+            .find_map(|entry| asset_locator(entry));
+        let first_frame_image: Option<String> = reference_asset_entries
+            .iter()
+            .filter(|entry| asset_role(entry) == "first_frame")
             .find_map(|entry| asset_locator(entry));
         // Driving audio (avatar / lip-sync) travels as `audioUrl`.
         let asset_audio_url: Option<String> = reference_asset_entries
@@ -364,23 +396,20 @@ impl GenerationCommandInputs {
                     .or_else(|| params.get("driving_videos"))
             })
             .and_then(|value| {
-                value
-                    .as_str()
-                    .map(|url| vec![url.to_string()])
-                    .or_else(|| {
-                        value.as_array().map(|entries| {
-                            entries
-                                .iter()
-                                .filter_map(|entry| {
-                                    entry
-                                        .get("url")
-                                        .or_else(|| entry.get("videoUrl"))
-                                        .and_then(serde_json::Value::as_str)
-                                        .map(str::to_string)
-                                })
-                                .collect::<Vec<_>>()
-                        })
+                value.as_str().map(|url| vec![url.to_string()]).or_else(|| {
+                    value.as_array().map(|entries| {
+                        entries
+                            .iter()
+                            .filter_map(|entry| {
+                                entry
+                                    .get("url")
+                                    .or_else(|| entry.get("videoUrl"))
+                                    .and_then(serde_json::Value::as_str)
+                                    .map(str::to_string)
+                            })
+                            .collect::<Vec<_>>()
                     })
+                })
             })
             .unwrap_or_default();
 
@@ -390,7 +419,13 @@ impl GenerationCommandInputs {
             image_count: number_from(&["imageCount", "image_count", "n"]).map(|value| value as i64),
             size: string_from(&["size", "imageSize"]),
             quality: string_from(&["quality"]),
+            image_style: string_from(&["imageStyle", "image_style", "style"]),
             response_format: string_from(&["responseFormat", "response_format"]),
+            output_format: string_from(&["outputFormat", "output_format"]),
+            mask_url: string_from(&["mask", "maskUrl", "mask_url", "maskImage", "mask_image"]),
+            background: string_from(&["background"]),
+            moderation: string_from(&["moderation"]),
+            input_fidelity: string_from(&["inputFidelity", "input_fidelity"]),
             aspect_ratio: string_from(&["aspectRatio", "aspect_ratio"]),
             resolution: string_from(&["resolution"]),
             duration_seconds: number_from(&["durationSeconds", "duration_seconds", "duration"]),
@@ -424,17 +459,18 @@ impl GenerationCommandInputs {
                 })
                 .and_then(|config| config.get("loop"))
                 .and_then(serde_json::Value::as_bool),
+            watermark: bool_from(&["watermark"]),
             generation_mode: string_from(&["generationMode", "generation_mode"])
                 .map(|mode| normalize_generation_mode(&mode)),
             audio: bool_from(&["audio", "generateAudio", "generate_audio"]),
+            first_frame_image,
             reference_images,
             // An explicit `imageTail` / `lastFrame` wins; otherwise the
             // role-tagged `last_frame` asset from the composer is the tail.
             reference_image_tail: string_from(&["imageTail", "image_tail", "lastFrame"])
                 .or(asset_image_tail),
             reference_videos,
-            audio_url: string_from(&["audioUrl", "audio_url", "audio"])
-                .or(asset_audio_url),
+            audio_url: string_from(&["audioUrl", "audio_url", "audio"]).or(asset_audio_url),
             audio_text: string_from(&["audioText", "audio_text"]),
             input_asset_ids: command.input_asset_ids.clone().unwrap_or_default(),
         }
@@ -465,6 +501,14 @@ impl GenerationCommandInputs {
 
     /// First reference image, if any.
     pub fn first_reference_image(&self) -> Option<String> {
+        if let Some(frame) = self
+            .first_frame_image
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return Some(frame.to_string());
+        }
         self.reference_images
             .iter()
             .find(|value| !value.trim().is_empty())
@@ -537,9 +581,7 @@ pub fn video_duration_rule(
             Some(VideoDurationRule::Discrete(&[4, 8, 12, 16, 20]))
         }
         "openai" => Some(VideoDurationRule::Discrete(&[4, 8, 12])),
-        "google" if model.starts_with("veo-3") => {
-            Some(VideoDurationRule::Discrete(&[4, 6, 8]))
-        }
+        "google" if model.starts_with("veo-3") => Some(VideoDurationRule::Discrete(&[4, 6, 8])),
         "google" if model.starts_with("veo-") => Some(VideoDurationRule::Range { min: 5, max: 8 }),
         "kuaishou" => Some(VideoDurationRule::Range { min: 3, max: 15 }),
         "vidu" => Some(VideoDurationRule::Range { min: 1, max: 16 }),
@@ -671,7 +713,8 @@ mod tests {
         assert_eq!(selection.vendor, VENDOR_KLING);
         assert_eq!(selection.model, "kling-v2-6");
 
-        let selection_from_prefix = resolve_vendor(&command_with_model("kuaishou/kling-v2-6"), "openai");
+        let selection_from_prefix =
+            resolve_vendor(&command_with_model("kuaishou/kling-v2-6"), "openai");
         assert_eq!(selection_from_prefix.vendor, VENDOR_KLING);
         assert_eq!(selection_from_prefix.model, "kling-v2-6");
     }
@@ -782,10 +825,57 @@ mod tests {
             ],
             "frame roles still land in the ordered image list"
         );
-        assert_eq!(inputs.first_reference_image().as_deref(), Some("https://cdn.example/first.png"));
-        assert_eq!(inputs.reference_image_tail.as_deref(), Some("https://cdn.example/last.png"));
-        assert_eq!(inputs.first_reference_video().as_deref(), Some("https://cdn.example/motion.mp4"));
-        assert_eq!(inputs.audio_url.as_deref(), Some("https://cdn.example/voice.mp3"));
+        assert_eq!(
+            inputs.first_reference_image().as_deref(),
+            Some("https://cdn.example/first.png")
+        );
+        assert_eq!(
+            inputs.reference_image_tail.as_deref(),
+            Some("https://cdn.example/last.png")
+        );
+        assert_eq!(
+            inputs.first_reference_video().as_deref(),
+            Some("https://cdn.example/motion.mp4")
+        );
+        assert_eq!(
+            inputs.audio_url.as_deref(),
+            Some("https://cdn.example/voice.mp3")
+        );
+    }
+
+    #[test]
+    fn shared_image_style_and_watermark_are_read_from_parameters() {
+        let mut command = command_with_model("openai/gpt-image-2");
+        command.parameters = Some(serde_json::json!({
+            "style": "vivid",
+            "watermark": true
+        }));
+        let selection = resolve_vendor(&command, VENDOR_OPENAI);
+        let inputs = GenerationCommandInputs::from_command(&command, &selection);
+        assert_eq!(inputs.image_style.as_deref(), Some("vivid"));
+        assert_eq!(inputs.watermark, Some(true));
+    }
+
+    #[test]
+    fn role_tagged_first_frame_wins_even_before_a_listed_last_frame() {
+        let mut command = command_with_model("kling/kling-v3");
+        command.parameters = Some(serde_json::json!({
+            "referenceAssets": [
+                { "role": "last_frame", "url": "https://cdn.example/last.png" },
+                { "role": "first_frame", "url": "https://cdn.example/first.png" }
+            ]
+        }));
+        let selection = resolve_vendor(&command, VENDOR_OPENAI);
+        let inputs = GenerationCommandInputs::from_command(&command, &selection);
+        assert_eq!(
+            inputs.first_reference_image().as_deref(),
+            Some("https://cdn.example/first.png"),
+            "the role-tagged first frame must not be replaced by an earlier last frame"
+        );
+        assert_eq!(
+            inputs.reference_image_tail.as_deref(),
+            Some("https://cdn.example/last.png")
+        );
     }
 
     #[test]
@@ -802,8 +892,14 @@ mod tests {
         let selection = resolve_vendor(&command, VENDOR_OPENAI);
         let inputs = GenerationCommandInputs::from_command(&command, &selection);
 
-        assert_eq!(inputs.reference_image_tail.as_deref(), Some("https://cdn.example/explicit-last.png"));
-        assert_eq!(inputs.audio_url.as_deref(), Some("https://cdn.example/explicit.mp3"));
+        assert_eq!(
+            inputs.reference_image_tail.as_deref(),
+            Some("https://cdn.example/explicit-last.png")
+        );
+        assert_eq!(
+            inputs.audio_url.as_deref(),
+            Some("https://cdn.example/explicit.mp3")
+        );
     }
 
     #[test]
@@ -878,7 +974,10 @@ mod tests {
         command.parameters = Some(serde_json::json!({ "generationMode": "reference_to_video" }));
         let selection = resolve_vendor(&command, "vidu");
         let inputs = GenerationCommandInputs::from_command(&command, &selection);
-        assert_eq!(inputs.generation_mode.as_deref(), Some("reference_to_video"));
+        assert_eq!(
+            inputs.generation_mode.as_deref(),
+            Some("reference_to_video")
+        );
     }
 
     /// Every catalog vendor code the creative picker can emit must resolve to
@@ -935,8 +1034,28 @@ mod tests {
         // listed as wired: selecting it must fail honestly at the gateway
         // rather than appear complete.
         let table: [(&str, &[&str]); 5] = [
-            ("image", &["openai", "nano-banana", "vidu", "kling", "volcengine", "jimeng"]),
-            ("video", &["openai", "nano-banana", "kling", "vidu", "volcengine", "jimeng"]),
+            (
+                "image",
+                &[
+                    "openai",
+                    "nano-banana",
+                    "vidu",
+                    "kling",
+                    "volcengine",
+                    "jimeng",
+                ],
+            ),
+            (
+                "video",
+                &[
+                    "openai",
+                    "nano-banana",
+                    "kling",
+                    "vidu",
+                    "volcengine",
+                    "jimeng",
+                ],
+            ),
             ("music", &["suno", "minimax"]),
             ("voice", &["openai", "elevenlabs", "volcengine", "jimeng"]),
             ("sfx", &["elevenlabs"]),
@@ -979,9 +1098,11 @@ mod tests {
         let sora = inputs_with_duration(Some(8.0), None);
         assert!(validate_video_duration("openai", "sora-2", "text_to_video", &sora).is_ok());
         let sora_odd = inputs_with_duration(Some(10.0), None);
-        assert!(validate_video_duration("openai", "sora-2", "text_to_video", &sora_odd)
-            .unwrap_err()
-            .contains("4/8/12"));
+        assert!(
+            validate_video_duration("openai", "sora-2", "text_to_video", &sora_odd)
+                .unwrap_err()
+                .contains("4/8/12")
+        );
         let extend = inputs_with_duration(Some(16.0), None);
         assert!(
             validate_video_duration("openai", "sora-2", "video_extend", &extend).is_ok(),
@@ -989,25 +1110,42 @@ mod tests {
         );
 
         let veo5 = inputs_with_duration(Some(5.0), None);
-        assert!(validate_video_duration("google", "veo-3.1-generate-preview", "text_to_video", &veo5)
-            .is_err());
+        assert!(validate_video_duration(
+            "google",
+            "veo-3.1-generate-preview",
+            "text_to_video",
+            &veo5
+        )
+        .is_err());
         let veo6 = inputs_with_duration(Some(6.0), None);
-        assert!(validate_video_duration("google", "veo-3.1-generate-preview", "text_to_video", &veo6)
-            .is_ok());
+        assert!(validate_video_duration(
+            "google",
+            "veo-3.1-generate-preview",
+            "text_to_video",
+            &veo6
+        )
+        .is_ok());
 
         let kling20 = inputs_with_duration(Some(20.0), None);
-        assert!(validate_video_duration("kuaishou", "kling-v3", "text_to_video", &kling20).is_err());
+        assert!(
+            validate_video_duration("kuaishou", "kling-v3", "text_to_video", &kling20).is_err()
+        );
         let vidu16 = inputs_with_duration(Some(16.0), None);
         assert!(validate_video_duration("vidu", "viduq3-pro", "text_to_video", &vidu16).is_ok());
         let seedance31 = inputs_with_duration(Some(31.0), None);
-        assert!(
-            validate_video_duration("bytedance", "doubao-seedance-2-5-260623", "text_to_video", &seedance31)
-                .is_err()
-        );
+        assert!(validate_video_duration(
+            "bytedance",
+            "doubao-seedance-2-5-260623",
+            "text_to_video",
+            &seedance31
+        )
+        .is_err());
         let fractional = inputs_with_duration(Some(5.5), None);
-        assert!(validate_video_duration("kuaishou", "kling-v3", "text_to_video", &fractional)
-            .unwrap_err()
-            .contains("whole seconds"));
+        assert!(
+            validate_video_duration("kuaishou", "kling-v3", "text_to_video", &fractional)
+                .unwrap_err()
+                .contains("whole seconds")
+        );
     }
 
     #[test]
@@ -1026,15 +1164,19 @@ mod tests {
         assert!(validate_video_aspect_ratio("kuaishou", "kling-v3", &kling_square).is_ok());
 
         let seedance_wide = inputs_with_duration(None, Some("21:9"));
-        assert!(
-            validate_video_aspect_ratio("bytedance", "doubao-seedance-2-0-260128", &seedance_wide)
-                .is_ok()
-        );
+        assert!(validate_video_aspect_ratio(
+            "bytedance",
+            "doubao-seedance-2-0-260128",
+            &seedance_wide
+        )
+        .is_ok());
         let seedance_unknown = inputs_with_duration(None, Some("5:4"));
-        assert!(
-            validate_video_aspect_ratio("bytedance", "doubao-seedance-2-0-260128", &seedance_unknown)
-                .is_err()
-        );
+        assert!(validate_video_aspect_ratio(
+            "bytedance",
+            "doubao-seedance-2-0-260128",
+            &seedance_unknown
+        )
+        .is_err());
         // An unconstrained vendor passes anything through.
         assert!(validate_video_aspect_ratio("suno", "suno-v6", &seedance_unknown).is_ok());
     }
@@ -1049,7 +1191,13 @@ mod tests {
             image_count: None,
             size: None,
             quality: None,
+            image_style: None,
             response_format: None,
+            output_format: None,
+            mask_url: None,
+            background: None,
+            moderation: None,
+            input_fidelity: None,
             aspect_ratio: aspect_ratio.map(str::to_string),
             resolution: None,
             duration_seconds,
@@ -1075,9 +1223,11 @@ mod tests {
             mode: None,
             cfg_scale: None,
             loop_enabled: None,
+            watermark: None,
             audio: None,
             generation_mode: None,
             reference_images: Vec::new(),
+            first_frame_image: None,
             reference_image_tail: None,
             reference_videos: Vec::new(),
             audio_url: None,

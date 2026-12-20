@@ -126,6 +126,7 @@ mod surfaces {
         record: &GenerationRecord,
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_unmapped_speech_controls("openai", inputs)?;
         let model = model_or_default(inputs, "gpt-4o-mini-tts");
         let request = OpenAiSpeechCreateRequest {
             input: inputs.prompt.clone(),
@@ -164,7 +165,9 @@ mod surfaces {
             })?;
         let model = model_or_default(inputs, "eleven_multilingual_v2");
         let request = ElevenLabsTextToSpeechRequest {
+            language_code: inputs.language.clone(),
             model_id: Some(model.clone()),
+            seed: inputs.seed,
             text: inputs.prompt.clone(),
             voice_settings: voice_settings(inputs),
             ..Default::default()
@@ -206,6 +209,7 @@ mod surfaces {
         selection: &VendorSelection,
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_unmapped_speech_controls("volcengine", inputs)?;
         let model = model_or_default(inputs, "doubao-tts");
         let request = OpenAiSpeechCreateRequest {
             input: inputs.prompt.clone(),
@@ -338,6 +342,23 @@ fn voice_settings(inputs: &GenerationCommandInputs) -> Option<ElevenLabsVoiceSet
         || inputs.style.is_some()
         || inputs.speed.is_some())
     .then_some(settings)
+}
+
+fn reject_unmapped_speech_controls(
+    vendor: &str,
+    inputs: &GenerationCommandInputs,
+) -> Result<(), GenerationsError> {
+    if inputs.language.is_some()
+        || inputs.seed.is_some()
+        || inputs.stability.is_some()
+        || inputs.similarity.is_some()
+        || inputs.style.is_some()
+    {
+        return Err(GenerationsError::InvalidInput(format!(
+            "{vendor} speech does not support language, seed, stability, similarity, or style; choose elevenlabs or omit those controls"
+        )));
+    }
+    Ok(())
 }
 
 fn speech_bytes(
@@ -551,6 +572,8 @@ mod tests {
                 "voiceId": "21m00Tcm4TlvDq8ikWAM",
                 "stability": 0.4,
                 "similarity": 0.8,
+                "languageCode": "en",
+                "seed": 42,
             }),
         );
         let outcome = dispatch(gateway.clone(), &command).await;
@@ -575,6 +598,8 @@ mod tests {
         assert_eq!(voice_id, "21m00Tcm4TlvDq8ikWAM");
         assert_eq!(request.model_id.as_deref(), Some("eleven_multilingual_v2"));
         assert_eq!(request.text, "hello world");
+        assert_eq!(request.language_code.as_deref(), Some("en"));
+        assert_eq!(request.seed, Some(42));
         let settings = request.voice_settings.expect("voice settings mapped");
         assert_eq!(settings.stability, Some(0.4));
         assert_eq!(settings.similarity_boost, Some(0.8));

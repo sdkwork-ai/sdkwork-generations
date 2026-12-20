@@ -121,7 +121,23 @@ impl GenerationProvider for VideoGenerationProviderAdapter {
                     selection.vendor
                 )));
             }
+            "video_extend"
+                if !matches!(selection.vendor.as_str(), "openai" | "nano-banana" | "veo") =>
+            {
+                return Err(GenerationsError::InvalidInput(format!(
+                    "video_extend is not supported by vendor {:?}; supported vendors: openai",
+                    selection.vendor
+                )));
+            }
             _ => {}
+        }
+        if inputs.watermark.is_some()
+            && !matches!(selection.vendor.as_str(), "vidu" | "volcengine" | "jimeng")
+        {
+            return Err(GenerationsError::InvalidInput(format!(
+                "{:?} video surface does not support watermark; choose vidu, volcengine, or jimeng",
+                selection.vendor
+            )));
         }
         match selection.vendor.as_str() {
             "openai" => dispatch_openai(provider, &record, &inputs).await,
@@ -465,7 +481,9 @@ async fn dispatch_kling(
         callback_url: None,
         cfg_scale: inputs.cfg_scale,
         duration: inputs.duration_seconds.map(|value| value as i64),
-        image: references.first().cloned(),
+        image: inputs
+            .first_reference_image()
+            .or_else(|| references.first().cloned()),
         image_tail,
         mode,
         model: (!inputs.model.is_empty()).then(|| inputs.model.clone()),
@@ -613,6 +631,7 @@ async fn dispatch_vidu_motion_sync(
         payload: None,
         template,
         video_urls: Some(inputs.reference_videos.clone()),
+        watermark: inputs.watermark,
         ..Default::default()
     };
     let task = adapter
@@ -664,6 +683,7 @@ async fn dispatch_vidu(
                 prompt: inputs.prompt.clone(),
                 resolution: inputs.vidu_resolution(),
                 seed: inputs.seed,
+                watermark: inputs.watermark,
                 ..Default::default()
             };
             adapter
@@ -695,6 +715,7 @@ async fn dispatch_vidu(
                 prompt: Some(inputs.prompt.clone()).filter(|value| !value.is_empty()),
                 resolution: inputs.vidu_resolution(),
                 seed: inputs.seed,
+                watermark: inputs.watermark,
                 ..Default::default()
             };
             adapter
@@ -719,6 +740,7 @@ async fn dispatch_vidu(
                 prompt: Some(inputs.prompt.clone()).filter(|value| !value.is_empty()),
                 resolution: inputs.vidu_resolution(),
                 seed: inputs.seed,
+                watermark: inputs.watermark,
                 ..Default::default()
             };
             adapter
@@ -728,7 +750,7 @@ async fn dispatch_vidu(
                 .map_err(crate::media_sdk_error)?
         }
         other => {
-            if other != "video_extend" && other != "start_end_frame" {
+            if other != "start_end_frame" {
                 return Err(GenerationsError::InvalidInput(format!(
                     "vidu does not support generation mode {other:?}"
                 )));
@@ -741,7 +763,9 @@ async fn dispatch_vidu(
                 .filter(|value| !value.trim().is_empty())
                 .cloned()
                 .collect();
-            let start = frames.first().cloned();
+            let start = inputs
+                .first_reference_image()
+                .or_else(|| frames.first().cloned());
             let end = inputs
                 .reference_image_tail
                 .clone()
@@ -764,6 +788,7 @@ async fn dispatch_vidu(
                 prompt: Some(inputs.prompt.clone()).filter(|value| !value.is_empty()),
                 resolution: inputs.vidu_resolution(),
                 seed: inputs.seed,
+                watermark: inputs.watermark,
                 ..Default::default()
             };
             adapter
@@ -825,7 +850,9 @@ async fn dispatch_volcengine(
     };
     match generation_mode {
         "start_end_frame" => {
-            let start = references.first().cloned();
+            let start = inputs
+                .first_reference_image()
+                .or_else(|| references.first().cloned());
             let end = inputs
                 .reference_image_tail
                 .clone()
@@ -859,8 +886,11 @@ async fn dispatch_volcengine(
             // commands that name no generation mode keep the historical shape
             // (every reference forwarded as `reference_image`).
             if inputs.generation_mode.as_deref() == Some("image_to_video") {
-                if let Some(first) = references.first() {
-                    push_image(first, "first_frame", &mut content);
+                if let Some(first) = inputs
+                    .first_reference_image()
+                    .or_else(|| references.first().cloned())
+                {
+                    push_image(&first, "first_frame", &mut content);
                 }
             } else {
                 for reference in &references {
@@ -880,6 +910,21 @@ async fn dispatch_volcengine(
             }),
             role: Some("reference_video".to_string()),
             r#type: "video_url".to_string(),
+            ..Default::default()
+        });
+    }
+    if let Some(audio) = inputs
+        .audio_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        content.push(VolcengineContentPart {
+            audio_url: Some(cloudrouter_open_sdk::models::ArkAudioSource {
+                url: audio.to_string(),
+            }),
+            role: Some("reference_audio".to_string()),
+            r#type: "audio_url".to_string(),
             ..Default::default()
         });
     }
@@ -924,6 +969,12 @@ async fn dispatch_volcengine(
     // choice must reach the vendor body so the render matches the UI toggle.
     if let Some(audio) = inputs.audio {
         body["generate_audio"] = serde_json::Value::Bool(audio);
+    }
+    if let Some(seed) = inputs.seed {
+        body["seed"] = serde_json::json!(seed);
+    }
+    if let Some(watermark) = inputs.watermark {
+        body["watermark"] = serde_json::Value::Bool(watermark);
     }
     let response = adapter
         .gateway
@@ -1602,7 +1653,10 @@ mod video_lifecycle_tests {
             .unwrap()
             .clone()
             .expect("vidu template request captured");
-        assert_eq!(request.images, vec!["https://cdn.example/person.png".to_string()]);
+        assert_eq!(
+            request.images,
+            vec!["https://cdn.example/person.png".to_string()]
+        );
         assert_eq!(
             request.video_urls.as_deref(),
             Some(["https://cdn.example/dance.mp4".to_string()].as_slice()),
@@ -1831,6 +1885,8 @@ mod video_lifecycle_tests {
         let mut command = command("volcengine/doubao-seedance-2-0-260128");
         command.parameters = Some(serde_json::json!({
             "vendor": "volcengine",
+            "seed": 42,
+            "watermark": true,
             "generationConfig": {
                 "resolution": "1080P",
                 "aspectRatio": "16:9",
@@ -1853,6 +1909,8 @@ mod video_lifecycle_tests {
         assert_eq!(request["resolution"], serde_json::json!("1080p"));
         assert_eq!(request["ratio"], serde_json::json!("16:9"));
         assert_eq!(request["duration"], serde_json::json!(4));
+        assert_eq!(request["seed"], serde_json::json!(42));
+        assert_eq!(request["watermark"], serde_json::json!(true));
     }
 
     #[tokio::test]
@@ -1947,6 +2005,28 @@ mod video_lifecycle_tests {
     }
 
     #[tokio::test]
+    async fn non_openai_video_extend_is_rejected_instead_of_creating_another_video() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        let provider = VideoGenerationProviderAdapter::new(gateway, "openai");
+        for vendor in ["kling", "vidu", "volcengine"] {
+            let mut command = command(&format!("{vendor}/catalog-model"));
+            command.parameters = Some(serde_json::json!({
+                "vendor": vendor,
+                "referenceVideos": [{ "url": "https://cdn.example/source.mp4" }]
+            }));
+            let error = provider
+                .dispatch(&sample_record("video_extend"), &command, &context())
+                .await
+                .expect_err("only OpenAI exposes the video extension surface");
+            assert!(
+                error.to_string().contains("video_extend")
+                    && error.to_string().contains("not supported"),
+                "{vendor} must reject video_extend explicitly: {error}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn role_tagged_reference_assets_reach_the_seedance_frame_roles() {
         // End-to-end through the adapter: the composer's role-tagged
         // `referenceAssets` (not a flat image list) must produce the vendor's
@@ -1965,9 +2045,12 @@ mod video_lifecycle_tests {
             "vendor": "bytedance",
             // The composer's own spelling, translated by the adapter.
             "generationMode": "first_last_frame",
+            // The composer can list a tail before its first frame; content
+            // role order must still follow the semantic start/end roles.
             "referenceAssets": [
+                { "role": "last_frame", "kind": "image", "url": "https://cdn.example/last.png" },
                 { "role": "first_frame", "kind": "image", "url": "https://cdn.example/first.png" },
-                { "role": "last_frame", "kind": "image", "url": "https://cdn.example/last.png" }
+                { "role": "audio", "kind": "audio", "url": "https://cdn.example/narration.mp3" }
             ]
         }));
         provider
@@ -1985,12 +2068,7 @@ mod video_lifecycle_tests {
         let frames: Vec<(&str, &str)> = content
             .iter()
             .filter(|part| part["type"] == "image_url")
-            .filter_map(|part| {
-                Some((
-                    part["role"].as_str()?,
-                    part["image_url"]["url"].as_str()?,
-                ))
-            })
+            .filter_map(|part| Some((part["role"].as_str()?, part["image_url"]["url"].as_str()?)))
             .collect();
         assert_eq!(
             frames,
@@ -1999,6 +2077,16 @@ mod video_lifecycle_tests {
                 ("last_frame", "https://cdn.example/last.png"),
             ],
             "role-tagged assets must become first_frame/last_frame parts"
+        );
+        let audio: Vec<&str> = content
+            .iter()
+            .filter(|part| part["type"] == "audio_url")
+            .filter_map(|part| part["audio_url"]["url"].as_str())
+            .collect();
+        assert_eq!(
+            audio,
+            vec!["https://cdn.example/narration.mp3"],
+            "reference_audio must become an audio_url content part"
         );
     }
 
@@ -2063,9 +2151,11 @@ mod video_lifecycle_tests {
         command.parameters = Some(serde_json::json!({
             "vendor": "kuaishou",
             "generationMode": "first_last_frame",
+            // Deliberately list the tail first: the role, not the array
+            // position, decides which image is the Kling start frame.
             "referenceAssets": [
-                { "role": "first_frame", "kind": "image", "url": "https://cdn.example/first.png" },
-                { "role": "last_frame", "kind": "image", "url": "https://cdn.example/last.png" }
+                { "role": "last_frame", "kind": "image", "url": "https://cdn.example/last.png" },
+                { "role": "first_frame", "kind": "image", "url": "https://cdn.example/first.png" }
             ]
         }));
         provider
@@ -2380,9 +2470,10 @@ mod video_lifecycle_tests {
         command.parameters = Some(serde_json::json!({
             "vendor": "vidu",
             "generationMode": "start_end_frame",
-            "referenceImages": [
-                { "url": "https://cdn.example/start.png" },
-                { "url": "https://cdn.example/end.png" }
+            // The role decides start/end even when the tail is listed first.
+            "referenceAssets": [
+                { "role": "last_frame", "kind": "image", "url": "https://cdn.example/end.png" },
+                { "role": "first_frame", "kind": "image", "url": "https://cdn.example/start.png" }
             ],
             "generationConfig": { "durationSeconds": 5 }
         }));
