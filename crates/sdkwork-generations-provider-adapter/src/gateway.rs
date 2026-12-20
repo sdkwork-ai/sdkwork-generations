@@ -798,54 +798,29 @@ fn resolve_media_base_url_with(
     deployment_profile: Option<&str>,
 ) -> Result<String, MediaClientError> {
     use sdkwork_utils_rust::service_base_url::{
-        is_standalone_profile, resolve, BaseUrlSource, ServiceBaseUrlRequest, ServiceMode,
+        resolve, BaseUrlSource, ServiceBaseUrlRequest, ServiceMode,
     };
+    let _ = deployment_profile;
 
-    // Only an explicitly declared `standalone` profile composes the target
-    // in-process. `is_standalone_profile(None)` is also true (an absent profile
-    // defaults to standalone for *listener* purposes), but treating an unset
-    // profile as embedded here would make every split deployment unresolvable
-    // and disable the registry path entirely — the regression this change fixes.
-    let declared_standalone =
-        deployment_profile.is_some_and(|value| is_standalone_profile(Some(value)));
-    let mode = if declared_standalone {
-        ServiceMode::Embedded
-    } else {
-        ServiceMode::Split
-    };
-    // Precedence (§5.2): explicit per-surface override > healthy registry
-    // instance > authored topology URL.
-    //
-    // The dedicated media-gateway setting is an *explicit override*, not a
-    // topology authored URL, and that distinction decides whether an embedded
-    // deployment can dispatch at all: `resolve` stops at `EmbeddedInProcess`
-    // before it ever considers `authored_public_url`, so passing the dedicated
-    // setting as authored left every `standalone` composition with an empty
-    // provider registry and every generation command answering 50201 — even
-    // though the topology authored the media gateway origin and a dev gateway
-    // API key for exactly this hop. The override is the documented escape hatch
-    // for that case (`service_base_url` precedence tier 1, honored in both
-    // modes), so the operator's explicit value is what is passed here. The
-    // shared platform origin stays authored: it is a cloud topology value and
-    // must not masquerade as a per-surface override.
+    // This adapter always reaches CloudRouter through the generated open-api
+    // SDK, so it always consumes an HTTP surface. A standalone gateway composes
+    // CloudRouter in-process, but it registers that surface (and its open-api
+    // alias) in the HTTP service registry before dependency assemblies build
+    // their clients, and embedded consumers are expected to resolve those
+    // registered endpoints. Short-circuiting to `EmbeddedInProcess` here would
+    // leave every standalone provider registry empty and ignore all replicas.
+    // Keeping `Split` mode makes the registry the authoritative, load-balanced
+    // target; the explicit override and authored origin remain fallback tiers.
+    let mode = ServiceMode::Split;
+    // Precedence (APP_SDK_INTEGRATION_SPEC 搂5.2): explicit per-surface
+    // override > healthy registry instance > authored topology URL. The
+    // registry is the authoritative path for standalone and split deployments
+    // alike; the other tiers only cover registry absence or operator overrides.
     let resolved = resolve(
         &ServiceBaseUrlRequest::new("cloudrouter", mode)
             .with_explicit_override(explicit)
             .with_authored_public_url(authored),
     );
-    // Classify the outcome before unwrapping: an in-process composition is a
-    // distinct diagnosis from "nothing is configured", and collapsing both into
-    // the generic message is what hides the standalone-profile case.
-    if resolved.source() == BaseUrlSource::EmbeddedInProcess {
-        return Err(MediaClientError::BaseUrlUnresolved(
-            "the standalone profile composes cloudrouter in-process and no media gateway \
-             override is configured, so the media dispatch has no target; set \
-             SDKWORK_GENERATIONS_MEDIA_GATEWAY_BASE_URL to the open-api origin that serves \
-             this deployment's own ingress (the container's in-process listener, for example \
-             http://127.0.0.1:3900) together with SDKWORK_GENERATIONS_MEDIA_GATEWAY_API_KEY"
-                .to_owned(),
-        ));
-    }
     let Some(base_url) = resolved
         .base_url()
         .map(str::to_owned)
@@ -863,7 +838,7 @@ fn resolve_media_base_url_with(
         BaseUrlSource::Registry => {
             tracing::debug!(%base_url, "media gateway resolved through the HTTP service registry");
         }
-        _ => tracing::debug!(%base_url, "media gateway resolved from the authored topology URL"),
+        _ => tracing::debug!(%base_url, "media gateway resolved from an explicit override or authored topology URL"),
     }
     Ok(base_url)
 }

@@ -116,16 +116,20 @@ fn media_gateway_never_falls_back_to_a_loopback_origin() {
     );
     std::env::remove_var("SDKWORK_GENERATIONS_PLATFORM_API_GATEWAY_HTTP_URL");
 
-    // 6. The standalone profile composes cloudrouter in-process: no HTTP origin
-    //    exists, and the failure says so rather than inventing one.
+    // 6. The standalone profile still resolves its media gateway through the
+    //    HTTP service registry (the gateway registers its in-process CloudRouter
+    //    open-api surface before dependency assemblies build clients). With no
+    //    registry target and no authored fallback it reports the missing setting
+    //    rather than inventing a loopback origin.
     std::env::set_var("SDKWORK_GENERATIONS_DEPLOYMENT_PROFILE", "standalone");
-    let embedded = match CloudRouterMediaGateway::new(&empty_settings("")) {
-        Ok(_) => panic!("embedded mode must not build an outbound client"),
+    let unresolved = match CloudRouterMediaGateway::new(&empty_settings("")) {
+        Ok(_) => panic!("standalone without registry or authored origin must not build a client"),
         Err(error) => error.to_string(),
     };
     assert!(
-        embedded.contains("in-process"),
-        "the embedded diagnostic must name the in-process composition, got: {embedded}"
+        unresolved.contains("SDKWORK_GENERATIONS_MEDIA_GATEWAY_BASE_URL")
+            && unresolved.contains("No loopback origin is derived"),
+        "the standalone diagnostic must name the missing setting without inventing a loopback origin, got: {unresolved}"
     );
 }
 

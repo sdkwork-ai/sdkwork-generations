@@ -44,12 +44,12 @@ impl HttpServiceRegistry for SwitchableRegistry {
 
 #[test]
 fn media_gateway_follows_the_registry_target_and_online_failover() {
-    // Base-URL resolution reads the declared deployment profile (APP_SDK_INTEGRATION_SPEC
-    // §5.2). A `standalone` profile legitimately composes cloudrouter in-process
-    // and resolves no HTTP origin, so pin a split profile — using the app-scoped
-    // key this application's `etc/` topology emits — rather than inheriting
-    // whatever the invoking shell happens to export.
-    std::env::set_var("SDKWORK_GENERATIONS_DEPLOYMENT_PROFILE", "cloud");
+    // The generations media adapter always consumes the CloudRouter open-api
+    // surface over HTTP. Even the standalone profile must resolve the gateway's
+    // registered CloudRouter endpoint (the gateway registers it before building
+    // dependency assemblies), so this test pins standalone and proves the
+    // registry target is still resolved and followed on failover.
+    std::env::set_var("SDKWORK_GENERATIONS_DEPLOYMENT_PROFILE", "standalone");
     std::env::remove_var("SDKWORK_DEPLOYMENT_PROFILE");
     // The registry is the production path only when no explicit per-surface
     // override is configured (§5.2 precedence: explicit > registry > authored).
