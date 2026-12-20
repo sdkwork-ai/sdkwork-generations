@@ -255,6 +255,24 @@ impl GenerationsMcpService {
     }
 
     #[tool(
+        name = "generation.speech.options",
+        description = "List speech providers, models, selectable voices, vendor-managed voice libraries, and backend defaults."
+    )]
+    async fn speech_options(
+        &self,
+        Parameters(_input): Parameters<crate::dto::SpeechOptionsInput>,
+    ) -> Result<Json<crate::dto::SpeechOptionsToolOutput>, Json<GenerationsMcpToolError>> {
+        let options = self
+            .port
+            .list_speech_options()
+            .await
+            .map_err(|error| Json(tool_error(&error)))?;
+        Ok(Json(crate::dto::SpeechOptionsToolOutput {
+            options: serde_json::to_value(options).expect("speech options serialize to JSON"),
+        }))
+    }
+
+    #[tool(
         name = "generation.audio.transcribe",
         description = "Transcribe an audio URL to text (speech-to-text)."
     )]
@@ -442,6 +460,7 @@ impl ServerHandler for GenerationsMcpService {
                 "Media generation tools: generation.image.create, generation.video.create, \
                  generation.video.extend, generation.video.avatar, generation.video.motion, \
                  generation.sound-effect.generate, generation.speech.create, \
+                 generation.speech.options, \
                  generation.audio.transcribe, generation.audio.translate, \
                  generation.music.create. Async vendors return a generation id; the matching \
                  retrieve tool waits for completion by default and returns the finished \

@@ -207,6 +207,18 @@ pub struct GenerateVideoExtendInput {
     pub audio: Option<bool>,
 }
 
+/// Input for `speech.options` (read-only; no filters).
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeechOptionsInput {}
+
+/// Result wrapper for the RMCP `generation.speech.options` tool.
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct SpeechOptionsToolOutput {
+    /// Providers, models, voices and backend defaults.
+    pub options: serde_json::Value,
+}
+
 /// Input for `generation.speech.create`.
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]

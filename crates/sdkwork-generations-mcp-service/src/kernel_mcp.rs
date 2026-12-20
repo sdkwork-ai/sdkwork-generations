@@ -110,6 +110,12 @@ impl GenerationsMcpProvider {
                 "media.generation.voice",
             ),
             self.descriptor(
+                "speech.options",
+                "List speech providers, models, selectable voices, vendor-managed voice libraries, and backend defaults.",
+                serde_json::to_value(schemars::schema_for!(crate::dto::SpeechOptionsInput)).expect("speech options schema serializes"),
+                "media.generation.voice.read",
+            ),
+            self.descriptor(
                 "audio.transcribe",
                 "Transcribe an audio URL to text.",
                 serde_json::to_value(schemars::schema_for!(TranscribeAudioInput)).expect("transcribe schema serializes"),

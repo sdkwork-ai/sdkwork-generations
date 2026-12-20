@@ -9,7 +9,8 @@ use sdkwork_intelligence_generations_service::domain::models::{
 use crate::dto::{
     GenerateAvatarVideoInput, GenerateImageInput, GenerateMotionMimicryInput, GenerateMusicInput,
     GenerateSoundEffectInput, GenerateVideoExtendInput, GenerateVideoInput,
-    GenerationRetrieveInput, SynthesizeSpeechInput, TranscribeAudioInput, TranslateAudioInput,
+    GenerationRetrieveInput, SpeechOptionsInput, SynthesizeSpeechInput, TranscribeAudioInput,
+    TranslateAudioInput,
 };
 use crate::port::GenerationsMcpPort;
 
@@ -26,6 +27,9 @@ sdkwork-generations MCP capabilities
   generation record pipeline.
   Speech synthesis: openai, elevenlabs, volcengine/jimeng, minimax; transcription and \
   translation via the OpenAI-compatible whisper surface.
+  Speech provider/model/voice choices and backend defaults: speech.options. Use its \
+  selectable voices with the matching vendor; custom or cloned voice ids must stay on \
+  their owning vendor. _catalog_dynamic is a vendor library marker, not a voice id.
   Music generation: suno, mureka, minimax, elevenlabs. Sound effects: elevenlabs.
   Video extension: the same video surfaces accept a source video.
 
@@ -53,6 +57,7 @@ pub fn invoke(
         "video.motion" => create_motion_mimicry(port, arguments_json),
         "video.retrieve" => retrieve(port, arguments_json),
         "speech.create" => create_speech(port, arguments_json),
+        "speech.options" => speech_options(port, arguments_json),
         "audio.transcribe" => create_transcription(port, arguments_json),
         "audio.translate" => create_translation(port, arguments_json),
         "music.create" => create_music(port, arguments_json),
@@ -109,6 +114,21 @@ fn create_speech(
         None,
     );
     run_create(port, GenerationModality::Voice, "speech", &command, input.idempotency_key.as_deref())
+}
+
+fn speech_options(
+    port: &Arc<dyn GenerationsMcpPort>,
+    arguments_json: &str,
+) -> Result<String, String> {
+    let _input: SpeechOptionsInput = parse_arguments(arguments_json)?;
+    let port = Arc::clone(port);
+    blocking_runtime()
+        .block_on(async move {
+            port.list_speech_options()
+                .await
+                .map_err(|error| error.to_string())
+        })
+        .and_then(|options| serde_json::to_string(&options).map_err(|error| error.to_string()))
 }
 
 fn create_video_extend(

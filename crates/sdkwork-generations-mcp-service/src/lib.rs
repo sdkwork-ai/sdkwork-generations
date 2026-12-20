@@ -643,7 +643,7 @@ mod tests {
             .iter()
             .map(|tool| tool.name.to_string())
             .collect::<Vec<_>>();
-        assert_eq!(names.len(), 13);
+        assert_eq!(names.len(), 14);
         for expected in [
             "generation.image.create",
             "generation.image.retrieve",
@@ -653,6 +653,7 @@ mod tests {
             "generation.video.avatar",
             "generation.video.motion",
             "generation.speech.create",
+            "generation.speech.options",
             "generation.audio.transcribe",
             "generation.audio.translate",
             "generation.music.create",
@@ -1037,7 +1038,7 @@ mod kernel_mcp_tests {
             .list_tools(GENERATIONS_MCP_SERVER_ID)
             .expect("tools list");
 
-        assert_eq!(tools.len(), 13);
+        assert_eq!(tools.len(), 14);
         for tool in &tools {
             assert!(
                 tool.tool_id.starts_with("mcp__generations__"),

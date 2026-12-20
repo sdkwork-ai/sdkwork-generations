@@ -33,6 +33,7 @@ pub use ports::delivery::{
 };
 pub use ports::provider::UnconfiguredGenerationAssetPort;
 pub use service::{build_app_routes, GenerationsService, GenerationsServiceState};
+pub use service::speech_options::speech_options;
 
 /// HTTP state alias shared across surfaces.
 pub type GenerationsHttpState = GenerationsServiceState;

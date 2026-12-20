@@ -5,7 +5,9 @@ use sdkwork_intelligence_generations_service::domain::models::{
     CreateGenerationCommandRequest, GenerationModality, GenerationRecord, GenerationResult,
 };
 use sdkwork_intelligence_generations_service::error::GenerationsError;
-use sdkwork_intelligence_generations_service::ports::{ListResultsParams, ListTimelineParams};
+use sdkwork_intelligence_generations_service::ports::{
+    ListResultsParams, ListTimelineParams, SpeechOptions,
+};
 use sdkwork_intelligence_generations_service::{
     GenerationsRequestContext, GenerationsService, GenerationsServiceState,
 };
@@ -66,6 +68,13 @@ pub trait GenerationsMcpPort: Send + Sync {
         ),
         GenerationsError,
     >;
+
+    /// Read speech provider/model/voice options and backend defaults.
+    async fn list_speech_options(&self) -> Result<SpeechOptions, GenerationsError> {
+        Err(GenerationsError::Provider(
+            "speech voice catalog is not configured on this MCP port".to_owned(),
+        ))
+    }
 }
 
 /// Production port backed by the generations service state.
@@ -101,6 +110,11 @@ impl StateGenerationsMcpPort {
 
 #[async_trait]
 impl GenerationsMcpPort for StateGenerationsMcpPort {
+    async fn list_speech_options(&self) -> Result<SpeechOptions, GenerationsError> {
+        let context = self.context();
+        sdkwork_intelligence_generations_service::speech_options(&self.state, &context).await
+    }
+
     async fn create_generation(
         &self,
         modality: GenerationModality,
