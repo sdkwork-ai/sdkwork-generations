@@ -126,7 +126,10 @@ pub(crate) fn canceled_outcome(record: &GenerationRecord) -> GenerationDispatchO
 /// Timeline event describing a provider failure.
 pub(crate) fn failure_event(record: &GenerationRecord, message: &str) -> GenerationTimelineEvent {
     GenerationTimelineEvent {
-        id: format!("{}:provider-failed", record.id),
+        // One event per provider failure: a retried generation that fails
+        // again stores its own attempt history row and must also keep its own
+        // timeline entry (timeline appends dedupe by id).
+        id: format!("{}:provider-failed:{}", record.id, uuid::Uuid::new_v4()),
         generation_id: record.id.clone(),
         event_type: "generation.provider_failed".to_string(),
         message: Some(message.to_string()),
@@ -138,7 +141,9 @@ pub(crate) fn failure_event(record: &GenerationRecord, message: &str) -> Generat
 /// Timeline event describing an accepted async provider task.
 pub(crate) fn task_event(record: &GenerationRecord, task_id: &str) -> GenerationTimelineEvent {
     GenerationTimelineEvent {
-        id: format!("{}:provider-task", record.id),
+        // A retry creates a new provider task; its acceptance event must not
+        // collide with the task event of an earlier attempt.
+        id: format!("{}:provider-task:{}", record.id, uuid::Uuid::new_v4()),
         generation_id: record.id.clone(),
         event_type: "generation.provider_task".to_string(),
         message: Some(format!("provider task {task_id} accepted")),
@@ -206,4 +211,52 @@ pub(crate) fn with_resolved_vendor(record: &GenerationRecord, vendor: &str) -> G
     let mut resolved = record.clone();
     resolved.source_provider = Some(vendor.to_string());
     resolved
+}
+
+#[cfg(test)]
+mod timeline_event_id_tests {
+    use super::*;
+    use sdkwork_intelligence_generations_service::domain::models::{
+        GenerationModality, GenerationRecord, GenerationStatus,
+    };
+
+    fn record() -> GenerationRecord {
+        GenerationRecord {
+            id: "gen-1".to_string(),
+            tenant_id: "t".to_string(),
+            organization_id: None,
+            conversation_id: None,
+            user_id: "u".to_string(),
+            modality: GenerationModality::Image,
+            operation_type: "text_to_image".to_string(),
+            source_provider: None,
+            source_job_id: None,
+            prompt_preview: None,
+            status: GenerationStatus::Running,
+            favorite: false,
+            result_count: 0,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn retried_provider_events_keep_unique_timeline_ids() {
+        let record = record();
+        assert_ne!(
+            task_event(&record, "task-1").id,
+            task_event(&record, "task-2").id,
+            "a retry's new provider task must not be deduped against the old task event"
+        );
+        assert_ne!(
+            failure_event(&record, "first failure").id,
+            failure_event(&record, "second failure").id,
+            "a retried generation that fails again must keep its own failure event"
+        );
+        assert_ne!(
+            failure_event(&record, "same message").id,
+            failure_event(&record, "same message").id,
+            "two failures with identical text still produce distinct events"
+        );
+    }
 }
