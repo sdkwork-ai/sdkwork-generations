@@ -107,6 +107,14 @@ pub struct GenerationDeliverySnapshot {
     /// Scope row the decision came from (`tenant` / `organization` / `user`).
     pub source_scope_type: Option<String>,
     pub source_scope_id: Option<String>,
+    /// Absolute epoch-millis expiry of the vendor-hosted asset, stamped when
+    /// the generation completes (finished_at + vendor TTL).
+    pub assets_expires_at_epoch_ms: Option<i64>,
+    /// Provider URL retained for a remote-only result.
+    pub remote_url: Option<String>,
+    /// Current delivery state: `pending` while a Drive copy may still happen,
+    /// `skipped` when the policy keeps the vendor reference only.
+    pub delivery_state: GenerationDeliveryState,
 }
 
 impl GenerationDeliverySnapshot {
@@ -134,6 +142,9 @@ impl GenerationDeliverySnapshot {
             vendor_asset_ttl_seconds: None,
             source_scope_type: None,
             source_scope_id: None,
+            assets_expires_at_epoch_ms: None,
+            remote_url: None,
+            delivery_state: GenerationDeliveryState::Pending,
         }
     }
 
@@ -168,6 +179,26 @@ impl GenerationDeliverySnapshot {
     /// (i.e. no Drive copy will ever be produced for it).
     pub fn keeps_remote_reference_only(&self) -> bool {
         !self.delivery_mode.copies_to_drive()
+    }
+
+    /// Stamp the completion of the generation onto the snapshot.
+    ///
+    /// The vendor URL expiry is derived from the TTL the storage center
+    /// reported at creation time (`finished_at + ttl`). A `remote_only` policy
+    /// settles as `skipped` (no Drive copy will ever be produced); a
+    /// `to_drive` policy stays `pending` for the delivery executor.
+    pub fn complete_delivery(&mut self, finished_at_epoch_ms: i64, remote_url: Option<String>) {
+        if remote_url.is_some() {
+            self.remote_url = remote_url;
+        }
+        if let Some(expires) = self.assets_expires_at_epoch_ms(finished_at_epoch_ms) {
+            self.assets_expires_at_epoch_ms = Some(expires);
+        }
+        self.delivery_state = if self.delivery_mode.copies_to_drive() {
+            GenerationDeliveryState::Pending
+        } else {
+            GenerationDeliveryState::Skipped
+        };
     }
 }
 
@@ -244,5 +275,35 @@ mod tests {
         assert!(GenerationDeliveryState::Imported.is_terminal());
         assert!(GenerationDeliveryState::Expired.is_terminal());
         assert_eq!(GenerationDeliveryState::parse("unknown"), None);
+    }
+
+    #[test]
+    fn completion_stamps_the_vendor_url_expiry_and_settles_the_state() {
+        // remote_only: the vendor URL is kept and its expiry comes from the TTL.
+        let mut remote = snapshot();
+        remote.vendor_asset_ttl_seconds = Some(3_600);
+        remote.complete_delivery(1_000, Some("https://vendor.example/media.mp4".to_owned()));
+        assert_eq!(remote.assets_expires_at_epoch_ms, Some(3_601_000));
+        assert_eq!(
+            remote.remote_url.as_deref(),
+            Some("https://vendor.example/media.mp4")
+        );
+        assert_eq!(remote.delivery_state, GenerationDeliveryState::Skipped);
+        assert!(remote.delivery_state.is_terminal());
+
+        // No TTL -> no expiry is invented.
+        let mut unknown_ttl = snapshot();
+        unknown_ttl.complete_delivery(1_000, Some("https://vendor.example/a.png".to_owned()));
+        assert_eq!(unknown_ttl.assets_expires_at_epoch_ms, None);
+        assert_eq!(unknown_ttl.delivery_state, GenerationDeliveryState::Skipped);
+
+        // to_drive: expiry still recorded (download deadline) and the delivery
+        // stays pending for the executor.
+        let mut drive = snapshot();
+        drive.delivery_mode = GenerationDeliveryMode::ToDrive;
+        drive.vendor_asset_ttl_seconds = Some(7_200);
+        drive.complete_delivery(2_000, Some("https://vendor.example/a.png".to_owned()));
+        assert_eq!(drive.assets_expires_at_epoch_ms, Some(7_202_000));
+        assert_eq!(drive.delivery_state, GenerationDeliveryState::Pending);
     }
 }

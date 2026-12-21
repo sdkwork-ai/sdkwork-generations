@@ -331,6 +331,7 @@ fn resource_snapshot(
     insert_optional(object, "url", normalize(media.url.clone()));
     insert_optional(object, "publicUrl", normalize(media.public_url.clone()));
     insert_optional(object, "uri", normalize(media.uri.clone()));
+    insert_optional(object, "expiresAt", normalize(media.expires_at.clone()));
     insert_optional(
         object,
         "mimeType",
@@ -520,7 +521,7 @@ mod tests {
                 duration_ms: None,
                 size_bytes: Some(2048),
                 checksum_sha256: Some("abc123".to_owned()),
-                metadata: None,
+                metadata: None,                expires_at: None,
             }),
             asset_id: None,
             preview_text: None,

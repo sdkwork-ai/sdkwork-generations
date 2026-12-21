@@ -3,6 +3,7 @@
 use crate::config::GenerationsConfig;
 use crate::context::GenerationsRequestContext;
 use crate::domain::admin::*;
+use crate::domain::delivery::*;
 use crate::domain::models::*;
 use crate::error::GenerationsError;
 use crate::ports::*;
@@ -36,6 +37,7 @@ struct Memory {
     reconciliation_runs: Mutex<Vec<ReconciliationRun>>,
     action_receipts: Mutex<BTreeMap<Slot, ActionReceipt>>,
     attempts: Mutex<Vec<GenerationAttempt>>,
+    deliveries: Mutex<BTreeMap<String, GenerationDeliverySnapshot>>,
     cancel_calls: Mutex<usize>,
     retry_calls: Mutex<usize>,
     favorite_calls: Mutex<usize>,
@@ -283,6 +285,22 @@ impl GenerationRepository for Memory {
             .collect();
         attempts.sort_by_key(|a| std::cmp::Reverse(a.attempt_no));
         Ok(attempts)
+    }
+    async fn save_delivery_snapshot(
+        &self,
+        snapshot: &GenerationDeliverySnapshot,
+    ) -> Result<(), GenerationsError> {
+        self.deliveries
+            .lock()
+            .unwrap()
+            .insert(snapshot.generation_id.clone(), snapshot.clone());
+        Ok(())
+    }
+    async fn get_delivery_snapshot(
+        &self,
+        generation_id: &str,
+    ) -> Result<Option<GenerationDeliverySnapshot>, GenerationsError> {
+        Ok(self.deliveries.lock().unwrap().get(generation_id).cloned())
     }
     async fn set_favorite(
         &self,
@@ -1508,7 +1526,23 @@ impl GenerationProvider for ScriptedAttemptProvider {
             drive_space_id: None,
             drive_node_id: None,
             drive_uri: None,
-            resource_snapshot: None,
+            resource_snapshot: Some(MediaResource {
+                media_resource_id: None,
+                kind: Some("image".into()),
+                source: Some("generated".into()),
+                url: Some("https://vendor.example/result.png".into()),
+                public_url: Some("https://vendor.example/result.png".into()),
+                uri: Some("https://vendor.example/result.png".into()),
+                media_type: Some("image".into()),
+                content_type: Some("image/png".into()),
+                width: None,
+                height: None,
+                duration_ms: None,
+                size_bytes: None,
+                checksum_sha256: None,
+                metadata: None,
+                expires_at: None,
+            }),
             asset_id: None,
             preview_text: None,
             created_at: "2026-12-19T00:00:00Z".into(),
@@ -1730,7 +1764,23 @@ impl GenerationProvider for SingleSuccessProvider {
             drive_space_id: None,
             drive_node_id: None,
             drive_uri: None,
-            resource_snapshot: None,
+            resource_snapshot: Some(MediaResource {
+                media_resource_id: None,
+                kind: Some("image".into()),
+                source: Some("generated".into()),
+                url: Some("https://vendor.example/result.png".into()),
+                public_url: Some("https://vendor.example/result.png".into()),
+                uri: Some("https://vendor.example/result.png".into()),
+                media_type: Some("image".into()),
+                content_type: Some("image/png".into()),
+                width: None,
+                height: None,
+                duration_ms: None,
+                size_bytes: None,
+                checksum_sha256: None,
+                metadata: None,
+                expires_at: None,
+            }),
             asset_id: None,
             preview_text: None,
             created_at: "2026-12-19T00:00:00Z".into(),
@@ -1824,4 +1874,97 @@ async fn persisting_the_same_generation_again_replaces_instead_of_accumulating_r
     .await
     .unwrap();
     assert_eq!(results.rows.lock().unwrap().len(), 1);
+}
+
+/// Storage-center policy stub: fixed delivery mode and vendor asset TTL.
+struct FixedDeliveryResolver {
+    mode: GenerationDeliveryMode,
+    ttl: Option<i32>,
+}
+
+impl GenerationDeliveryResolver for FixedDeliveryResolver {
+    fn resolve<'a>(
+        &'a self,
+        request: GenerationDeliveryResolveRequest,
+    ) -> GenerationDeliveryFuture<'a, GenerationDeliverySnapshot> {
+        Box::pin(async move {
+            let mut snapshot = GenerationDeliverySnapshot::remote_only_default(
+                request.generation_id,
+                request.tenant_id,
+                request.organization_id,
+                request.user_id,
+                request.media_kind,
+                request.vendor_code,
+            );
+            snapshot.delivery_mode = self.mode;
+            snapshot.vendor_asset_ttl_seconds = self.ttl;
+            Ok(snapshot)
+        })
+    }
+}
+
+#[tokio::test]
+async fn remote_only_results_keep_the_provider_url_and_its_expiry() {
+    let repo = Arc::new(Memory::default());
+    let results = Arc::new(Results::default());
+    let state = GenerationsServiceState::new(
+        repo.clone(),
+        results.clone(),
+        Arc::new(Timeline),
+        Arc::new(GenerationsConfig::default()),
+        Arc::new(vec![Box::new(SingleSuccessProvider {
+            calls: Mutex::new(0),
+        })]),
+        Arc::new(UnconfiguredGenerationAssetPort),
+        Arc::new(NoUsage),
+    )
+    .with_delivery_resolver(Arc::new(FixedDeliveryResolver {
+        mode: GenerationDeliveryMode::RemoteOnly,
+        ttl: Some(3_600),
+    }));
+    let created = GenerationsService::create_generation(
+        &state,
+        &owner(None),
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    let id = created.generation.id.clone();
+
+    let rows = results.rows.lock().unwrap().clone();
+    assert_eq!(rows.len(), 1);
+    let media = rows[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("provider media snapshot");
+    let expires_at = media.expires_at.clone().expect("provider URL expiry");
+    let parsed = chrono::DateTime::parse_from_rfc3339(&expires_at).expect("RFC3339 expiry");
+    let delta = parsed.timestamp() - chrono::Utc::now().timestamp();
+    assert!(
+        (3_500..=3_700).contains(&delta),
+        "expiry must be finished_at + vendor TTL, got {delta}s"
+    );
+    assert!(media.url.is_some(), "the provider URL stays on the result");
+    assert!(
+        rows[0].drive_node_id.is_none(),
+        "nothing was copied to Drive"
+    );
+    assert!(
+        rows[0].asset_id.is_none(),
+        "no asset was created automatically"
+    );
+
+    let snapshot = repo
+        .deliveries
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .expect("persisted delivery snapshot");
+    assert_eq!(snapshot.delivery_mode, GenerationDeliveryMode::RemoteOnly);
+    assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Skipped);
+    assert_eq!(snapshot.remote_url.as_deref(), media.url.as_deref());
+    assert!(snapshot.assets_expires_at_epoch_ms.is_some());
 }

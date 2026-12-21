@@ -7,9 +7,11 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use crate::domain::delivery::GenerationDeliverySnapshot;
 use crate::error::GenerationsError;
+use sdkwork_utils_rust::caller_identity::CallerCredentials;
 
 pub type GenerationDeliveryFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, GenerationsError>> + Send + 'a>>;
@@ -32,6 +34,18 @@ pub trait GenerationDeliveryResolver: Send + Sync {
         &'a self,
         request: GenerationDeliveryResolveRequest,
     ) -> GenerationDeliveryFuture<'a, GenerationDeliverySnapshot>;
+
+    /// Bind the creating caller's verified credentials for one resolution.
+    ///
+    /// Adapters that hop to the storage-center app-api (per-caller dual
+    /// tokens) return a bound resolver; in-process/default resolvers return
+    /// `None`, meaning the caller resolves with `self`.
+    fn bind_caller(
+        &self,
+        _caller: &CallerCredentials,
+    ) -> Option<Arc<dyn GenerationDeliveryResolver>> {
+        None
+    }
 }
 
 /// The cost-saving resolver used when no storage center is wired.

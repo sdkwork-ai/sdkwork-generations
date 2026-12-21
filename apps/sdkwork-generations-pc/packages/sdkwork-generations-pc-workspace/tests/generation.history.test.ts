@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   appendSdkworkGenerationArtifactToHistoryItem,
+  classifySdkworkGenerationUrlExpiry,
   createSdkworkGenerationPendingHistoryItem,
   getSdkworkGenerationPreviewKind,
   mapSdkworkGenerationArtifactsToHistoryMedia,
   mapSdkworkGenerationModalityToHistoryType,
   mapSdkworkGenerationHistoryTypeToModality,
   readSdkworkGenerationMediaUrl,
+  readSdkworkGenerationResultExpiresAt,
   restoreSdkworkGenerationSerializedConfigFromHistoryItem,
   type SdkworkGenerationArtifact,
   type SdkworkGenerationHistoryItem,
@@ -154,3 +156,39 @@ function mediaResource(
     ...(durationSeconds === undefined ? {} : { durationSeconds }),
   };
 }
+
+describe("sdkwork-generations-pc-workspace provider URL expiry", () => {
+  const now = Date.parse("2026-12-21T12:00:00Z");
+
+  it("reads the expiry from the result or its resource snapshot", () => {
+    expect(
+      readSdkworkGenerationResultExpiresAt({
+        expiresAt: "2026-12-22T00:00:00Z",
+      }),
+    ).toBe("2026-12-22T00:00:00Z");
+    expect(
+      readSdkworkGenerationResultExpiresAt({
+        resourceSnapshot: { expiresAt: "2026-12-22T00:00:00Z" },
+      }),
+    ).toBe("2026-12-22T00:00:00Z");
+    expect(
+      readSdkworkGenerationResultExpiresAt({
+        resourceSnapshot: { access: { expiresAt: "2026-12-22T00:00:00Z" } },
+      }),
+    ).toBe("2026-12-22T00:00:00Z");
+    expect(
+      readSdkworkGenerationResultExpiresAt({
+        resourceSnapshot: { url: "https://vendor.example/a.png" },
+      }),
+    ).toBeUndefined();
+    expect(readSdkworkGenerationResultExpiresAt(undefined)).toBeUndefined();
+  });
+
+  it("classifies valid, expiring (within 24h) and expired URLs", () => {
+    expect(classifySdkworkGenerationUrlExpiry(undefined, now)).toBeUndefined();
+    expect(classifySdkworkGenerationUrlExpiry("not-a-date", now)).toBeUndefined();
+    expect(classifySdkworkGenerationUrlExpiry("2026-12-21T11:59:59Z", now)).toBe("expired");
+    expect(classifySdkworkGenerationUrlExpiry("2026-12-21T13:00:00Z", now)).toBe("expiring");
+    expect(classifySdkworkGenerationUrlExpiry("2026-12-23T12:00:00Z", now)).toBe("valid");
+  });
+});

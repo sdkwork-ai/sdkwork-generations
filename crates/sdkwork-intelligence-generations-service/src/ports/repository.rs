@@ -7,6 +7,7 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::domain::delivery::GenerationDeliverySnapshot;
 use crate::domain::models::{
     GenerationAttempt, GenerationRecord, GenerationResult, GenerationTimelineEvent,
 };
@@ -208,6 +209,25 @@ pub trait GenerationRepository: Send + Sync {
         _generation_id: &str,
     ) -> Result<Vec<GenerationAttempt>, GenerationsError> {
         Ok(Vec::new())
+    }
+
+    /// Persist the storage-center delivery snapshot resolved for a generation.
+    /// Production upserts the row keyed by `generation_id`; implementations
+    /// without a delivery table may keep the default (no-op), which means the
+    /// caller falls back to the cost-saving `remote_only` default.
+    async fn save_delivery_snapshot(
+        &self,
+        _snapshot: &GenerationDeliverySnapshot,
+    ) -> Result<(), GenerationsError> {
+        Ok(())
+    }
+
+    /// Read the persisted delivery snapshot of a generation, when one exists.
+    async fn get_delivery_snapshot(
+        &self,
+        _generation_id: &str,
+    ) -> Result<Option<GenerationDeliverySnapshot>, GenerationsError> {
+        Ok(None)
     }
 
     /// Atomically claim a management-action idempotency key for one owner and

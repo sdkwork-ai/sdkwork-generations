@@ -91,6 +91,17 @@ async fn assemble_business_routes(
     if let Some(speech_catalog) = speech_catalog {
         state = state.with_speech_catalog_port(speech_catalog);
     }
+    match sdkwork_generations_delivery_adapter::CloudRouterDeliveryPolicyResolver::from_env() {
+        Ok(resolver) => {
+            state = state.with_delivery_resolver(Arc::new(resolver));
+        }
+        Err(error) => {
+            tracing::warn!(
+                error = %error,
+                "generation delivery policy resolver is unavailable; using the remote-only default"
+            );
+        }
+    }
 
     let app_router = sdkwork_routes_generations_app_api::build_router().with_state(state.clone());
     let backend_router = sdkwork_routes_generations_backend_api::build_router().with_state(state);
@@ -746,6 +757,89 @@ mod repository {
             self.get_record(&params.id).await
         }
 
+        async fn save_delivery_snapshot(
+            &self,
+            snapshot: &sdkwork_intelligence_generations_service::GenerationDeliverySnapshot,
+        ) -> Result<(), GenerationsError> {
+            sqlx::query(
+                r#"
+                INSERT INTO generation_delivery (
+                    id, generation_id, tenant_id, organization_id, user_id, media_kind,
+                    vendor_code, delivery_mode, drive_space_id, drive_folder_node_id,
+                    download_deadline_seconds, vendor_asset_ttl_seconds, assets_expires_at,
+                    remote_url, delivery_state, source_scope_type, source_scope_id,
+                    policy_resolved_at, updated_at
+                )
+                VALUES (
+                    'gen-delivery-' || gen_random_uuid()::text,
+                    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+                    CASE WHEN $12::bigint IS NULL THEN NULL
+                         ELSE to_timestamp($12::bigint / 1000.0) END,
+                    $13, $14, $15, $16, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                )
+                ON CONFLICT (generation_id) DO UPDATE SET
+                    tenant_id = EXCLUDED.tenant_id,
+                    organization_id = EXCLUDED.organization_id,
+                    user_id = EXCLUDED.user_id,
+                    media_kind = EXCLUDED.media_kind,
+                    vendor_code = EXCLUDED.vendor_code,
+                    delivery_mode = EXCLUDED.delivery_mode,
+                    drive_space_id = EXCLUDED.drive_space_id,
+                    drive_folder_node_id = EXCLUDED.drive_folder_node_id,
+                    download_deadline_seconds = EXCLUDED.download_deadline_seconds,
+                    vendor_asset_ttl_seconds = EXCLUDED.vendor_asset_ttl_seconds,
+                    assets_expires_at = EXCLUDED.assets_expires_at,
+                    remote_url = EXCLUDED.remote_url,
+                    delivery_state = EXCLUDED.delivery_state,
+                    source_scope_type = EXCLUDED.source_scope_type,
+                    source_scope_id = EXCLUDED.source_scope_id,
+                    updated_at = CURRENT_TIMESTAMP
+                "#,
+            )
+            .bind(&snapshot.generation_id)
+            .bind(&snapshot.tenant_id)
+            .bind(&snapshot.organization_id)
+            .bind(&snapshot.user_id)
+            .bind(&snapshot.media_kind)
+            .bind(&snapshot.vendor_code)
+            .bind(snapshot.delivery_mode.as_str())
+            .bind(&snapshot.drive_space_id)
+            .bind(&snapshot.drive_folder_node_id)
+            .bind(snapshot.download_deadline_seconds)
+            .bind(snapshot.vendor_asset_ttl_seconds)
+            .bind(snapshot.assets_expires_at_epoch_ms)
+            .bind(&snapshot.remote_url)
+            .bind(snapshot.delivery_state.as_str())
+            .bind(&snapshot.source_scope_type)
+            .bind(&snapshot.source_scope_id)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn get_delivery_snapshot(
+            &self,
+            generation_id: &str,
+        ) -> Result<
+            Option<sdkwork_intelligence_generations_service::GenerationDeliverySnapshot>,
+            GenerationsError,
+        > {
+            let row = sqlx::query_as::<_, GenerationDeliveryRow>(
+                r#"
+                SELECT generation_id, tenant_id, organization_id, user_id, media_kind,
+                       vendor_code, delivery_mode, drive_space_id, drive_folder_node_id,
+                       download_deadline_seconds, vendor_asset_ttl_seconds, assets_expires_at,
+                       remote_url, delivery_state, source_scope_type, source_scope_id
+                FROM generation_delivery
+                WHERE generation_id = $1
+                "#,
+            )
+            .bind(generation_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.map(|row| row.into_snapshot()))
+        }
+
         async fn begin_attempt(
             &self,
             generation_id: &str,
@@ -1115,6 +1209,59 @@ mod repository {
         }
     }
 
+    #[derive(sqlx::FromRow)]
+    struct GenerationDeliveryRow {
+        generation_id: String,
+        tenant_id: String,
+        organization_id: String,
+        user_id: String,
+        media_kind: String,
+        vendor_code: Option<String>,
+        delivery_mode: String,
+        drive_space_id: Option<String>,
+        drive_folder_node_id: Option<String>,
+        download_deadline_seconds: Option<i32>,
+        vendor_asset_ttl_seconds: Option<i32>,
+        assets_expires_at: Option<sqlx::types::time::OffsetDateTime>,
+        remote_url: Option<String>,
+        delivery_state: String,
+        source_scope_type: Option<String>,
+        source_scope_id: Option<String>,
+    }
+
+    impl GenerationDeliveryRow {
+        fn into_snapshot(
+            self,
+        ) -> sdkwork_intelligence_generations_service::GenerationDeliverySnapshot {
+            use sdkwork_intelligence_generations_service::{
+                GenerationDeliveryMode, GenerationDeliverySnapshot, GenerationDeliveryState,
+            };
+            GenerationDeliverySnapshot {
+                generation_id: self.generation_id,
+                tenant_id: self.tenant_id,
+                organization_id: self.organization_id,
+                user_id: self.user_id,
+                media_kind: self.media_kind,
+                vendor_code: self.vendor_code,
+                delivery_mode: GenerationDeliveryMode::parse(&self.delivery_mode)
+                    .unwrap_or(GenerationDeliveryMode::RemoteOnly),
+                drive_space_id: self.drive_space_id,
+                drive_folder_node_id: self.drive_folder_node_id,
+                download_deadline_seconds: self.download_deadline_seconds,
+                vendor_asset_ttl_seconds: self.vendor_asset_ttl_seconds,
+                source_scope_type: self.source_scope_type,
+                source_scope_id: self.source_scope_id,
+                assets_expires_at_epoch_ms: self
+                    .assets_expires_at
+                    .map(|value| value.unix_timestamp_nanos() / 1_000_000)
+                    .map(|value| value as i64),
+                remote_url: self.remote_url,
+                delivery_state: GenerationDeliveryState::parse(&self.delivery_state)
+                    .unwrap_or(GenerationDeliveryState::Pending),
+            }
+        }
+    }
+
     #[test]
     fn list_sql_without_filters_binds_owner_and_limit_only() {
         let sql = assemble_generation_list_sql(false, false, false, false, false, false);
@@ -1180,19 +1327,21 @@ mod repository {
             };
             sqlx::query(
                 r#"
-                INSERT INTO generation_result (
-                    id, generation_id, tenant_id, result_type, drive_space_id, drive_node_id,
-                    drive_uri, resource_snapshot, asset_id, preview_text, attempt_no, created_at
-                )
-                VALUES (
-                    COALESCE($1, 'gen-result-' || gen_random_uuid()::text),
-                    $2,
-                    (SELECT tenant_id FROM generation_record WHERE id = $2),
-                    $3, $4, $5, $6, $7, $8, $9,
-                    COALESCE((SELECT MAX(attempt_no) FROM generation_attempt WHERE generation_id = $2), 1),
-                    CURRENT_TIMESTAMP
-                )
-                ON CONFLICT (id) DO NOTHING
+            INSERT INTO generation_result (
+                id, generation_id, tenant_id, result_type, drive_space_id, drive_node_id,
+                drive_uri, resource_snapshot, asset_id, preview_text, attempt_no, expires_at,
+                created_at
+            )
+            VALUES (
+                COALESCE($1, 'gen-result-' || gen_random_uuid()::text),
+                $2,
+                (SELECT tenant_id FROM generation_record WHERE id = $2),
+                $3, $4, $5, $6, $7, $8, $9,
+                COALESCE((SELECT MAX(attempt_no) FROM generation_attempt WHERE generation_id = $2), 1),
+                NULLIF($10, '')::timestamptz,
+                CURRENT_TIMESTAMP
+            )
+            ON CONFLICT (id) DO NOTHING
                 "#,
             )
             .bind(&result.id)
@@ -1204,6 +1353,12 @@ mod repository {
             .bind(&snapshot_json)
             .bind(&result.asset_id)
             .bind(&result.preview_text)
+            .bind(
+                result
+                    .resource_snapshot
+                    .as_ref()
+                    .and_then(|media| media.expires_at.clone()),
+            )
             .execute(&self.pool)
             .await?;
 
@@ -1235,7 +1390,8 @@ mod repository {
                     r#"
                     INSERT INTO generation_result (
                         id, generation_id, tenant_id, result_type, drive_space_id, drive_node_id,
-                        drive_uri, resource_snapshot, asset_id, preview_text, attempt_no, created_at
+                        drive_uri, resource_snapshot, asset_id, preview_text, attempt_no,
+                        expires_at, created_at
                     )
                     VALUES (
                         COALESCE($1, 'gen-result-' || gen_random_uuid()::text),
@@ -1243,6 +1399,7 @@ mod repository {
                         (SELECT tenant_id FROM generation_record WHERE id = $2),
                         $3, $4, $5, $6, $7, $8, $9,
                         COALESCE((SELECT MAX(attempt_no) FROM generation_attempt WHERE generation_id = $2), 1),
+                        NULLIF($10, '')::timestamptz,
                         CURRENT_TIMESTAMP
                     )
                     "#,
@@ -1256,6 +1413,12 @@ mod repository {
                 .bind(&snapshot_json)
                 .bind(&result.asset_id)
                 .bind(&result.preview_text)
+                .bind(
+                    result
+                        .resource_snapshot
+                        .as_ref()
+                        .and_then(|media| media.expires_at.clone()),
+                )
                 .execute(&mut *tx)
                 .await?;
             }

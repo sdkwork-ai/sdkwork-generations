@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::config::GenerationsConfig;
 use crate::context::GenerationsRequestContext;
+use crate::domain::delivery::GenerationDeliverySnapshot;
 use crate::domain::models::{
     CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationAttempt,
     GenerationCommandResponse, GenerationModality, GenerationRecord, GenerationResult,
@@ -15,7 +16,8 @@ use crate::domain::pricing::{
 };
 use crate::error::GenerationsError;
 use crate::ports::{
-    ActionReservation, AssetPort, CreationReservation, GenerationAdminRepository,
+    ActionReservation, AssetPort, CreationReservation, DefaultRemoteOnlyDeliveryResolver,
+    GenerationAdminRepository, GenerationDeliveryResolveRequest, GenerationDeliveryResolver,
     GenerationDispatchOutcome, GenerationOwnerScope, GenerationProvider, GenerationRepository,
     GenerationResultRepository, GenerationUsageFact, GenerationUsagePort, GenerationUsageSource,
     ListGenerationsParams, ListResultsParams, ListTimelineParams, SpeechCatalogPort,
@@ -44,6 +46,7 @@ pub struct GenerationsServiceState {
     pricing_port: Arc<dyn GenerationPricingPort>,
     admin_repository: Option<Arc<dyn GenerationAdminRepository>>,
     speech_catalog: Option<Arc<dyn SpeechCatalogPort>>,
+    delivery_resolver: Arc<dyn GenerationDeliveryResolver>,
 }
 
 impl GenerationsServiceState {
@@ -72,6 +75,7 @@ impl GenerationsServiceState {
             pricing_port: Arc::new(UnconfiguredGenerationPricingPort),
             admin_repository: None,
             speech_catalog: None,
+            delivery_resolver: Arc::new(DefaultRemoteOnlyDeliveryResolver),
         }
     }
 
@@ -94,6 +98,17 @@ impl GenerationsServiceState {
     /// Wire the speech voice-catalog reader used by the options endpoint.
     pub fn with_speech_catalog_port(mut self, speech_catalog: Arc<dyn SpeechCatalogPort>) -> Self {
         self.speech_catalog = Some(speech_catalog);
+        self
+    }
+
+    /// Wire the storage-center delivery policy resolver. Without one, every
+    /// generation keeps the cost-saving `remote_only` default (vendor URL
+    /// only, nothing is copied into Drive or the asset catalog).
+    pub fn with_delivery_resolver(
+        mut self,
+        delivery_resolver: Arc<dyn GenerationDeliveryResolver>,
+    ) -> Self {
+        self.delivery_resolver = delivery_resolver;
         self
     }
 
@@ -337,6 +352,11 @@ impl GenerationsService {
                 ..Default::default()
             })
             .await?;
+        // Resolve the storage-center delivery policy while the creating caller's
+        // verified credentials are in hand; completion then applies the persisted
+        // snapshot (remote_only by default: vendor reference only, nothing is
+        // copied into Drive or the asset catalog).
+        resolve_delivery_snapshot(state, context, created, &modality).await;
         let attempt_no =
             begin_generation_attempt(state, &created.id, "create", command.model.as_deref()).await;
         let created = created.clone();
@@ -1051,8 +1071,13 @@ impl GenerationsService {
     /// Conditionally auto-save all results for a completed generation.
     ///
     /// Called by the job dispatch layer when a generation reaches `succeeded`
-    /// status and `auto_save_to_assets` is enabled in configuration. Failures
-    /// are traced but do not propagate as errors.
+    /// status and `auto_save_to_assets` is enabled in configuration. The
+    /// deployment switch only permits auto-save; the per-generation storage
+    /// policy resolved at creation must also opt in (`to_drive`), which the
+    /// storage center grants to callers that purchased the storage capability
+    /// and enabled auto-save. Without that policy the generation keeps the
+    /// provider URL only and the user saves results by hand. Failures are
+    /// traced but do not propagate as errors.
     pub async fn auto_save_results(
         state: &GenerationsServiceState,
         context: &GenerationsRequestContext,
@@ -1063,6 +1088,22 @@ impl GenerationsService {
         }
 
         if generation.status != GenerationStatus::Succeeded {
+            return;
+        }
+
+        let delivery = match state.repository.get_delivery_snapshot(&generation.id).await {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                tracing::warn!(
+                    generation_id = %generation.id,
+                    error = %error,
+                    "auto-save: failed to read the delivery snapshot"
+                );
+                None
+            }
+        };
+        if !delivery.is_some_and(|snapshot| snapshot.delivery_mode.copies_to_drive()) {
+            // Default: nothing is copied automatically (provider URL only).
             return;
         }
 
@@ -1400,13 +1441,44 @@ pub async fn persist_outcome(
     // poll or a retry must never accumulate duplicate or stale media for the
     // same record. Pending outcomes carry no results and leave existing rows
     // (and the count) untouched.
-    let has_results = !outcome.results.is_empty();
-    let result_count = has_results.then(|| outcome.results.len() as i32);
+    let outcome_status = outcome.record.status.clone();
+    let mut results = outcome.results;
+    // Expiry management: the storage-center snapshot resolved at creation
+    // carries the vendor asset TTL. Stamp the vendor URL expiry
+    // (finished_at + TTL) onto every result's media snapshot before the result
+    // set is replaced, so readers can warn before the URL stops working.
+    let delivery_snapshot = match state.repository.get_delivery_snapshot(&generation_id).await {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            tracing::warn!(
+                generation_id = %generation_id,
+                error = %error,
+                "delivery snapshot read failed"
+            );
+            None
+        }
+    };
+    let finished_at_epoch_ms = current_epoch_ms();
+    let assets_expires_at = delivery_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.assets_expires_at_epoch_ms(finished_at_epoch_ms))
+        .and_then(epoch_ms_to_rfc3339);
+    if let Some(expires_at) = assets_expires_at {
+        for result in &mut results {
+            if let Some(media) = result.resource_snapshot.as_mut() {
+                if media.expires_at.is_none() {
+                    media.expires_at = Some(expires_at.clone());
+                }
+            }
+        }
+    }
+    let has_results = !results.is_empty();
+    let result_count = has_results.then(|| results.len() as i32);
 
     if has_results {
         state
             .result_repository
-            .replace_for_generation(&generation_id, &outcome.results)
+            .replace_for_generation(&generation_id, &results)
             .await?;
     }
     for event in &outcome.timeline_events {
@@ -1462,6 +1534,28 @@ pub async fn persist_outcome(
             },
         )
         .await;
+
+    if let Some(mut snapshot) = delivery_snapshot {
+        if outcome_status == GenerationStatus::Succeeded && has_results {
+            let remote_url = results.iter().find_map(|result| {
+                result.resource_snapshot.as_ref().and_then(|media| {
+                    media
+                        .url
+                        .clone()
+                        .or_else(|| media.public_url.clone())
+                        .or_else(|| media.uri.clone())
+                })
+            });
+            snapshot.complete_delivery(finished_at_epoch_ms, remote_url);
+            if let Err(error) = state.repository.save_delivery_snapshot(&snapshot).await {
+                tracing::warn!(
+                    generation_id = %generation_id,
+                    error = %error,
+                    "delivery snapshot completion persist failed"
+                );
+            }
+        }
+    }
 
     if let Some(usage) = outcome.usage {
         record_usage(
@@ -2034,4 +2128,80 @@ fn command_metadata(command: &CreateGenerationCommandRequest) -> serde_json::Val
 /// Current UTC timestamp in RFC 3339 format.
 fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339()
+}
+
+/// Current UTC epoch milliseconds (expiry arithmetic).
+fn current_epoch_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// Format an epoch-millisecond instant as RFC 3339.
+fn epoch_ms_to_rfc3339(epoch_ms: i64) -> Option<String> {
+    chrono::DateTime::from_timestamp_millis(epoch_ms).map(|value| value.to_rfc3339())
+}
+
+/// Delivery media kind for a generation modality (the storage-center resolve
+/// contract accepts `all` / `image` / `video` / `audio`).
+fn delivery_media_kind(modality: &GenerationModality) -> &'static str {
+    match modality {
+        GenerationModality::Image => "image",
+        GenerationModality::Video => "video",
+        GenerationModality::Music
+        | GenerationModality::Audio
+        | GenerationModality::Sfx
+        | GenerationModality::Voice => "audio",
+    }
+}
+
+/// Resolve the storage-center delivery policy for a freshly created
+/// generation and persist it. Any resolver or persistence failure falls back
+/// to the cost-saving `remote_only` default and never fails the generation.
+async fn resolve_delivery_snapshot(
+    state: &GenerationsServiceState,
+    context: &GenerationsRequestContext,
+    record: &GenerationRecord,
+    modality: &GenerationModality,
+) {
+    let request = GenerationDeliveryResolveRequest {
+        generation_id: record.id.clone(),
+        tenant_id: record.tenant_id.clone(),
+        organization_id: record
+            .organization_id
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "0".to_string()),
+        user_id: record.user_id.clone(),
+        media_kind: delivery_media_kind(modality).to_string(),
+        vendor_code: record.source_provider.clone(),
+    };
+    let fallback = GenerationDeliverySnapshot::remote_only_default(
+        request.generation_id.clone(),
+        request.tenant_id.clone(),
+        request.organization_id.clone(),
+        request.user_id.clone(),
+        request.media_kind.clone(),
+        request.vendor_code.clone(),
+    );
+    let resolver = state
+        .delivery_resolver
+        .bind_caller(context.caller())
+        .unwrap_or_else(|| state.delivery_resolver.clone());
+    let snapshot = match resolver.resolve(request).await {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            tracing::warn!(
+                generation_id = %record.id,
+                error = %error,
+                "delivery policy resolve failed; keeping the remote-only default"
+            );
+            fallback
+        }
+    };
+    if let Err(error) = state.repository.save_delivery_snapshot(&snapshot).await {
+        tracing::warn!(
+            generation_id = %record.id,
+            error = %error,
+            "delivery snapshot persist failed"
+        );
+    }
 }

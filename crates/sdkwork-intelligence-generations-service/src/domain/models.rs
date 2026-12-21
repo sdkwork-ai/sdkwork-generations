@@ -246,6 +246,11 @@ pub struct MediaResource {
     #[serde(rename = "checksumSha256")]
     pub checksum_sha256: Option<String>,
     pub metadata: Option<serde_json::Value>,
+    /// Expiry of the provider-hosted URL (`url`/`publicUrl`). Absent when the
+    /// vendor does not publish a lifetime; a result saved into Drive keeps
+    /// its file id instead and no longer depends on this URL.
+    #[serde(rename = "expiresAt", default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
 }
 
 // ---------------------------------------------------------------------------

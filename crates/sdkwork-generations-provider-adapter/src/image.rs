@@ -1528,7 +1528,7 @@ fn image_result(record: &GenerationRecord, url: &str, mime_type: Option<&str>) -
             duration_ms: None,
             size_bytes: None,
             checksum_sha256: None,
-            metadata: None,
+            metadata: None,            expires_at: None,
         }),
         asset_id: None,
         preview_text: record.prompt_preview.clone(),

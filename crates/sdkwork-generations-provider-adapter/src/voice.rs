@@ -830,7 +830,7 @@ fn audio_result(
             duration_ms: duration_seconds.map(|seconds| (seconds * 1000.0) as i64),
             size_bytes: None,
             checksum_sha256: None,
-            metadata: None,
+            metadata: None,            expires_at: None,
         }),
         asset_id: None,
         preview_text: record.prompt_preview.clone(),

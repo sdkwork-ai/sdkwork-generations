@@ -2329,7 +2329,7 @@ fn video_result(record: &GenerationRecord, url: &str) -> GenerationResult {
             duration_ms: None,
             size_bytes: None,
             checksum_sha256: None,
-            metadata: None,
+            metadata: None,            expires_at: None,
         }),
         asset_id: None,
         preview_text: record.prompt_preview.clone(),

@@ -15,7 +15,11 @@ pub struct ProviderConfig {
 /// Generations service configuration.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GenerationsConfig {
-    /// When true, successfully generated media is automatically saved to assets.
+    /// Deployment-level permission for automatic saving. It defaults to false
+    /// and, even when enabled, a generation is only auto-saved when its
+    /// storage-center delivery policy is `to_drive` (the caller purchased the
+    /// storage capability and enabled auto-save). Otherwise the result keeps
+    /// its provider URL and the user saves it manually.
     #[serde(default = "default_auto_save")]
     pub auto_save_to_assets: bool,
 
@@ -57,13 +61,13 @@ pub struct GenerationsConfig {
 }
 
 fn default_auto_save() -> bool {
-    true
+    false
 }
 
 impl Default for GenerationsConfig {
     fn default() -> Self {
         Self {
-            auto_save_to_assets: true,
+            auto_save_to_assets: false,
             default_asset_project_id: None,
             image_provider: None,
             video_provider: None,
@@ -84,7 +88,7 @@ impl GenerationsConfig {
             auto_save_to_assets: std::env::var("GENERATIONS_AUTO_SAVE_TO_ASSETS")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(true),
+                .unwrap_or(false),
             default_asset_project_id: std::env::var("GENERATIONS_DEFAULT_ASSET_PROJECT_ID").ok(),
             image_provider: load_provider_config("IMAGE_PROVIDER"),
             video_provider: load_provider_config("VIDEO_PROVIDER"),

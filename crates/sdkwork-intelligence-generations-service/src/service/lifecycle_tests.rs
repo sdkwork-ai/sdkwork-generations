@@ -12,6 +12,7 @@ use async_trait::async_trait;
 
 use crate::config::GenerationsConfig;
 use crate::context::GenerationsRequestContext;
+use crate::domain::delivery::{GenerationDeliveryMode, GenerationDeliverySnapshot};
 use crate::domain::models::{
     CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationModality,
     GenerationRecord, GenerationResult, GenerationStatus, GenerationTimelineEvent,
@@ -19,7 +20,8 @@ use crate::domain::models::{
 };
 use crate::error::GenerationsError;
 use crate::ports::{
-    AssetPort, CreateGenerationParams, GenerationDispatchOutcome, GenerationOwnerScope,
+    AssetPort, CreateGenerationParams, GenerationDeliveryFuture, GenerationDeliveryResolveRequest,
+    GenerationDeliveryResolver, GenerationDispatchOutcome, GenerationOwnerScope,
     GenerationProvider, GenerationRepository, GenerationResultRepository, GenerationUsageFact,
     GenerationUsagePort, ListGenerationsParams, ListResultsParams, ListTimelineParams,
     TimelineRepository, UpdateGenerationProviderStateParams,
@@ -34,6 +36,7 @@ use crate::service::GenerationsService;
 struct InMemoryGenerationRepository {
     records: Mutex<std::collections::HashMap<String, GenerationRecord>>,
     sequence: Mutex<i64>,
+    delivery: Mutex<std::collections::HashMap<String, GenerationDeliverySnapshot>>,
 }
 
 impl InMemoryGenerationRepository {
@@ -46,15 +49,29 @@ impl InMemoryGenerationRepository {
 
 #[async_trait]
 impl GenerationRepository for InMemoryGenerationRepository {
-    async fn reserve_creation(&self, scope: &GenerationOwnerScope, _key: &str, fingerprint: &str, _modality: &str, _operation_type: &str)
-        -> Result<crate::ports::CreationReservation, GenerationsError> {
-        let created = self.create(CreateGenerationParams {
-            tenant_id: scope.tenant_id.clone(), user_id: scope.user_id.clone(),
-            organization_id: scope.organization_id.clone(), conversation_id: None,
-            modality: "image".to_owned(), operation_type: "text_to_image".to_owned(),
-            source_provider: None, source_job_id: None, prompt_preview: Some(fingerprint.to_owned()),
-            metadata: serde_json::Value::Null, input_asset_ids: Vec::new(),
-        }).await?;
+    async fn reserve_creation(
+        &self,
+        scope: &GenerationOwnerScope,
+        _key: &str,
+        fingerprint: &str,
+        _modality: &str,
+        _operation_type: &str,
+    ) -> Result<crate::ports::CreationReservation, GenerationsError> {
+        let created = self
+            .create(CreateGenerationParams {
+                tenant_id: scope.tenant_id.clone(),
+                user_id: scope.user_id.clone(),
+                organization_id: scope.organization_id.clone(),
+                conversation_id: None,
+                modality: "image".to_owned(),
+                operation_type: "text_to_image".to_owned(),
+                source_provider: None,
+                source_job_id: None,
+                prompt_preview: Some(fingerprint.to_owned()),
+                metadata: serde_json::Value::Null,
+                input_asset_ids: Vec::new(),
+            })
+            .await?;
         Ok(crate::ports::CreationReservation::Create { id: created.id })
     }
 
@@ -250,6 +267,24 @@ impl GenerationRepository for InMemoryGenerationRepository {
             record.result_count = result_count;
         }
         Ok(Some(record.clone()))
+    }
+
+    async fn save_delivery_snapshot(
+        &self,
+        snapshot: &GenerationDeliverySnapshot,
+    ) -> Result<(), GenerationsError> {
+        self.delivery
+            .lock()
+            .unwrap()
+            .insert(snapshot.generation_id.clone(), snapshot.clone());
+        Ok(())
+    }
+
+    async fn get_delivery_snapshot(
+        &self,
+        generation_id: &str,
+    ) -> Result<Option<GenerationDeliverySnapshot>, GenerationsError> {
+        Ok(self.delivery.lock().unwrap().get(generation_id).cloned())
     }
 }
 
@@ -493,6 +528,7 @@ fn media_resource(
         size_bytes: None,
         checksum_sha256: None,
         metadata: None,
+        expires_at: None,
     }
 }
 
@@ -654,22 +690,60 @@ fn owner() -> GenerationOwnerScope {
 fn service_state(
     providers: Vec<Box<dyn GenerationProvider>>,
 ) -> crate::service::GenerationsServiceState {
-    service_state_with_asset_port(providers, Arc::new(NoopAssetPort))
-}
-
-fn service_state_with_asset_port(
-    providers: Vec<Box<dyn GenerationProvider>>,
-    asset_port: Arc<dyn AssetPort>,
-) -> crate::service::GenerationsServiceState {
     crate::service::GenerationsServiceState::new(
         Arc::new(InMemoryGenerationRepository::default()),
         Arc::new(InMemoryResultRepository::default()),
         Arc::new(InMemoryTimelineRepository::default()),
         Arc::new(GenerationsConfig::default()),
         Arc::new(providers),
+        Arc::new(NoopAssetPort),
+        Arc::new(RecordingUsagePort::default()),
+    )
+}
+
+fn service_state_with_asset_port(
+    providers: Vec<Box<dyn GenerationProvider>>,
+    asset_port: Arc<dyn AssetPort>,
+) -> crate::service::GenerationsServiceState {
+    // Auto-save is opt-in: these tests exercise the enabled path (a caller
+    // whose storage policy resolved to `to_drive`).
+    let mut config = GenerationsConfig::default();
+    config.auto_save_to_assets = true;
+    crate::service::GenerationsServiceState::new(
+        Arc::new(InMemoryGenerationRepository::default()),
+        Arc::new(InMemoryResultRepository::default()),
+        Arc::new(InMemoryTimelineRepository::default()),
+        Arc::new(config),
+        Arc::new(providers),
         asset_port,
         Arc::new(RecordingUsagePort::default()),
     )
+    .with_delivery_resolver(Arc::new(AlwaysToDriveDeliveryResolver))
+}
+
+/// Storage policy for a caller that purchased the storage capability and
+/// enabled auto-save: the storage center resolves `to_drive`.
+struct AlwaysToDriveDeliveryResolver;
+
+impl GenerationDeliveryResolver for AlwaysToDriveDeliveryResolver {
+    fn resolve<'a>(
+        &'a self,
+        request: GenerationDeliveryResolveRequest,
+    ) -> GenerationDeliveryFuture<'a, GenerationDeliverySnapshot> {
+        Box::pin(async move {
+            let mut snapshot = GenerationDeliverySnapshot::remote_only_default(
+                request.generation_id,
+                request.tenant_id,
+                request.organization_id,
+                request.user_id,
+                request.media_kind,
+                request.vendor_code,
+            );
+            snapshot.delivery_mode = GenerationDeliveryMode::ToDrive;
+            snapshot.vendor_asset_ttl_seconds = Some(3_600);
+            Ok(snapshot)
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -792,6 +866,73 @@ async fn a_pending_generation_is_saved_when_the_refresh_completes_it() {
         1,
         "the refresh that completes the task saves its result"
     );
+}
+
+#[tokio::test]
+async fn remote_only_generation_is_not_auto_saved_and_manual_save_creates_the_asset_record() {
+    let openai = ScriptedProvider::new(
+        GenerationModality::Image,
+        "openai",
+        vec![DispatchBehavior::CompleteWithImage {
+            url: "https://cdn.example/provider-url.png",
+        }],
+        vec![],
+    );
+    let asset_port = Arc::new(RecordingAssetPort::default());
+    // The deployment permits auto-save, but the per-generation storage policy
+    // stayed remote_only (no storage capability / auto-save not enabled).
+    let mut config = GenerationsConfig::default();
+    config.auto_save_to_assets = true;
+    let state = crate::service::GenerationsServiceState::new(
+        Arc::new(InMemoryGenerationRepository::default()),
+        Arc::new(InMemoryResultRepository::default()),
+        Arc::new(InMemoryTimelineRepository::default()),
+        Arc::new(config),
+        Arc::new(vec![Box::new(openai)]),
+        asset_port.clone(),
+        Arc::new(RecordingUsagePort::default()),
+    );
+
+    let created = GenerationsService::create_generation(
+        &state,
+        &context(),
+        GenerationModality::Image,
+        "text_to_image",
+        &command("openai/gpt-image-2"),
+    )
+    .await
+    .expect("generation succeeds");
+    assert_eq!(created.generation.status, GenerationStatus::Succeeded);
+    assert!(
+        asset_port.saved.lock().unwrap().is_empty(),
+        "remote_only keeps the provider URL only; nothing is saved automatically"
+    );
+
+    let results = results_of(&state, &created.generation.id).await;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].asset_id, None);
+    assert!(results[0]
+        .resource_snapshot
+        .as_ref()
+        .and_then(|media| media.url.as_deref())
+        .is_some());
+
+    let saved = GenerationsService::save_to_assets(
+        &state,
+        &context(),
+        &created.generation.id,
+        &results[0].id,
+        &SaveGenerationResultToAssetsRequest {
+            tenant_id: "tenant-1".to_string(),
+            collection_id: None,
+            title: None,
+            tags: None,
+        },
+    )
+    .await
+    .expect("manual save creates the asset record");
+    assert!(saved.asset_id.is_some());
+    assert_eq!(asset_port.saved.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

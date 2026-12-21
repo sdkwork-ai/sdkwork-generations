@@ -61,6 +61,12 @@ export interface SdkworkGenerationHistoryItem {
 export interface SdkworkGenerationResultAssetState {
   resultId: string;
   assetId?: string;
+  /**
+   * Expiry of the provider-hosted URL (`resourceSnapshot.expiresAt`). Present
+   * while the result is only available from the vendor; a result saved into
+   * Drive keeps its asset/drive identity instead and no longer depends on it.
+   */
+  expiresAt?: string;
 }
 
 /** Whether every result of a history item lives in the asset catalog. */
@@ -69,6 +75,73 @@ export function isSdkworkGenerationHistoryItemSavedToAssets(
 ): boolean {
   const results = item.results ?? [];
   return results.length > 0 && results.every((result) => Boolean(result.assetId));
+}
+
+/** How soon a provider-hosted URL expires before the UI warns about it. */
+export const SDKWORK_GENERATION_URL_EXPIRING_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export type SdkworkGenerationUrlExpiryState = "expired" | "expiring" | "valid";
+
+/**
+ * Reads the provider URL expiry of a generation result.
+ *
+ * The expiry lives inside `resourceSnapshot.expiresAt` (with
+ * `resourceSnapshot.access.expiresAt` as the assets-spec spelling). The SDK
+ * types `resourceSnapshot` as a media resource without that newer field, so
+ * this reader narrows it defensively.
+ */
+export function readSdkworkGenerationResultExpiresAt(
+  result:
+    | {
+        expiresAt?: string;
+        resourceSnapshot?: unknown;
+      }
+    | null
+    | undefined,
+): string | undefined {
+  if (!result) {
+    return undefined;
+  }
+  if (typeof result.expiresAt === "string" && result.expiresAt.trim()) {
+    return result.expiresAt.trim();
+  }
+  const snapshot = result.resourceSnapshot;
+  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+    return undefined;
+  }
+  const record = snapshot as Record<string, unknown>;
+  if (typeof record.expiresAt === "string" && record.expiresAt.trim()) {
+    return record.expiresAt.trim();
+  }
+  const access = record.access;
+  if (access && typeof access === "object" && !Array.isArray(access)) {
+    const nested = (access as Record<string, unknown>).expiresAt;
+    if (typeof nested === "string" && nested.trim()) {
+      return nested.trim();
+    }
+  }
+  return undefined;
+}
+
+/** Classifies a provider URL expiry for UI feedback. */
+export function classifySdkworkGenerationUrlExpiry(
+  expiresAt: string | undefined,
+  nowMs: number = Date.now(),
+): SdkworkGenerationUrlExpiryState | undefined {
+  if (!expiresAt) {
+    return undefined;
+  }
+  const expiresMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expiresMs)) {
+    return undefined;
+  }
+  if (expiresMs <= nowMs) {
+    return "expired";
+  }
+  if (expiresMs - nowMs <= SDKWORK_GENERATION_URL_EXPIRING_WINDOW_MS) {
+    return "expiring";
+  }
+  return "valid";
 }
 
 export interface CreateSdkworkGenerationPendingHistoryItemInput {

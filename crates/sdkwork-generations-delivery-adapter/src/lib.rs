@@ -229,6 +229,13 @@ impl GenerationDeliveryResolver for CloudRouterDeliveryPolicyResolver {
     ) -> GenerationDeliveryFuture<'a, GenerationDeliverySnapshot> {
         Box::pin(async move { self.fetch(request).await })
     }
+
+    fn bind_caller(
+        &self,
+        caller: &CallerCredentials,
+    ) -> Option<std::sync::Arc<dyn GenerationDeliveryResolver>> {
+        Some(std::sync::Arc::new(self.for_caller(caller)))
+    }
 }
 
 #[cfg(test)]
