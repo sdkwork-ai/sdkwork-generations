@@ -20,4 +20,6 @@ export interface MediaResource {
   sizeBytes?: string;
   checksumSha256?: string;
   metadata?: Record<string, unknown>;
+  /** Expiry of the provider-hosted URL (RFC 3339), derived from the vendor asset TTL. Absent when the vendor publishes no lifetime or once the result lives in Drive. */
+  expiresAt?: string;
 }
