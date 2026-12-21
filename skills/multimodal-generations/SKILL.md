@@ -130,7 +130,13 @@ documented in `references/operations.md` and run through `scripts/manage.mjs`.
   `poll.timeoutSeconds` up to 600 for long video, music, or async sound-effect renders, keep
   polling the same `generationId` with `scripts/retrieve.mjs`, and never send another create
   because a poll timed out. Report a vendor-terminal `failed`/`canceled` outcome with its detail
-  instead of retrying it as a fresh creation. Stability AI image/music, xAI/Zhipu images,
+  instead of retrying it as a fresh creation. When the user explicitly asks to retry a failed or
+  canceled generation, call `scripts/manage.mjs` with `generation.retry` and the same
+  `generationId` (optional `reason`): the backend starts a new attempt on that generation, replaces
+  the previous attempt's media with the new attempt's results, and keeps the attempt history for
+  traceability; only a failed or canceled generation is retryable. Never use `generation.retry`
+  for a running generation or to change the prompt/model (that would be a new creation).
+  Stability AI image/music, xAI/Zhipu images,
   ByteDance Seedream images, MiniMax/ElevenLabs music, and all speech surfaces finish in the create call; ByteDance speech
   arrives as aggregated audio. A vendor that has no adapter for the selected action is reported as
   unsupported; never reroute the request to another vendor or modality.

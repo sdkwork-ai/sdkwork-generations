@@ -48,7 +48,7 @@
     },
     {
       "path": "references/operations.md",
-      "sha256": "6a0de5ff4e32a361ae525422dc796bf7bc238acb474139d56c7d1f34389e805c"
+      "sha256": "4228f7dbde6eae397d6772b97dd5e8115a6d2d10e135c7cbd48f138258682981"
     },
     {
       "path": "references/poster.md",
@@ -88,7 +88,7 @@
     },
     {
       "path": "SKILL.md",
-      "sha256": "1aa81d825696316bb7f1dc7fec0778a2a86b2bc16bdd63630788c3bc641bff63"
+      "sha256": "9db53b89b85b474e09be26e110e7a8bff7aec40bc5cdecbfa75d57507791903b"
     }
   ]
 }

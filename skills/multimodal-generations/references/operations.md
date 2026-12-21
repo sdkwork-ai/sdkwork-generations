@@ -18,6 +18,12 @@ generation. Send one JSON object on standard input with `action` and the fields 
 and `generation.saveToAssets`; the script generates one when omitted. Reuse it only for a retry of
 the same logical management action. Read actions and `pricing.estimate` reject `idempotencyKey`.
 
+`generation.retry` starts a new dispatch attempt for the same generation: the backend clears the
+failed/canceled attempt's vendor task id and media, replaces them with the new attempt's task and
+results, and keeps per-attempt vendor/model/task/status history for traceability. Only a `failed`
+or `canceled` generation can be retried; a running or succeeded one answers a conflict. Reuse the
+same `idempotencyKey` only for the exact same retry request (same `generationId` and reason).
+
 `generation.list` returns one page with `items` and `pageInfo`; pass `pageInfo.nextCursor` as the
 next `cursor` only while `pageInfo.hasMore` is true. `generation.timeline` pages the same way.
 `generation.favorite` carries a boolean, not a toggle. Saving to assets requires a returned
