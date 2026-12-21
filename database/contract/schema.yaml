@@ -42,3 +42,6 @@ tables:
   - name: generation_action_receipt
     lifecycle_status: active
     owner: generations-platform
+  - name: generation_attempt
+    lifecycle_status: active
+    owner: generations-platform

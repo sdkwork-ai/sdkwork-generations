@@ -165,6 +165,46 @@ pub struct GenerationTimelineEvent {
     pub created_at: String,
 }
 
+/// One dispatch attempt of a generation.
+///
+/// A retry starts a new attempt instead of overwriting the previous one's
+/// vendor identity. Each attempt keeps the `source_provider`/`source_job_id`
+/// that its dispatch actually resolved, plus its own terminal status, error
+/// and result count. A result row carries the attempt number so it can be
+/// traced back to the exact upstream job that produced it, and a retried
+/// generation can never mix results or task ids from an earlier attempt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenerationAttempt {
+    pub id: String,
+    #[serde(rename = "generationId")]
+    pub generation_id: String,
+    #[serde(rename = "tenantId")]
+    pub tenant_id: String,
+    #[serde(rename = "attemptNo")]
+    pub attempt_no: i32,
+    /// `create` for the first dispatch, `retry` for a re-dispatch.
+    pub trigger: String,
+    #[serde(rename = "sourceProvider")]
+    pub source_provider: String,
+    #[serde(rename = "requestedModel")]
+    pub requested_model: Option<String>,
+    #[serde(rename = "sourceJobId")]
+    pub source_job_id: Option<String>,
+    pub status: GenerationStatus,
+    #[serde(rename = "errorCode")]
+    pub error_code: Option<String>,
+    #[serde(rename = "errorMessage")]
+    pub error_message: Option<String>,
+    #[serde(rename = "resultCount")]
+    pub result_count: i32,
+    #[serde(rename = "startedAt")]
+    pub started_at: String,
+    #[serde(rename = "completedAt")]
+    pub completed_at: Option<String>,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+}
+
 /// Media resource descriptor attached to a generation result.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaResource {
@@ -254,7 +294,12 @@ impl CreateGenerationCommandRequest {
             tenant_id: scope.tenant_id.clone(),
             user_id: scope.user_id.clone(),
             organization_id: scope.organization_id.clone(),
-            conversation_id: self.conversation_id.as_deref().map(str::trim).filter(|id| !id.is_empty()).map(|id| id.chars().take(128).collect()),
+            conversation_id: self
+                .conversation_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(|id| id.chars().take(128).collect()),
             modality: modality.to_string(),
             operation_type: operation_type.to_owned(),
             source_provider: provider,

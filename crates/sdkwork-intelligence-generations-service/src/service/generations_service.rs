@@ -5,9 +5,9 @@ use std::sync::Arc;
 use crate::config::GenerationsConfig;
 use crate::context::GenerationsRequestContext;
 use crate::domain::models::{
-    CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationCommandResponse,
-    GenerationModality, GenerationRecord, GenerationResult, GenerationStatus,
-    GenerationTimelineEvent, PageInfo, SaveGenerationResultToAssetsRequest,
+    CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationAttempt,
+    GenerationCommandResponse, GenerationModality, GenerationRecord, GenerationResult,
+    GenerationStatus, GenerationTimelineEvent, PageInfo, SaveGenerationResultToAssetsRequest,
 };
 use crate::domain::pricing::{
     GenerationPricingError, GenerationPricingEstimate, GenerationPricingEstimateRequest,
@@ -15,10 +15,11 @@ use crate::domain::pricing::{
 };
 use crate::error::GenerationsError;
 use crate::ports::{
-    ActionReservation, AssetPort, CreationReservation, GenerationAdminRepository, GenerationDispatchOutcome, GenerationOwnerScope,
-    GenerationProvider, GenerationRepository, GenerationResultRepository, GenerationUsageFact,
-    GenerationUsagePort, GenerationUsageSource, ListGenerationsParams, ListResultsParams,
-    ListTimelineParams, SpeechCatalogPort, TimelineRepository, UpdateGenerationProviderStateParams,
+    ActionReservation, AssetPort, CreationReservation, GenerationAdminRepository,
+    GenerationDispatchOutcome, GenerationOwnerScope, GenerationProvider, GenerationRepository,
+    GenerationResultRepository, GenerationUsageFact, GenerationUsagePort, GenerationUsageSource,
+    ListGenerationsParams, ListResultsParams, ListTimelineParams, SpeechCatalogPort,
+    TimelineRepository, UpdateGenerationAttemptParams, UpdateGenerationProviderStateParams,
 };
 
 pub use super::handlers::build_app_routes;
@@ -91,10 +92,7 @@ impl GenerationsServiceState {
     }
 
     /// Wire the speech voice-catalog reader used by the options endpoint.
-    pub fn with_speech_catalog_port(
-        mut self,
-        speech_catalog: Arc<dyn SpeechCatalogPort>,
-    ) -> Self {
+    pub fn with_speech_catalog_port(mut self, speech_catalog: Arc<dyn SpeechCatalogPort>) -> Self {
         self.speech_catalog = Some(speech_catalog);
         self
     }
@@ -205,7 +203,8 @@ impl GenerationsService {
         operation_type: &str,
         command: &CreateGenerationCommandRequest,
     ) -> Result<GenerationCommandResponse, GenerationsError> {
-        Self::create_generation_for_key(state, context, modality, operation_type, command, None).await
+        Self::create_generation_for_key(state, context, modality, operation_type, command, None)
+            .await
     }
 
     /// Atomically reserve an API create before any billable provider dispatch.
@@ -228,33 +227,96 @@ impl GenerationsService {
             .vendor()
             .to_string();
         if key.is_some_and(|value| value.trim().is_empty() || value.chars().count() > 128) {
-            return Err(GenerationsError::InvalidInput("idempotencyKey must contain 1 to 128 characters".into()));
+            return Err(GenerationsError::InvalidInput(
+                "idempotencyKey must contain 1 to 128 characters".into(),
+            ));
         }
         if let Some(key) = key {
             let scope = owner_scope(context);
-            let fingerprint = serde_json::to_string(&(modality.to_string(), operation_type, &command.tenant_id, &command.organization_id, &command.prompt, &command.model, &command.parameters, &command.conversation_id, &command.input_asset_ids))
-                .map_err(|error| GenerationsError::InvalidInput(format!("cannot fingerprint generation command: {error}")))?;
+            let fingerprint = serde_json::to_string(&(
+                modality.to_string(),
+                operation_type,
+                &command.tenant_id,
+                &command.organization_id,
+                &command.prompt,
+                &command.model,
+                &command.parameters,
+                &command.conversation_id,
+                &command.input_asset_ids,
+            ))
+            .map_err(|error| {
+                GenerationsError::InvalidInput(format!(
+                    "cannot fingerprint generation command: {error}"
+                ))
+            })?;
             let modality_name = modality.to_string();
             let reservation = state
                 .repository
-                .reserve_creation(&scope, key.trim(), &fingerprint, &modality_name, operation_type)
+                .reserve_creation(
+                    &scope,
+                    key.trim(),
+                    &fingerprint,
+                    &modality_name,
+                    operation_type,
+                )
                 .await?;
             match reservation {
-                CreationReservation::Replay(record) => return Ok(GenerationCommandResponse { generation: record }),
-                CreationReservation::Conflict => return Err(GenerationsError::Conflict("idempotency key was already used for a different request".into())),
+                CreationReservation::Replay(record) => {
+                    return Ok(GenerationCommandResponse { generation: record })
+                }
+                CreationReservation::Conflict => {
+                    return Err(GenerationsError::Conflict(
+                        "idempotency key was already used for a different request".into(),
+                    ))
+                }
                 CreationReservation::Create { id } => {
-                    let params = command.scoped_create_params(&scope, modality.clone(), operation_type, Some(vendor.clone()),
-                        Some(truncate_preview(&command.prompt)), command_metadata(command));
+                    let params = command.scoped_create_params(
+                        &scope,
+                        modality.clone(),
+                        operation_type,
+                        Some(vendor.clone()),
+                        Some(truncate_preview(&command.prompt)),
+                        command_metadata(command),
+                    );
                     let mut created = state.repository.create_scoped(&scope, id, params).await?;
-                    return Self::dispatch_reserved(state, context, modality, operation_type, command, &mut created).await;
+                    return Self::dispatch_reserved(
+                        state,
+                        context,
+                        modality,
+                        operation_type,
+                        command,
+                        &mut created,
+                    )
+                    .await;
                 }
             }
         }
         let scope = owner_scope(context);
-        let params = command.scoped_create_params(&scope, modality.clone(), operation_type, Some(vendor),
-            Some(truncate_preview(&command.prompt)), command_metadata(command));
-        let mut created = state.repository.create_scoped(&scope, format!("generation:{}", uuid::Uuid::new_v4()), params).await?;
-        Self::dispatch_reserved(state, context, modality, operation_type, command, &mut created).await
+        let params = command.scoped_create_params(
+            &scope,
+            modality.clone(),
+            operation_type,
+            Some(vendor),
+            Some(truncate_preview(&command.prompt)),
+            command_metadata(command),
+        );
+        let mut created = state
+            .repository
+            .create_scoped(
+                &scope,
+                format!("generation:{}", uuid::Uuid::new_v4()),
+                params,
+            )
+            .await?;
+        Self::dispatch_reserved(
+            state,
+            context,
+            modality,
+            operation_type,
+            command,
+            &mut created,
+        )
+        .await
     }
 
     async fn dispatch_reserved(
@@ -267,26 +329,66 @@ impl GenerationsService {
     ) -> Result<GenerationCommandResponse, GenerationsError> {
         let provider = resolve_provider(state, &modality, operation_type)?;
         created.source_provider = Some(provider.vendor().to_string());
-        state.repository.update_provider_state(UpdateGenerationProviderStateParams { id: created.id.clone(), source_provider: created.source_provider.clone(), ..Default::default() }).await?;
+        state
+            .repository
+            .update_provider_state(UpdateGenerationProviderStateParams {
+                id: created.id.clone(),
+                source_provider: created.source_provider.clone(),
+                ..Default::default()
+            })
+            .await?;
+        let attempt_no =
+            begin_generation_attempt(state, &created.id, "create", command.model.as_deref()).await;
         let created = created.clone();
-        state.timeline_repository.append(&GenerationTimelineEvent {
-            id: format!("{id}:dispatch", id = created.id), generation_id: created.id.clone(),
-            event_type: "generation.dispatched".to_string(), message: Some(format!("generation dispatched to provider {vendor}", vendor = provider.vendor())),
-            payload: Some(serde_json::json!({ "vendor": provider.vendor(), "operationType": operation_type, "modality": modality.to_string() })),
-            created_at: now_iso(),
-        }).await.ok();
+        state
+            .timeline_repository
+            .append(&GenerationTimelineEvent {
+                id: format!("{id}:dispatch", id = created.id),
+                generation_id: created.id.clone(),
+                event_type: "generation.dispatched".to_string(),
+                message: Some(format!(
+                    "generation dispatched to provider {vendor}",
+                    vendor = provider.vendor()
+                )),
+                payload: Some(serde_json::json!({
+                    "vendor": provider.vendor(),
+                    "operationType": operation_type,
+                    "modality": modality.to_string(),
+                    "attemptNo": attempt_no
+                })),
+                created_at: now_iso(),
+            })
+            .await
+            .ok();
         let outcome = match provider.dispatch(&created, command, context).await {
             Ok(outcome) => outcome,
             Err(error) => {
-                state.repository.update_provider_state(UpdateGenerationProviderStateParams {
-                    id: created.id.clone(), status: Some(GenerationStatus::Failed.to_string()), error_code: Some(error.platform_code().to_string()), error_message: Some(error.to_string()), ..Default::default()
-                }).await.ok();
+                state
+                    .repository
+                    .update_provider_state(UpdateGenerationProviderStateParams {
+                        id: created.id.clone(),
+                        status: Some(GenerationStatus::Failed.to_string()),
+                        error_code: Some(error.platform_code().to_string()),
+                        error_message: Some(error.to_string()),
+                        ..Default::default()
+                    })
+                    .await
+                    .ok();
+                fail_current_attempt(
+                    state,
+                    &created.id,
+                    &error.platform_code().to_string(),
+                    &error.to_string(),
+                )
+                .await;
                 return Err(error);
             }
         };
         let final_record = persist_outcome(state, outcome, GenerationUsageSource::Dispatch).await?;
         Self::auto_save_results(state, context, &final_record).await;
-        Ok(GenerationCommandResponse { generation: final_record })
+        Ok(GenerationCommandResponse {
+            generation: final_record,
+        })
     }
 
     /// Convenience entry for text-to-image.
@@ -604,14 +706,19 @@ impl GenerationsService {
         key: Option<&str>,
     ) -> Result<GenerationRecord, GenerationsError> {
         let scope = owner_scope(context);
-        state.repository.get_for_owner(&scope, id).await?
+        state
+            .repository
+            .get_for_owner(&scope, id)
+            .await?
             .ok_or_else(|| GenerationsError::NotFound(id.to_string()))?;
         let key = normalize_action_key(key)?;
         if let Some(key) = key {
             let fingerprint = action_fingerprint(&serde_json::json!({
                 "operation": "cancel", "generationId": id, "reason": reason
             }))?;
-            if let Some(value) = claim_action(state, &scope, Some(key), "cancel", id, &fingerprint).await? {
+            if let Some(value) =
+                claim_action(state, &scope, Some(key), "cancel", id, &fingerprint).await?
+            {
                 return decode_action_replay(value, "cancel");
             }
         }
@@ -651,18 +758,28 @@ impl GenerationsService {
         key: Option<&str>,
     ) -> Result<GenerationRecord, GenerationsError> {
         let scope = owner_scope(context);
-        let current = state.repository.get_for_owner(&scope, id).await?
+        let current = state
+            .repository
+            .get_for_owner(&scope, id)
+            .await?
             .ok_or_else(|| GenerationsError::NotFound(id.to_string()))?;
+        let previous_source_job_id = current.source_job_id.clone();
+        let previous_source_provider = current.source_provider.clone();
         let key = normalize_action_key(key)?;
         if let Some(key) = key {
             let fingerprint = action_fingerprint(&serde_json::json!({
                 "operation": "retry", "generationId": id, "reason": reason
             }))?;
-            if let Some(value) = claim_action(state, &scope, Some(key), "retry", id, &fingerprint).await? {
+            if let Some(value) =
+                claim_action(state, &scope, Some(key), "retry", id, &fingerprint).await?
+            {
                 return decode_action_replay(value, "retry");
             }
         }
-        if !matches!(current.status, GenerationStatus::Failed | GenerationStatus::Canceled) {
+        if !matches!(
+            current.status,
+            GenerationStatus::Failed | GenerationStatus::Canceled
+        ) {
             abandon_action(state, &scope, key, "retry").await;
             return Err(GenerationsError::Conflict(
                 "only a failed or canceled generation can be retried".to_string(),
@@ -685,39 +802,62 @@ impl GenerationsService {
         let command = retry_command(&current, context, snapshot);
         match state.repository.retry(&scope, id, reason).await {
             Ok(Some(record)) => {
-                state.timeline_repository.append(&GenerationTimelineEvent {
-                    id: format!("{}:retry:{}", record.id, uuid::Uuid::new_v4()),
-                    generation_id: record.id.clone(),
-                    event_type: "generation.retried".to_string(),
-                    message: reason.map(str::to_owned),
-                    payload: None,
-                    created_at: now_iso(),
-                }).await.ok();
+                let attempt_no =
+                    begin_generation_attempt(state, &record.id, "retry", command.model.as_deref())
+                        .await;
+                state
+                    .timeline_repository
+                    .append(&GenerationTimelineEvent {
+                        id: format!("{}:retry:{}", record.id, uuid::Uuid::new_v4()),
+                        generation_id: record.id.clone(),
+                        event_type: "generation.retried".to_string(),
+                        message: reason.map(str::to_owned),
+                        payload: Some(serde_json::json!({
+                            "attemptNo": attempt_no,
+                            "previousSourceJobId": previous_source_job_id,
+                            "previousSourceProvider": previous_source_provider,
+                        })),
+                        created_at: now_iso(),
+                    })
+                    .await
+                    .ok();
                 let outcome = match provider.dispatch(&record, &command, context).await {
                     Ok(outcome) => outcome,
                     Err(error) => {
-                        let failed = state.repository.update_provider_state(
-                            UpdateGenerationProviderStateParams {
+                        let failed = state
+                            .repository
+                            .update_provider_state(UpdateGenerationProviderStateParams {
                                 id: record.id.clone(),
                                 status: Some(GenerationStatus::Failed.to_string()),
                                 error_code: Some(error.platform_code().to_string()),
                                 error_message: Some(error.to_string()),
                                 ..Default::default()
-                            },
-                        ).await.ok().flatten();
+                            })
+                            .await
+                            .ok()
+                            .flatten();
+                        fail_current_attempt(
+                            state,
+                            &record.id,
+                            &error.platform_code().to_string(),
+                            &error.to_string(),
+                        )
+                        .await;
                         if let (Some(key), Some(failed)) = (key, failed.as_ref()) {
-                            let _ = remember_action(state, &scope, Some(key), "retry", failed).await;
+                            let _ =
+                                remember_action(state, &scope, Some(key), "retry", failed).await;
                         }
                         return Err(error);
                     }
                 };
-                let final_record = match persist_outcome(state, outcome, GenerationUsageSource::Dispatch).await {
-                    Ok(record) => record,
-                    Err(error) => {
-                        abandon_action(state, &scope, key, "retry").await;
-                        return Err(error);
-                    }
-                };
+                let final_record =
+                    match persist_outcome(state, outcome, GenerationUsageSource::Dispatch).await {
+                        Ok(record) => record,
+                        Err(error) => {
+                            abandon_action(state, &scope, key, "retry").await;
+                            return Err(error);
+                        }
+                    };
                 Self::auto_save_results(state, context, &final_record).await;
                 remember_action(state, &scope, key, "retry", &final_record).await?;
                 Ok(final_record)
@@ -745,6 +885,26 @@ impl GenerationsService {
         Self::favorite_generation_for_key(state, context, id, request, None).await
     }
 
+    /// List the dispatch attempts of a generation owned by the caller.
+    ///
+    /// Each attempt records the vendor, requested model, vendor task id,
+    /// status, error and result count its dispatch produced, so a result can
+    /// be traced back to the exact upstream job that generated it even after
+    /// a retry replaced the current attempt.
+    pub async fn list_generation_attempts(
+        state: &GenerationsServiceState,
+        context: &GenerationsRequestContext,
+        id: &str,
+    ) -> Result<Vec<GenerationAttempt>, GenerationsError> {
+        let scope = owner_scope(context);
+        state
+            .repository
+            .get_for_owner(&scope, id)
+            .await?
+            .ok_or_else(|| GenerationsError::NotFound(id.to_string()))?;
+        state.repository.list_attempts(&scope, id).await
+    }
+
     /// Favorite/unfavorite with the protocol idempotency key.
     pub async fn favorite_generation_for_key(
         state: &GenerationsServiceState,
@@ -754,18 +914,27 @@ impl GenerationsService {
         key: Option<&str>,
     ) -> Result<GenerationRecord, GenerationsError> {
         let scope = owner_scope(context);
-        state.repository.get_for_owner(&scope, id).await?
+        state
+            .repository
+            .get_for_owner(&scope, id)
+            .await?
             .ok_or_else(|| GenerationsError::NotFound(id.to_string()))?;
         let key = normalize_action_key(key)?;
         if let Some(key) = key {
             let fingerprint = action_fingerprint(&serde_json::json!({
                 "operation": "favorite", "generationId": id, "favorite": request.favorite
             }))?;
-            if let Some(value) = claim_action(state, &scope, Some(key), "favorite", id, &fingerprint).await? {
+            if let Some(value) =
+                claim_action(state, &scope, Some(key), "favorite", id, &fingerprint).await?
+            {
                 return decode_action_replay(value, "favorite");
             }
         }
-        match state.repository.set_favorite(&scope, id, request.favorite).await {
+        match state
+            .repository
+            .set_favorite(&scope, id, request.favorite)
+            .await
+        {
             Ok(Some(record)) => {
                 remember_action(state, &scope, key, "favorite", &record).await?;
                 Ok(record)
@@ -828,9 +997,20 @@ impl GenerationsService {
                 "title": request.title,
                 "tags": request.tags
             }))?;
-            if let Some(value) = claim_action(state, &scope, Some(key), "saveToAssets", generation_id, &fingerprint).await? {
+            if let Some(value) = claim_action(
+                state,
+                &scope,
+                Some(key),
+                "saveToAssets",
+                generation_id,
+                &fingerprint,
+            )
+            .await?
+            {
                 return serde_json::from_value(value).map_err(|error| {
-                    GenerationsError::Internal(format!("stored idempotent saveToAssets response is invalid: {error}"))
+                    GenerationsError::Internal(format!(
+                        "stored idempotent saveToAssets response is invalid: {error}"
+                    ))
                 });
             }
         }
@@ -854,9 +1034,14 @@ impl GenerationsService {
         };
         if let Some(key) = key {
             let value = serde_json::to_value(&updated).map_err(|error| {
-                GenerationsError::Internal(format!("cannot encode idempotent saveToAssets response: {error}"))
+                GenerationsError::Internal(format!(
+                    "cannot encode idempotent saveToAssets response: {error}"
+                ))
             })?;
-            state.repository.complete_action(&scope, key, "saveToAssets", &value).await?;
+            state
+                .repository
+                .complete_action(&scope, key, "saveToAssets", &value)
+                .await?;
         }
         Ok(updated)
     }
@@ -949,7 +1134,11 @@ fn owner_scope(context: &GenerationsRequestContext) -> GenerationOwnerScope {
     GenerationOwnerScope {
         tenant_id: context.http.tenant_id.clone(),
         user_id: context.http.user_id.clone(),
-        organization_id: context.http.organization_id.clone().or_else(|| Some("0".to_string())),
+        organization_id: context
+            .http
+            .organization_id
+            .clone()
+            .or_else(|| Some("0".to_string())),
     }
 }
 
@@ -1148,6 +1337,52 @@ fn resolve_polling_provider<'a>(
     }
 }
 
+/// Begin a traceable dispatch attempt. An attempt-log write failure is traced
+/// and never blocks the actual generation dispatch.
+async fn begin_generation_attempt(
+    state: &GenerationsServiceState,
+    generation_id: &str,
+    trigger: &str,
+    requested_model: Option<&str>,
+) -> Option<i32> {
+    match state
+        .repository
+        .begin_attempt(generation_id, trigger, requested_model)
+        .await
+    {
+        Ok(attempt_no) => attempt_no,
+        Err(error) => {
+            tracing::warn!(
+                generation_id = %generation_id,
+                error = %error,
+                "recording the dispatch attempt failed; continuing"
+            );
+            None
+        }
+    }
+}
+
+/// Mark the current attempt failed with the provider error (non-fatal write).
+async fn fail_current_attempt(
+    state: &GenerationsServiceState,
+    generation_id: &str,
+    error_code: &str,
+    error_message: &str,
+) {
+    let _ = state
+        .repository
+        .update_current_attempt(
+            generation_id,
+            UpdateGenerationAttemptParams {
+                status: Some(GenerationStatus::Failed.to_string()),
+                error_code: Some(error_code.to_owned()),
+                error_message: Some(error_message.to_owned()),
+                ..Default::default()
+            },
+        )
+        .await;
+}
+
 /// Persist a provider outcome: results, timeline events, record state, usage.
 ///
 /// Usage recording failures are traced and never fail the generation.
@@ -1161,27 +1396,51 @@ pub async fn persist_outcome(
     let user_id = outcome.record.user_id.clone();
     let modality = outcome.record.modality.to_string();
     let operation_type = outcome.record.operation_type.clone();
-    let result_count = outcome.results.len() as i64;
+    // A settled outcome replaces the generation's result set: a concurrent
+    // poll or a retry must never accumulate duplicate or stale media for the
+    // same record. Pending outcomes carry no results and leave existing rows
+    // (and the count) untouched.
+    let has_results = !outcome.results.is_empty();
+    let result_count = has_results.then(|| outcome.results.len() as i32);
 
-    for result in &outcome.results {
-        state.result_repository.create(result).await?;
+    if has_results {
+        state
+            .result_repository
+            .replace_for_generation(&generation_id, &outcome.results)
+            .await?;
     }
     for event in &outcome.timeline_events {
         state.timeline_repository.append(event).await.ok();
     }
 
+    let attempt_provider = outcome.record.source_provider.clone();
+    let attempt_job = outcome.record.source_job_id.clone();
+    let attempt_status = Some(outcome.record.status.to_string());
     let updated = state
         .repository
         .update_provider_state(UpdateGenerationProviderStateParams {
             id: generation_id.clone(),
-            status: Some(outcome.record.status.to_string()),
-            source_job_id: outcome.record.source_job_id.clone(),
-            source_provider: outcome.record.source_provider.clone(),
-            result_count: Some(result_count as i32),
+            status: attempt_status.clone(),
+            source_job_id: attempt_job.clone(),
+            source_provider: attempt_provider.clone(),
+            result_count,
             ..Default::default()
         })
         .await?
         .unwrap_or(outcome.record);
+    let _ = state
+        .repository
+        .update_current_attempt(
+            &generation_id,
+            UpdateGenerationAttemptParams {
+                source_provider: attempt_provider,
+                source_job_id: attempt_job,
+                status: attempt_status,
+                result_count,
+                ..Default::default()
+            },
+        )
+        .await;
 
     if let Some(usage) = outcome.usage {
         record_usage(
@@ -1408,13 +1667,15 @@ fn validate_creation_parameters(
     if let Some(audio_url) = string_from(&["audioUrl", "audio_url", "audio"]) {
         let audio_url = audio_url.trim();
         if !(audio_url.starts_with("https://") || audio_url.starts_with("http://")) {
-            return Err(invalid(
-                "audioUrl must be an accessible HTTP(S) URL",
-            ));
+            return Err(invalid("audioUrl must be an accessible HTTP(S) URL"));
         }
     }
     if let Some(ratio) = string_from(&["aspectRatio", "aspect_ratio"]) {
-        if ratio.trim().split(':').any(|part| part.trim().parse::<u32>().ok() == Some(0)) {
+        if ratio
+            .trim()
+            .split(':')
+            .any(|part| part.trim().parse::<u32>().ok() == Some(0))
+        {
             return Err(invalid("aspectRatio sides must be positive"));
         }
     }
@@ -1452,7 +1713,11 @@ pub(super) fn validate_operation_inputs(
     use serde_json::Value;
     let params = command.parameters.as_ref().and_then(Value::as_object);
     let text = |keys: &[&str]| {
-        params.and_then(|values| keys.iter().find_map(|key| values.get(*key).and_then(Value::as_str)))
+        params
+            .and_then(|values| {
+                keys.iter()
+                    .find_map(|key| values.get(*key).and_then(Value::as_str))
+            })
             .map(str::trim)
             .filter(|value| !value.is_empty())
     };
@@ -1475,11 +1740,7 @@ pub(super) fn validate_operation_inputs(
                     entry
                         .get("role")
                         .and_then(Value::as_str)
-                        .map(|role| {
-                            role.trim()
-                                .to_ascii_lowercase()
-                                .replace(['-', ' '], "_")
-                        })
+                        .map(|role| role.trim().to_ascii_lowercase().replace(['-', ' '], "_"))
                         .is_some_and(|role| roles.contains(&role.as_str()))
                 })
             })
@@ -1492,8 +1753,8 @@ pub(super) fn validate_operation_inputs(
     };
     let has_reference_image = references(&["referenceImages", "reference_images"])
         || tagged_asset(&["first_frame", "start_frame"]);
-    let has_reference_video = references(&["referenceVideos", "reference_videos"])
-        || tagged_asset(&["video"]);
+    let has_reference_video =
+        references(&["referenceVideos", "reference_videos"]) || tagged_asset(&["video"]);
     if tagged_asset(&["last_frame"]) && !has_reference_image {
         return Err(GenerationsError::InvalidInput(
             "a last_frame reference asset requires a first_frame reference".to_string(),
@@ -1511,7 +1772,9 @@ pub(super) fn validate_operation_inputs(
         if url.is_some_and(|value| value.starts_with("https://") || value.starts_with("http://")) {
             Ok(())
         } else {
-            Err(GenerationsError::InvalidInput("audioUrl must be an accessible HTTP(S) URL".to_string()))
+            Err(GenerationsError::InvalidInput(
+                "audioUrl must be an accessible HTTP(S) URL".to_string(),
+            ))
         }
     };
     match operation_type {

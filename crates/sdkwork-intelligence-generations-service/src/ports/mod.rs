@@ -10,9 +10,7 @@ pub mod provider;
 pub mod repository;
 pub mod speech_catalog;
 
-pub use admin::{
-    GenerationAdminRepository, ListDispatchJobsParams, ListSourceEventsParams,
-};
+pub use admin::{GenerationAdminRepository, ListDispatchJobsParams, ListSourceEventsParams};
 pub use delivery::{
     DefaultRemoteOnlyDeliveryResolver, GenerationDeliveryFuture, GenerationDeliveryResolveRequest,
     GenerationDeliveryResolver,
@@ -22,8 +20,9 @@ pub use provider::{
     GenerationUsagePort, GenerationUsageSource,
 };
 pub use repository::{
-    ActionReservation, CreationReservation, CreateGenerationParams, GenerationOwnerScope, GenerationRepository, GenerationResultRepository,
-    ListGenerationsParams, ListResultsParams, ListTimelineParams, TimelineRepository,
+    ActionReservation, CreateGenerationParams, CreationReservation, GenerationOwnerScope,
+    GenerationRepository, GenerationResultRepository, ListGenerationsParams, ListResultsParams,
+    ListTimelineParams, TimelineRepository, UpdateGenerationAttemptParams,
     UpdateGenerationProviderStateParams,
 };
 pub use speech_catalog::{

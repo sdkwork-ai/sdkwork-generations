@@ -7,7 +7,9 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::domain::models::{GenerationRecord, GenerationResult, GenerationTimelineEvent};
+use crate::domain::models::{
+    GenerationAttempt, GenerationRecord, GenerationResult, GenerationTimelineEvent,
+};
 use crate::error::GenerationsError;
 
 // ---------------------------------------------------------------------------
@@ -175,6 +177,39 @@ pub trait GenerationRepository: Send + Sync {
         params: UpdateGenerationProviderStateParams,
     ) -> Result<Option<GenerationRecord>, GenerationsError>;
 
+    /// Begin a dispatch attempt for a record (`trigger` is `create` or
+    /// `retry`). Production allocates the next attempt number and writes the
+    /// traceability row atomically; implementations that do not keep an
+    /// attempt log may keep the default (`None`).
+    async fn begin_attempt(
+        &self,
+        _generation_id: &str,
+        _trigger: &str,
+        _requested_model: Option<&str>,
+    ) -> Result<Option<i32>, GenerationsError> {
+        Ok(None)
+    }
+
+    /// Sync the current (latest) attempt with the provider identity, status,
+    /// error and result count a dispatch or retrieval produced.
+    async fn update_current_attempt(
+        &self,
+        _generation_id: &str,
+        _params: UpdateGenerationAttemptParams,
+    ) -> Result<(), GenerationsError> {
+        Ok(())
+    }
+
+    /// Attempt history for a generation (newest first). Traceability read;
+    /// scoped to the owner so one account can never read another's attempts.
+    async fn list_attempts(
+        &self,
+        _scope: &GenerationOwnerScope,
+        _generation_id: &str,
+    ) -> Result<Vec<GenerationAttempt>, GenerationsError> {
+        Ok(Vec::new())
+    }
+
     /// Atomically claim a management-action idempotency key for one owner and
     /// request fingerprint. Implementations must not execute the action.
     async fn reserve_action(
@@ -227,6 +262,19 @@ pub struct UpdateGenerationProviderStateParams {
     pub clear_error: bool,
 }
 
+/// Provider-assigned state to sync onto the current generation attempt.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateGenerationAttemptParams {
+    pub source_provider: Option<String>,
+    pub source_job_id: Option<String>,
+    pub status: Option<String>,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+    pub result_count: Option<i32>,
+    /// When true, clears a previously stored error on the attempt.
+    pub clear_error: bool,
+}
+
 // ---------------------------------------------------------------------------
 // Generation result repository
 // ---------------------------------------------------------------------------
@@ -262,6 +310,23 @@ pub trait GenerationResultRepository: Send + Sync {
     /// Update a generation result (e.g. after saving to assets).
     async fn update(&self, result: &GenerationResult)
         -> Result<GenerationResult, GenerationsError>;
+
+    /// Replace the results of one generation with the given settled outcome.
+    ///
+    /// Production implementations delete the generation's previous result
+    /// rows and insert the new set in one transaction, so a concurrent poll or
+    /// a retry can never accumulate duplicate/stale media for the record. The
+    /// default keeps the historical append behaviour for simple test doubles.
+    async fn replace_for_generation(
+        &self,
+        _generation_id: &str,
+        results: &[GenerationResult],
+    ) -> Result<(), GenerationsError> {
+        for result in results {
+            self.create(result).await?;
+        }
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------

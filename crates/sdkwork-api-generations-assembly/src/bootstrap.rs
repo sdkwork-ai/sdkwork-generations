@@ -60,9 +60,8 @@ async fn assemble_business_routes(
     let usage_port = Arc::new(repository::PostgresGenerationUsageRecorder::new(
         pool.clone(),
     ));
-    let admin_repository = Arc::new(
-        crate::admin_repository::PostgresGenerationAdminRepository::new(pool.clone()),
-    );
+    let admin_repository =
+        Arc::new(crate::admin_repository::PostgresGenerationAdminRepository::new(pool.clone()));
     let speech_catalog: Option<
         Arc<dyn sdkwork_intelligence_generations_service::ports::SpeechCatalogPort>,
     > = match sdkwork_generations_provider_adapter::CloudRouterSpeechCatalog::from_env() {
@@ -264,15 +263,15 @@ pub fn app_api_route_manifest() -> HttpRouteManifest {
 mod repository {
     use async_trait::async_trait;
     use sdkwork_intelligence_generations_service::domain::models::{
-        GenerationModality, GenerationRecord, GenerationResult, GenerationStatus,
-        GenerationTimelineEvent,
+        GenerationAttempt, GenerationModality, GenerationRecord, GenerationResult,
+        GenerationStatus, GenerationTimelineEvent,
     };
     use sdkwork_intelligence_generations_service::error::GenerationsError;
     use sdkwork_intelligence_generations_service::ports::{
-        ActionReservation, CreateGenerationParams, CreationReservation, GenerationOwnerScope, GenerationRepository,
-        GenerationResultRepository, GenerationUsageFact, GenerationUsagePort,
+        ActionReservation, CreateGenerationParams, CreationReservation, GenerationOwnerScope,
+        GenerationRepository, GenerationResultRepository, GenerationUsageFact, GenerationUsagePort,
         ListGenerationsParams, ListResultsParams, ListTimelineParams, TimelineRepository,
-        UpdateGenerationProviderStateParams,
+        UpdateGenerationAttemptParams, UpdateGenerationProviderStateParams,
     };
 
     // -----------------------------------------------------------------------
@@ -303,11 +302,20 @@ mod repository {
             Ok(row.map(|r| r.into_record()))
         }
 
-        async fn insert_record(&self, id: &str, params: &CreateGenerationParams) -> Result<GenerationRecord, GenerationsError> {
+        async fn insert_record(
+            &self,
+            id: &str,
+            params: &CreateGenerationParams,
+        ) -> Result<GenerationRecord, GenerationsError> {
             self.insert_record_keyed(id, params, None).await
         }
 
-        async fn insert_record_keyed(&self, id: &str, params: &CreateGenerationParams, key: Option<(&str, &str)>) -> Result<GenerationRecord, GenerationsError> {
+        async fn insert_record_keyed(
+            &self,
+            id: &str,
+            params: &CreateGenerationParams,
+            key: Option<(&str, &str)>,
+        ) -> Result<GenerationRecord, GenerationsError> {
             let input_refs = serde_json::to_value(&params.input_asset_ids).map_err(|e| {
                 GenerationsError::Internal(format!("failed to serialize input refs: {e}"))
             })?;
@@ -351,7 +359,6 @@ mod repository {
             ).bind(id).fetch_one(&self.pool).await?;
             Ok(row.into_record())
         }
-
     }
 
     #[async_trait]
@@ -371,7 +378,8 @@ mod repository {
             mut params: CreateGenerationParams,
         ) -> Result<GenerationRecord, GenerationsError> {
             params.tenant_id = scope.tenant_id.clone();
-            params.organization_id = Some(scope.organization_id.clone().unwrap_or_else(|| "0".into()));
+            params.organization_id =
+                Some(scope.organization_id.clone().unwrap_or_else(|| "0".into()));
             params.user_id = scope.user_id.clone();
             let organization_id = scope.organization_id.as_deref().unwrap_or("0");
             let existing = sqlx::query_as::<_, (String, String)>(
@@ -389,11 +397,17 @@ mod repository {
                         .bind(&scope.user_id).bind(&scope.tenant_id).bind(organization_id)
                         .execute(&self.pool).await?;
                     if result.rows_affected() != 1 {
-                        return Err(GenerationsError::Conflict("generation claim is no longer active".into()));
+                        return Err(GenerationsError::Conflict(
+                            "generation claim is no longer active".into(),
+                        ));
                     }
-                    self.get_for_owner(scope, &id).await?.ok_or_else(|| GenerationsError::NotFound(id))
+                    self.get_for_owner(scope, &id)
+                        .await?
+                        .ok_or_else(|| GenerationsError::NotFound(id))
                 }
-                Some(_) => Err(GenerationsError::Conflict("generation id was already used".into())),
+                Some(_) => Err(GenerationsError::Conflict(
+                    "generation id was already used".into(),
+                )),
             }
         }
 
@@ -421,14 +435,20 @@ mod repository {
             ).bind(&scope.tenant_id).bind(organization_id).bind(&scope.user_id).bind(key)
                 .fetch_optional(&mut *tx).await?;
             let outcome = match existing {
-                Some((_, Some(stored), _, _, _)) if stored != fingerprint => CreationReservation::Conflict,
-                Some((_, _, operation, fresh, _)) if operation == "reservation" && fresh => CreationReservation::Conflict,
+                Some((_, Some(stored), _, _, _)) if stored != fingerprint => {
+                    CreationReservation::Conflict
+                }
+                Some((_, _, operation, fresh, _)) if operation == "reservation" && fresh => {
+                    CreationReservation::Conflict
+                }
                 Some((id, _, operation, false, _)) if operation == "reservation" => {
                     sqlx::query("UPDATE generation_record SET updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND operation_type = 'reservation' AND status = 'queued'")
                         .bind(&id).execute(&mut *tx).await?;
                     CreationReservation::Create { id }
                 }
-                Some((id, _, _, _, _)) => self.get_for_owner(scope, &id).await?
+                Some((id, _, _, _, _)) => self
+                    .get_for_owner(scope, &id)
+                    .await?
                     .map_or(CreationReservation::Conflict, CreationReservation::Replay),
                 None if modality.is_empty() => CreationReservation::Conflict,
                 None => {
@@ -586,21 +606,34 @@ mod repository {
             id: &str,
             _reason: Option<&str>,
         ) -> Result<Option<GenerationRecord>, GenerationsError> {
+            let mut tx = self.pool.begin().await?;
+            // A retry is a fresh attempt: clear the previous attempt's task
+            // identity, error and result count, and drop its media rows, so
+            // nothing from the failed/canceled attempt can leak into the new
+            // attempt's record or result list. Attempt history itself lives in
+            // `generation_attempt` and is preserved.
             let rows_affected = sqlx::query(
-                "UPDATE generation_record SET status = 'queued', updated_at = $5 WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND organization_id = $4 AND status IN ('failed', 'canceled')"
+                "UPDATE generation_record SET status = 'queued', source_job_id = NULL, error_code = NULL, error_message = NULL, result_count = 0, completed_at = NULL, updated_at = $5 WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND organization_id = $4 AND status IN ('failed', 'canceled')"
             )
             .bind(id)
                 .bind(&scope.tenant_id)
                 .bind(&scope.user_id)
                 .bind(scope.organization_id.as_deref().unwrap_or("0"))
                 .bind(chrono::Utc::now())
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?
             .rows_affected();
 
             if rows_affected == 0 {
+                tx.rollback().await.ok();
                 return Ok(None);
             }
+
+            sqlx::query("DELETE FROM generation_result WHERE generation_id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
 
             self.get_for_owner(scope, id).await
         }
@@ -667,6 +700,10 @@ mod repository {
                     END,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = $1
+                  AND (
+                      status NOT IN ('succeeded', 'failed', 'canceled')
+                      OR $2 IN ('succeeded', 'failed', 'canceled')
+                  )
                 "#,
             )
             .bind(&params.id)
@@ -684,6 +721,120 @@ mod repository {
                 return Ok(None);
             }
             self.get_record(&params.id).await
+        }
+
+        async fn begin_attempt(
+            &self,
+            generation_id: &str,
+            trigger: &str,
+            requested_model: Option<&str>,
+        ) -> Result<Option<i32>, GenerationsError> {
+            let mut tx = self.pool.begin().await?;
+            // Lock the record so concurrent dispatch/retry cannot allocate
+            // the same attempt number twice.
+            let record = sqlx::query_as::<_, (String, Option<String>)>(
+                "SELECT tenant_id, source_provider FROM generation_record WHERE id = $1 FOR UPDATE",
+            )
+            .bind(generation_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some((tenant_id, source_provider)) = record else {
+                tx.rollback().await.ok();
+                return Ok(None);
+            };
+            let attempt_no: i32 = sqlx::query_scalar(
+                "SELECT COALESCE(MAX(attempt_no), 0) + 1 FROM generation_attempt WHERE generation_id = $1",
+            )
+            .bind(generation_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            sqlx::query(
+                r#"
+                INSERT INTO generation_attempt (
+                    id, generation_id, tenant_id, attempt_no, trigger, source_provider,
+                    requested_model, status
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued')
+                "#,
+            )
+            .bind(format!("generation-attempt:{}", uuid::Uuid::new_v4()))
+            .bind(generation_id)
+            .bind(&tenant_id)
+            .bind(attempt_no)
+            .bind(trigger)
+            .bind(source_provider.unwrap_or_default())
+            .bind(requested_model)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(Some(attempt_no))
+        }
+
+        async fn update_current_attempt(
+            &self,
+            generation_id: &str,
+            params: UpdateGenerationAttemptParams,
+        ) -> Result<(), GenerationsError> {
+            sqlx::query(
+                r#"
+                UPDATE generation_attempt SET
+                    source_provider = COALESCE($2, source_provider),
+                    source_job_id = COALESCE($3, source_job_id),
+                    status = COALESCE($4, status),
+                    error_code = CASE WHEN $8 THEN NULL ELSE COALESCE($5, error_code) END,
+                    error_message = CASE WHEN $8 THEN NULL ELSE COALESCE($6, error_message) END,
+                    result_count = COALESCE($7, result_count),
+                    completed_at = CASE
+                        WHEN $4 IN ('succeeded', 'failed', 'canceled')
+                            THEN COALESCE(completed_at, CURRENT_TIMESTAMP)
+                        ELSE completed_at
+                    END,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE generation_id = $1
+                  AND attempt_no = (
+                      SELECT MAX(attempt_no) FROM generation_attempt WHERE generation_id = $1
+                  )
+                "#,
+            )
+            .bind(generation_id)
+            .bind(&params.source_provider)
+            .bind(&params.source_job_id)
+            .bind(&params.status)
+            .bind(&params.error_code)
+            .bind(&params.error_message)
+            .bind(params.result_count)
+            .bind(params.clear_error)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn list_attempts(
+            &self,
+            scope: &GenerationOwnerScope,
+            generation_id: &str,
+        ) -> Result<Vec<GenerationAttempt>, GenerationsError> {
+            let rows = sqlx::query_as::<_, GenerationAttemptRow>(
+                r#"
+                SELECT a.id, a.generation_id, a.tenant_id, a.attempt_no, a.trigger,
+                       a.source_provider, a.requested_model, a.source_job_id, a.status,
+                       a.error_code, a.error_message, a.result_count,
+                       a.started_at, a.completed_at, a.updated_at
+                FROM generation_attempt a
+                JOIN generation_record r ON r.id = a.generation_id
+                WHERE a.generation_id = $1
+                  AND r.tenant_id = $2 AND r.user_id = $3
+                  AND COALESCE(r.organization_id, '0') = $4
+                ORDER BY a.attempt_no DESC
+                "#,
+            )
+            .bind(generation_id)
+            .bind(&scope.tenant_id)
+            .bind(&scope.user_id)
+            .bind(scope.organization_id.as_deref().unwrap_or("0"))
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows.into_iter().map(Into::into).collect())
         }
 
         async fn reserve_action(
@@ -900,6 +1051,47 @@ mod repository {
         }
     }
 
+    #[derive(sqlx::FromRow)]
+    struct GenerationAttemptRow {
+        id: String,
+        generation_id: String,
+        tenant_id: String,
+        attempt_no: i32,
+        trigger: String,
+        source_provider: String,
+        requested_model: Option<String>,
+        source_job_id: Option<String>,
+        status: String,
+        error_code: Option<String>,
+        error_message: Option<String>,
+        result_count: i32,
+        started_at: sqlx::types::time::OffsetDateTime,
+        completed_at: Option<sqlx::types::time::OffsetDateTime>,
+        updated_at: sqlx::types::time::OffsetDateTime,
+    }
+
+    impl From<GenerationAttemptRow> for GenerationAttempt {
+        fn from(row: GenerationAttemptRow) -> Self {
+            GenerationAttempt {
+                id: row.id,
+                generation_id: row.generation_id,
+                tenant_id: row.tenant_id,
+                attempt_no: row.attempt_no,
+                trigger: row.trigger,
+                source_provider: row.source_provider,
+                requested_model: row.requested_model,
+                source_job_id: row.source_job_id,
+                status: GenerationStatus::parse(&row.status).unwrap_or(GenerationStatus::Queued),
+                error_code: row.error_code,
+                error_message: row.error_message,
+                result_count: row.result_count,
+                started_at: rfc3339_timestamp(row.started_at),
+                completed_at: row.completed_at.map(rfc3339_timestamp),
+                updated_at: rfc3339_timestamp(row.updated_at),
+            }
+        }
+    }
+
     #[test]
     fn list_sql_without_filters_binds_owner_and_limit_only() {
         let sql = assemble_generation_list_sql(false, false, false, false, false, false);
@@ -967,13 +1159,15 @@ mod repository {
                 r#"
                 INSERT INTO generation_result (
                     id, generation_id, tenant_id, result_type, drive_space_id, drive_node_id,
-                    drive_uri, resource_snapshot, asset_id, preview_text, created_at
+                    drive_uri, resource_snapshot, asset_id, preview_text, attempt_no, created_at
                 )
                 VALUES (
                     COALESCE($1, 'gen-result-' || gen_random_uuid()::text),
                     $2,
                     (SELECT tenant_id FROM generation_record WHERE id = $2),
-                    $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP
+                    $3, $4, $5, $6, $7, $8, $9,
+                    COALESCE((SELECT MAX(attempt_no) FROM generation_attempt WHERE generation_id = $2), 1),
+                    CURRENT_TIMESTAMP
                 )
                 ON CONFLICT (id) DO NOTHING
                 "#,
@@ -991,6 +1185,59 @@ mod repository {
             .await?;
 
             Ok(result.clone())
+        }
+
+        async fn replace_for_generation(
+            &self,
+            generation_id: &str,
+            results: &[GenerationResult],
+        ) -> Result<(), GenerationsError> {
+            let mut tx = self.pool.begin().await?;
+            // Replace, never append: a concurrent poll or a retry must not
+            // accumulate stale/duplicate media for one generation record.
+            sqlx::query("DELETE FROM generation_result WHERE generation_id = $1")
+                .bind(generation_id)
+                .execute(&mut *tx)
+                .await?;
+            for result in results {
+                let snapshot_json = match &result.resource_snapshot {
+                    Some(resource) => Some(serde_json::to_value(resource).map_err(|e| {
+                        GenerationsError::Internal(format!(
+                            "failed to serialize resource_snapshot: {e}"
+                        ))
+                    })?),
+                    None => None,
+                };
+                sqlx::query(
+                    r#"
+                    INSERT INTO generation_result (
+                        id, generation_id, tenant_id, result_type, drive_space_id, drive_node_id,
+                        drive_uri, resource_snapshot, asset_id, preview_text, attempt_no, created_at
+                    )
+                    VALUES (
+                        COALESCE($1, 'gen-result-' || gen_random_uuid()::text),
+                        $2,
+                        (SELECT tenant_id FROM generation_record WHERE id = $2),
+                        $3, $4, $5, $6, $7, $8, $9,
+                        COALESCE((SELECT MAX(attempt_no) FROM generation_attempt WHERE generation_id = $2), 1),
+                        CURRENT_TIMESTAMP
+                    )
+                    "#,
+                )
+                .bind(&result.id)
+                .bind(&result.generation_id)
+                .bind(&result.result_type)
+                .bind(&result.drive_space_id)
+                .bind(&result.drive_node_id)
+                .bind(&result.drive_uri)
+                .bind(&snapshot_json)
+                .bind(&result.asset_id)
+                .bind(&result.preview_text)
+                .execute(&mut *tx)
+                .await?;
+            }
+            tx.commit().await?;
+            Ok(())
         }
 
         async fn get(
