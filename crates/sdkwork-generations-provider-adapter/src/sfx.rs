@@ -787,6 +787,9 @@ mod tests {
         *gateway.kling_audio_create_task.lock().unwrap() = Some(
             serde_json::from_value(serde_json::json!({
                 "code": 0,
+                // Kling includes a top-level request trace id; only
+                // data.task_id is the task the poll path addresses.
+                "request_id": "kling-request-trace",
                 "data": { "task_id": "kling-audio-1", "task_status": "submitted" }
             }))
             .expect("kling audio create fixture"),
