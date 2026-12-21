@@ -606,10 +606,9 @@ async fn sound_effect_generation_sends_the_elevenlabs_sound_request_and_parses_i
 /// organization).
 #[tokio::test]
 async fn caller_dual_tokens_reach_the_vendor_and_no_tenant_projection_header_is_forged() {
-    let vendor = start_mock_vendor(
-        r#"{"created":1,"data":[{"url":"https://cdn.example/dual-token.png"}]}"#,
-    )
-    .await;
+    let vendor =
+        start_mock_vendor(r#"{"created":1,"data":[{"url":"https://cdn.example/dual-token.png"}]}"#)
+            .await;
     let provider = ImageGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
     let caller = sdkwork_utils_rust::caller_identity::CallerCredentials::new(
         Some("caller-auth-token".to_string()),
@@ -757,12 +756,11 @@ async fn caller_dual_tokens_reach_the_vendor_query_endpoint_on_retrieve() {
     record.source_provider = Some("kling".to_string());
     record.source_job_id = Some("kling-image-task-9".to_string());
     record.status = GenerationStatus::Running;
-    let caller_context = context().with_caller(
-        sdkwork_utils_rust::caller_identity::CallerCredentials::new(
+    let caller_context =
+        context().with_caller(sdkwork_utils_rust::caller_identity::CallerCredentials::new(
             Some("caller-auth-token".to_string()),
             Some("caller-access-token".to_string()),
-        ),
-    );
+        ));
 
     let outcome = provider
         .retrieve(&record, &caller_context)
@@ -811,12 +809,11 @@ async fn caller_dual_tokens_reach_kling_video_query_on_retrieve() {
     record.source_provider = Some("kling".to_string());
     record.source_job_id = Some("kling-video-task-9".to_string());
     record.status = GenerationStatus::Running;
-    let caller_context = context().with_caller(
-        sdkwork_utils_rust::caller_identity::CallerCredentials::new(
+    let caller_context =
+        context().with_caller(sdkwork_utils_rust::caller_identity::CallerCredentials::new(
             Some("caller-auth-token".to_string()),
             Some("caller-access-token".to_string()),
-        ),
-    );
+        ));
 
     let outcome = provider
         .retrieve(&record, &caller_context)
@@ -837,6 +834,267 @@ async fn caller_dual_tokens_reach_kling_video_query_on_retrieve() {
     assert!(!headers.contains("x-api-key: mock-vendor-api-key"));
 }
 
+// ---------------------------------------------------------------------------
+// additional vendor surfaces (create request shapes)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn runway_image_creation_sends_version_header_and_prompt_text() {
+    let vendor = start_mock_vendor(r#"{"id":"runway-task-1"}"#).await;
+    let provider = ImageGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Image, "text_to_image"),
+            &command(
+                "gen4_image",
+                serde_json::json!({
+                    "vendor": "runway",
+                    "generationConfig": { "aspectRatio": "16:9", "seed": 7 }
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the runway image call");
+    assert_eq!(outcome.record.status, GenerationStatus::Running);
+    assert_eq!(
+        outcome.record.source_job_id.as_deref(),
+        Some("runway-task-1")
+    );
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/runway/v1/text_to_image");
+    assert_service_identity(&request);
+    assert!(
+        request.headers.contains("x-runway-version: 2024-11-06"),
+        "runway requires the version header, headers: {}",
+        request.headers
+    );
+    assert_eq!(request.body["promptText"], "a vendor HTTP probe");
+    assert_eq!(request.body["model"], "gen4_image");
+    assert_eq!(request.body["ratio"], "16:9");
+    assert_eq!(request.body["seed"], 7);
+}
+
+#[tokio::test]
+async fn pixverse_video_creation_sends_uuid_trace_header_and_maps_quality() {
+    // The generated PixVerse envelope is PascalCase (`ErrCode` / `Resp`).
+    let vendor =
+        start_mock_vendor(r#"{"ErrCode":0,"Resp":{"video_id":4242,"status":5}}"#).await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Video, "text_to_video"),
+            &command(
+                "v4",
+                serde_json::json!({
+                    "vendor": "pixverse",
+                    "generationConfig": {
+                        "aspectRatio": "16:9",
+                        "resolution": "720p",
+                        "durationSeconds": 5
+                    }
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the pixverse video call");
+    assert_eq!(outcome.record.status, GenerationStatus::Running);
+    assert_eq!(outcome.record.source_job_id.as_deref(), Some("4242"));
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/pixverse/openapi/v2/video/text/generate");
+    assert_service_identity(&request);
+    let trace_header = request
+        .headers
+        .lines()
+        .find_map(|line| line.strip_prefix("ai-trace-id: "))
+        .expect("pixverse requires the trace header");
+    assert_eq!(
+        uuid::Uuid::parse_str(trace_header.trim()).is_ok(),
+        true,
+        "the trace header must be a UUID, got {trace_header}"
+    );
+    assert_eq!(request.body["model"], "v4");
+    assert_eq!(request.body["prompt"], "a vendor HTTP probe");
+    assert_eq!(request.body["duration"], 5);
+    assert_eq!(request.body["quality"], "720p");
+    assert_eq!(request.body["aspect_ratio"], "16:9");
+}
+
+#[tokio::test]
+async fn alibaba_image_creation_sends_async_header_and_wrapped_request() {
+    let vendor = start_mock_vendor(
+        r#"{"output":{"task_id":"ali-task-1","task_status":"PENDING"},"request_id":"req-1"}"#,
+    )
+    .await;
+    let provider = ImageGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Image, "text_to_image"),
+            &command(
+                "wan2.5-t2i-preview",
+                serde_json::json!({
+                    "vendor": "alibaba",
+                    "generationConfig": {
+                        "size": "1024x1024",
+                        "imageCount": 2,
+                        "seed": 7
+                    }
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the alibaba image call");
+    assert_eq!(outcome.record.status, GenerationStatus::Running);
+    assert_eq!(outcome.record.source_job_id.as_deref(), Some("ali-task-1"));
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(
+        request.path,
+        "/alibaba/api/v1/services/aigc/text2image/image-synthesis"
+    );
+    assert_service_identity(&request);
+    assert!(
+        request.headers.contains("x-dashscope-async: enable"),
+        "DashScope requires the async header, headers: {}",
+        request.headers
+    );
+    assert_eq!(request.body["model"], "wan2.5-t2i-preview");
+    assert_eq!(request.body["input"]["prompt"], "a vendor HTTP probe");
+    assert_eq!(request.body["parameters"]["size"], "1024*1024");
+    assert_eq!(request.body["parameters"]["n"], "2");
+    assert_eq!(request.body["parameters"]["seed"], "7");
+}
+
+#[tokio::test]
+async fn black_forest_labs_image_creation_uses_the_flux_suffix_in_the_path() {
+    let vendor = start_mock_vendor(r#"{"id":"bfl-task-1","status":"Pending"}"#).await;
+    let provider = ImageGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Image, "text_to_image"),
+            &command(
+                "flux-2-pro",
+                serde_json::json!({
+                    "vendor": "black_forest_labs",
+                    "generationConfig": { "aspectRatio": "16:9" }
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the black forest labs image call");
+    assert_eq!(outcome.record.status, GenerationStatus::Running);
+    assert_eq!(outcome.record.source_job_id.as_deref(), Some("bfl-task-1"));
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/black_forest_labs/v1/flux-2-pro");
+    assert_service_identity(&request);
+    assert_eq!(request.body["prompt"], "a vendor HTTP probe");
+    assert_eq!(request.body["aspect_ratio"], "16:9");
+}
+
+#[tokio::test]
+async fn alibaba_speech_reads_the_nested_audio_url_from_the_raw_envelope() {
+    let vendor = start_mock_vendor(
+        r#"{"output":{"audio":{"url":"https://cdn.example/ali.mp3"},"finish_reason":"stop"},"request_id":"req-1"}"#,
+    )
+    .await;
+    let provider = VoiceGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Voice, "speech"),
+            &command(
+                "qwen3-tts-flash",
+                serde_json::json!({ "vendor": "alibaba", "voiceId": "Cherry" }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the alibaba speech call");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the nested audio url is parsed into a result");
+    assert_eq!(snapshot.url.as_deref(), Some("https://cdn.example/ali.mp3"));
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(
+        request.path,
+        "/alibaba/api/v1/services/audio/tts/SpeechSynthesizer"
+    );
+    assert_service_identity(&request);
+    assert_eq!(request.body["model"], "qwen3-tts-flash");
+    assert_eq!(request.body["input"]["text"], "a vendor HTTP probe");
+    assert_eq!(request.body["input"]["voice"], "Cherry");
+}
+
+#[tokio::test]
+async fn bytedance_speech_sends_required_headers_and_aggregates_ndjson_audio() {
+    let vendor = start_mock_vendor(
+        "{\"code\":0,\"data\":\"AA==\",\"sequence\":1}\n{\"code\":20000000,\"sequence\":2}\n",
+    )
+    .await;
+    let provider = VoiceGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Voice, "speech"),
+            &command(
+                "seed-tts-2.0",
+                serde_json::json!({
+                    "vendor": "bytedance",
+                    "voiceId": "zh_female_cancan_mars"
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the bytedance speech call");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the aggregated audio bytes become a data URI result");
+    assert_eq!(snapshot.url.as_deref(), Some("data:audio/mpeg;base64,AA=="));
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/bytedance/api/v3/tts/unidirectional");
+    assert_service_identity(&request);
+    assert!(
+        request.headers.contains("x-api-resource-id: seed-tts-2.0"),
+        "Seed TTS requires the resource id header, headers: {}",
+        request.headers
+    );
+    assert!(request.headers.contains("x-api-request-id: "));
+    assert_eq!(request.body["req_params"]["text"], "a vendor HTTP probe");
+    assert_eq!(
+        request.body["req_params"]["speaker"],
+        "zh_female_cancan_mars"
+    );
+    assert_eq!(request.body["req_params"]["model"], "seed-tts-2.0");
+    assert_eq!(request.body["req_params"]["audio_params"]["format"], "mp3");
+    assert_eq!(
+        request.body["req_params"]["audio_params"]["sample_rate"],
+        24000
+    );
+}
+
 #[tokio::test]
 async fn caller_dual_tokens_reach_suno_music_query_on_retrieve() {
     let vendor = start_mock_vendor(
@@ -848,12 +1106,11 @@ async fn caller_dual_tokens_reach_suno_music_query_on_retrieve() {
     record.source_provider = Some("suno".to_string());
     record.source_job_id = Some("suno-task-9".to_string());
     record.status = GenerationStatus::Running;
-    let caller_context = context().with_caller(
-        sdkwork_utils_rust::caller_identity::CallerCredentials::new(
+    let caller_context =
+        context().with_caller(sdkwork_utils_rust::caller_identity::CallerCredentials::new(
             Some("caller-auth-token".to_string()),
             Some("caller-access-token".to_string()),
-        ),
-    );
+        ));
 
     let outcome = provider
         .retrieve(&record, &caller_context)

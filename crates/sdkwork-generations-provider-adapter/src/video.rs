@@ -1533,6 +1533,14 @@ async fn dispatch_luma(
                 frame1: inputs
                     .reference_image_tail
                     .clone()
+                    .or_else(|| {
+                        inputs
+                            .reference_images
+                            .iter()
+                            .filter(|url| !url.trim().is_empty())
+                            .nth(1)
+                            .cloned()
+                    })
                     .map(|tail| LumaKeyframe {
                         r#type: "image".to_string(),
                         url: Some(tail),
@@ -1603,7 +1611,14 @@ async fn dispatch_minimax(
         duration: Some(video_duration_seconds(inputs, 6.0)),
         resolution: inputs.resolution.clone(),
         first_frame_image: first_frame,
-        last_frame_image: inputs.reference_image_tail.clone(),
+        last_frame_image: inputs.reference_image_tail.clone().or_else(|| {
+            inputs
+                .reference_images
+                .iter()
+                .filter(|url| !url.trim().is_empty())
+                .nth(1)
+                .cloned()
+        }),
         callback_url: None,
         fast_pretreatment: None,
         prompt_optimizer: None,
@@ -1935,13 +1950,7 @@ async fn dispatch_xai(
             .reference_videos
             .iter()
             .find(|url| !url.trim().is_empty())
-            .cloned()
-            .or_else(|| {
-                inputs
-                    .audio_url
-                    .clone()
-                    .filter(|url| !url.trim().is_empty())
-            });
+            .cloned();
         let Some(video_url) = video_url else {
             return Err(GenerationsError::InvalidInput(
                 "xai video_extend requires a reference video".to_string(),
@@ -1970,6 +1979,34 @@ async fn dispatch_xai(
                 "xai image_to_video requires a reference image".to_string(),
             ));
         }
+        if !inputs.reference_videos.is_empty() {
+            return Err(GenerationsError::InvalidInput(
+                "xai video generation does not accept referenceVideos; use video.extend with a source video instead"
+                    .to_string(),
+            ));
+        }
+        let reference_images = if record.operation_type == "image_to_video" {
+            let mut references = inputs
+                .reference_images
+                .iter()
+                .filter(|url| !url.trim().is_empty())
+                .cloned()
+                .collect::<Vec<_>>();
+            // The first reference is already sent as `image` (first frame).
+            if let Some(first) = first_frame.as_ref() {
+                if references.first() == Some(first) {
+                    references.remove(0);
+                }
+            }
+            (!references.is_empty()).then_some(references)
+        } else {
+            None
+        };
+        let reference_audios = inputs
+            .audio_url
+            .clone()
+            .filter(|url| !url.trim().is_empty())
+            .map(|url| vec![url]);
         let request = XaiVideoGenerationRequest {
             prompt: (!inputs.prompt.trim().is_empty()).then(|| inputs.prompt.clone()),
             model: (!inputs.model.trim().is_empty()).then(|| inputs.model.clone()),
@@ -1983,21 +2020,16 @@ async fn dispatch_xai(
                 url: Some(url),
                 ..Default::default()
             }),
-            reference_images: ((record.operation_type == "image_to_video")
-                && inputs.reference_images.len() > 1)
-                .then(|| {
-                    inputs
-                        .reference_images
-                        .iter()
-                        .filter(|url| !url.trim().is_empty())
-                        .map(|url| XaiImageUrl {
-                            url: Some(url.clone()),
-                            ..Default::default()
-                        })
-                        .collect::<Vec<_>>()
-                }),
-            reference_audios: (!inputs.reference_videos.is_empty())
-                .then(|| inputs.reference_videos.clone()),
+            reference_images: reference_images.map(|references| {
+                references
+                    .into_iter()
+                    .map(|url| XaiImageUrl {
+                        url: Some(url),
+                        ..Default::default()
+                    })
+                    .collect()
+            }),
+            reference_audios,
             ..Default::default()
         };
         adapter.gateway.xai_create_video_generation(&request).await
