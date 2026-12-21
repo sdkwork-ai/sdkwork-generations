@@ -1969,6 +1969,50 @@ async fn remote_only_results_keep_the_provider_url_and_its_expiry() {
     assert!(snapshot.assets_expires_at_epoch_ms.is_some());
 }
 
+#[tokio::test]
+async fn a_failed_generation_settles_the_delivery_snapshot_instead_of_leaving_it_pending() {
+    let repo = Arc::new(Memory::default());
+    let results = Arc::new(Results::default());
+    let state = GenerationsServiceState::new(
+        repo.clone(),
+        results.clone(),
+        Arc::new(Timeline),
+        Arc::new(GenerationsConfig::default()),
+        Arc::new(vec![Box::new(ScriptedAttemptProvider {
+            calls: Mutex::new(0),
+        })]),
+        Arc::new(UnconfiguredGenerationAssetPort),
+        Arc::new(NoUsage),
+    )
+    .with_delivery_resolver(Arc::new(FixedDeliveryResolver {
+        mode: GenerationDeliveryMode::ToDrive,
+        ttl: Some(3_600),
+    }));
+    let created = GenerationsService::create_generation(
+        &state,
+        &owner(None),
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.generation.status, GenerationStatus::Failed);
+    let snapshot = repo
+        .deliveries
+        .lock()
+        .unwrap()
+        .get(&created.generation.id)
+        .cloned()
+        .expect("delivery snapshot");
+    assert_eq!(snapshot.delivery_mode, GenerationDeliveryMode::ToDrive);
+    assert_eq!(
+        snapshot.delivery_state,
+        GenerationDeliveryState::Failed,
+        "a failed generation must not leave its delivery pending forever"
+    );
+}
+
 /// Storage-center policy stub whose resolution always fails.
 struct FailingDeliveryResolver;
 

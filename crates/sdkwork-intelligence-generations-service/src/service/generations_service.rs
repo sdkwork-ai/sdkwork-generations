@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::config::GenerationsConfig;
 use crate::context::GenerationsRequestContext;
-use crate::domain::delivery::GenerationDeliverySnapshot;
+use crate::domain::delivery::{GenerationDeliverySnapshot, GenerationDeliveryState};
 use crate::domain::models::{
     CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationAttempt,
     GenerationCommandResponse, GenerationModality, GenerationRecord, GenerationResult,
@@ -1536,24 +1536,43 @@ pub async fn persist_outcome(
         .await;
 
     if let Some(mut snapshot) = delivery_snapshot {
-        if outcome_status == GenerationStatus::Succeeded && has_results {
-            let remote_url = results.iter().find_map(|result| {
-                result.resource_snapshot.as_ref().and_then(|media| {
-                    media
-                        .url
-                        .clone()
-                        .or_else(|| media.public_url.clone())
-                        .or_else(|| media.uri.clone())
-                })
-            });
-            snapshot.complete_delivery(finished_at_epoch_ms, remote_url);
-            if let Err(error) = state.repository.save_delivery_snapshot(&snapshot).await {
-                tracing::warn!(
-                    generation_id = %generation_id,
-                    error = %error,
-                    "delivery snapshot completion persist failed"
-                );
+        match outcome_status {
+            GenerationStatus::Succeeded if has_results => {
+                let remote_url = results.iter().find_map(|result| {
+                    result.resource_snapshot.as_ref().and_then(|media| {
+                        media
+                            .url
+                            .clone()
+                            .or_else(|| media.public_url.clone())
+                            .or_else(|| media.uri.clone())
+                    })
+                });
+                snapshot.complete_delivery(finished_at_epoch_ms, remote_url);
+                if let Err(error) = state.repository.save_delivery_snapshot(&snapshot).await {
+                    tracing::warn!(
+                        generation_id = %generation_id,
+                        error = %error,
+                        "delivery snapshot completion persist failed"
+                    );
+                }
             }
+            GenerationStatus::Failed | GenerationStatus::Canceled => {
+                // A terminal failure never reaches a delivery executor: the
+                // snapshot must not stay `pending` forever.
+                snapshot.delivery_state = if snapshot.delivery_mode.copies_to_drive() {
+                    GenerationDeliveryState::Failed
+                } else {
+                    GenerationDeliveryState::Skipped
+                };
+                if let Err(error) = state.repository.save_delivery_snapshot(&snapshot).await {
+                    tracing::warn!(
+                        generation_id = %generation_id,
+                        error = %error,
+                        "delivery snapshot failure persist failed"
+                    );
+                }
+            }
+            _ => {}
         }
     }
 
