@@ -1498,10 +1498,22 @@ impl GenerationProvider for ScriptedAttemptProvider {
             preview_text: None,
             created_at: "2026-12-19T00:00:00Z".into(),
         };
+        let timeline_events = if attempt == 1 {
+            vec![GenerationTimelineEvent {
+                id: format!("{}:provider-failed", record.id),
+                generation_id: record.id.clone(),
+                event_type: "generation.provider_failed".into(),
+                message: Some("vendor rejected the request".into()),
+                payload: None,
+                created_at: "2026-12-19T00:00:00Z".into(),
+            }]
+        } else {
+            vec![]
+        };
         Ok(GenerationDispatchOutcome {
             record,
             results: vec![result],
-            timeline_events: vec![],
+            timeline_events,
             usage: None,
         })
     }
@@ -1581,6 +1593,12 @@ async fn retry_starts_a_traceable_attempt_and_replaces_previous_results() {
     assert_eq!(attempts[1].status, GenerationStatus::Failed);
     assert_eq!(attempts[1].source_job_id.as_deref(), Some("job-1"));
     assert_eq!(attempts[1].result_count, 1);
+    assert_eq!(attempts[1].error_code.as_deref(), Some("50201"));
+    assert_eq!(
+        attempts[1].error_message.as_deref(),
+        Some("vendor rejected the request")
+    );
+    assert!(attempts[0].error_code.is_none());
 
     let other = owner(Some("other-org"));
     assert_eq!(

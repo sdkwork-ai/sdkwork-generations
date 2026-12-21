@@ -1413,6 +1413,21 @@ pub async fn persist_outcome(
         state.timeline_repository.append(event).await.ok();
     }
 
+    // A vendor-terminal failure carries its detail on the provider_failed
+    // timeline event; mirror it onto the record and the attempt so the error
+    // is visible on the generation itself, and clear stale errors on success.
+    let provider_failure = outcome
+        .timeline_events
+        .iter()
+        .rev()
+        .find(|event| event.event_type == "generation.provider_failed")
+        .and_then(|event| event.message.clone())
+        .filter(|message| !message.trim().is_empty());
+    let failed = outcome.record.status == GenerationStatus::Failed;
+    let error_code = failed.then(|| "50201".to_string());
+    let error_message = if failed { provider_failure } else { None };
+    let clear_error = outcome.record.status == GenerationStatus::Succeeded;
+
     let attempt_provider = outcome.record.source_provider.clone();
     let attempt_job = outcome.record.source_job_id.clone();
     let attempt_status = Some(outcome.record.status.to_string());
@@ -1424,6 +1439,9 @@ pub async fn persist_outcome(
             source_job_id: attempt_job.clone(),
             source_provider: attempt_provider.clone(),
             result_count,
+            error_code: error_code.clone(),
+            error_message: error_message.clone(),
+            clear_error,
             ..Default::default()
         })
         .await?
@@ -1437,6 +1455,9 @@ pub async fn persist_outcome(
                 source_job_id: attempt_job,
                 status: attempt_status,
                 result_count,
+                error_code,
+                error_message,
+                clear_error,
                 ..Default::default()
             },
         )
