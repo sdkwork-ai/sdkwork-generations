@@ -163,16 +163,24 @@ impl CloudRouterGenerationAssetPort {
             ));
         }
         let title = asset_title(request, generation);
-        let body = CreateAssetRequest {
-            drive_node_id: None,
-            virtual_reference: Some(serde_json::json!({
+        // A result copied into SDKWork Drive owns a Drive file node: the asset
+        // record links that file id (driveNodeId) instead of a virtual
+        // reference. A result that was never copied keeps the virtual
+        // reference with the provider URL + expiresAt snapshot.
+        let drive_node_id = normalize(result.drive_node_id.clone());
+        let virtual_reference = drive_node_id.is_none().then(|| {
+            serde_json::json!({
                 "driveSpaceId": result.drive_space_id,
                 "title": title,
                 "sourceDomain": ASSET_SOURCE_DOMAIN,
                 "sourceResourceType": ASSET_SOURCE_RESOURCE_TYPE,
                 "sourceResourceId": result.id,
                 "resourceSnapshot": resource_snapshot(generation, media, request),
-            })),
+            })
+        });
+        let body = CreateAssetRequest {
+            drive_node_id,
+            virtual_reference,
             title: Some(title),
             description: generation.prompt_preview.clone(),
             scene: Some(ASSET_SCENE.to_owned()),
@@ -662,6 +670,34 @@ mod tests {
         assert!(
             payload.get("userId").is_none(),
             "the user is server-authoritative"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_drive_synced_result_links_the_asset_to_its_drive_file_id() {
+        let (base_url, server) = serve(&[("HTTP/1.1 201 Created", CREATED_ASSET)]).await;
+        let port = CloudRouterGenerationAssetPort::with_base_url(base_url, Duration::from_secs(5))
+            .expect("port");
+        let mut synced = result();
+        synced.drive_node_id = Some("drive-file-node-9".to_owned());
+        synced.drive_space_id = Some("space-9".to_owned());
+        synced.drive_uri = Some("drive://spaces/space-9/nodes/drive-file-node-9".to_owned());
+        let saved = port
+            .save_generation_result(&generation(), &synced, &request(None), &context(caller()))
+            .await
+            .expect("saved result");
+        assert_eq!(saved.asset_id.as_deref(), Some("asset-1"));
+        assert_eq!(saved.drive_node_id.as_deref(), Some("drive-file-node-9"));
+        assert_eq!(saved.drive_space_id.as_deref(), Some("space-9"));
+
+        let captured = server.await.expect("server").remove(0);
+        let payload: serde_json::Value =
+            serde_json::from_str(captured.split("\r\n\r\n").nth(1).expect("request body"))
+                .expect("json body");
+        assert_eq!(payload["driveNodeId"], "drive-file-node-9");
+        assert!(
+            payload.get("virtualReference").is_none(),
+            "a drive-synced result must link the drive file, not a provider URL virtual reference"
         );
     }
 
