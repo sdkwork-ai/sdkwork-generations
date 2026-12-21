@@ -2128,3 +2128,79 @@ async fn to_drive_results_carry_the_expiry_but_stay_pending_for_the_executor() {
     );
     assert!(snapshot.assets_expires_at_epoch_ms.is_some());
 }
+
+#[tokio::test]
+async fn retry_success_settles_the_delivery_snapshot_again() {
+    let repo = Arc::new(Memory::default());
+    let results = Arc::new(Results::default());
+    let state = GenerationsServiceState::new(
+        repo.clone(),
+        results.clone(),
+        Arc::new(Timeline),
+        Arc::new(GenerationsConfig::default()),
+        Arc::new(vec![Box::new(ScriptedAttemptProvider {
+            calls: Mutex::new(0),
+        })]),
+        Arc::new(UnconfiguredGenerationAssetPort),
+        Arc::new(NoUsage),
+    )
+    .with_delivery_resolver(Arc::new(FixedDeliveryResolver {
+        mode: GenerationDeliveryMode::ToDrive,
+        ttl: Some(3_600),
+    }));
+    let context = owner(None);
+    let created = GenerationsService::create_generation(
+        &state,
+        &context,
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    let id = created.generation.id.clone();
+    assert_eq!(created.generation.status, GenerationStatus::Failed);
+    let failed_snapshot = repo
+        .deliveries
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .expect("failed delivery snapshot");
+    assert_eq!(
+        failed_snapshot.delivery_state,
+        GenerationDeliveryState::Failed
+    );
+    assert!(failed_snapshot.remote_url.is_none());
+
+    let retried = GenerationsService::retry_generation(&state, &context, &id, Some("transient"))
+        .await
+        .unwrap();
+    assert_eq!(retried.status, GenerationStatus::Succeeded);
+    let snapshot = repo
+        .deliveries
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .expect("retried delivery snapshot");
+    assert_eq!(snapshot.delivery_mode, GenerationDeliveryMode::ToDrive);
+    assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Pending);
+    assert!(snapshot.assets_expires_at_epoch_ms.is_some());
+    assert!(snapshot.remote_url.is_some());
+
+    let rows = results.rows.lock().unwrap().clone();
+    assert_eq!(rows.len(), 1);
+    let media = rows[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("retried media snapshot");
+    assert_eq!(
+        media.url.as_deref(),
+        Some("https://vendor.example/result.png")
+    );
+    assert!(
+        media.expires_at.is_some(),
+        "the successful retry gets a fresh provider URL expiry"
+    );
+}
