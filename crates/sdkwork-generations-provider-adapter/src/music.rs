@@ -27,8 +27,8 @@ use crate::gateway::MediaSdkGateway;
 use crate::usage::usage_from_suno_task;
 use crate::vendor::{resolve_vendor, GenerationCommandInputs, VendorSelection};
 use crate::{
-    failed_outcome, pending_outcome, record_outcome, status_from_vendor, succeeded_outcome,
-    task_event, with_resolved_vendor,
+    canceled_outcome, failed_outcome, pending_outcome, record_outcome, status_from_vendor,
+    succeeded_outcome, task_event, with_resolved_vendor,
 };
 
 /// Music generation provider dispatching through the media gateway.
@@ -173,6 +173,11 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
                             .unwrap_or_else(|| "suno music task failed".to_string());
                         Ok(Some(failed_outcome(record, &detail)))
                     }
+                    // A vendor-terminal cancellation is a settled outcome with
+                    // its own timeline event; recording it as a bare status
+                    // change left the timeline without the terminal reason and
+                    // made a cancelled task indistinguishable from a stuck one.
+                    GenerationStatus::Canceled => Ok(Some(canceled_outcome(record))),
                     _ => Ok(Some(record_outcome({
                         let mut running = record.clone();
                         running.status = status;
@@ -224,6 +229,7 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
                             .unwrap_or_else(|| "mureka music task failed".to_string());
                         Ok(Some(failed_outcome(record, &detail)))
                     }
+                    GenerationStatus::Canceled => Ok(Some(canceled_outcome(record))),
                     _ => Ok(Some(record_outcome({
                         let mut running = record.clone();
                         running.status = status;

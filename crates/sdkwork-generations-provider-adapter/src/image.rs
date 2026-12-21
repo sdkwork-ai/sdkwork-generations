@@ -419,13 +419,26 @@ mod surfaces {
             .vidu_create_reference_to_image(&request)
             .await
             .map_err(crate::media_sdk_error)?;
+        // Vidu is an asynchronous surface: the create response carries only a
+        // task id, and the render is read back from
+        // `GET /ent/v2/tasks/{task_id}/creations`. A response without one would
+        // persist a `running` record with no `source_job_id`, which
+        // `retrieve` can never poll — the command would sit in `running`
+        // forever instead of failing. Refuse it here, exactly like the video
+        // surfaces do.
+        let Some(task_id) = task
+            .task_id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        else {
+            return Err(GenerationsError::Provider(
+                "vidu image task response is missing task_id".to_string(),
+            ));
+        };
         Ok(pending_outcome(
             record,
-            task.task_id.as_deref().unwrap_or_default(),
-            vec![task_event(
-                record,
-                task.task_id.as_deref().unwrap_or_default(),
-            )],
+            task_id,
+            vec![task_event(record, task_id)],
         ))
     }
 
@@ -656,20 +669,28 @@ mod surfaces {
             ));
         };
         match status_from_vendor(status) {
-            GenerationStatus::Succeeded => Ok(finish_outcome(
-                record,
-                media
+            GenerationStatus::Succeeded => {
+                let results = media
                     .iter()
                     .filter_map(|entry| entry.url.clone().or_else(|| entry.uri.clone()))
                     .map(|url| image_result(record, &url, None))
-                    .collect(),
-                Some(usage_from_media(
-                    vendor,
-                    inputs,
-                    &media,
-                    MediaUsageKind::Image,
-                )),
-            )),
+                    .collect::<Vec<_>>();
+                if results.is_empty() {
+                    return Err(GenerationsError::Provider(format!(
+                        "{vendor} image task {task_id} finished without media"
+                    )));
+                }
+                Ok(finish_outcome(
+                    record,
+                    results,
+                    Some(usage_from_media(
+                        vendor,
+                        inputs,
+                        &media,
+                        MediaUsageKind::Image,
+                    )),
+                ))
+            }
             GenerationStatus::Failed => Err(GenerationsError::Provider(
                 error.unwrap_or_else(|| format!("vendor task {task_id} failed")),
             )),
@@ -700,7 +721,16 @@ mod surfaces {
                     .iter()
                     .filter_map(|entry| entry.url.clone().or_else(|| entry.uri.clone()))
                     .map(|url| image_result(record, &url, None))
-                    .collect();
+                    .collect::<Vec<_>>();
+                // A terminal success with no media is a failure: reporting an
+                // empty success would make the caller believe a render was
+                // delivered while nothing can be shown or downloaded.
+                if results.is_empty() {
+                    return failed_outcome(
+                        record,
+                        &format!("{vendor} image task finished without media"),
+                    );
+                }
                 let mut usage = usage_from_media(vendor, inputs, &media, MediaUsageKind::Image);
                 // The refresh path carries default inputs, so the
                 // vendor-reported model is the only metering model source.
@@ -716,6 +746,7 @@ mod surfaces {
                 record,
                 &error.unwrap_or_else(|| "vendor task failed".to_string()),
             ),
+            GenerationStatus::Canceled => canceled_outcome(record),
             _ => record_outcome({
                 let mut pending = record.clone();
                 pending.status = status_from_vendor(status);
