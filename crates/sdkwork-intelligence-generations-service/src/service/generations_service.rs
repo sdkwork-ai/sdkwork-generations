@@ -21,7 +21,8 @@ use crate::error::GenerationsError;
 use crate::ports::{
     ActionReservation, AssetPort, CreationReservation, DefaultRemoteOnlyDeliveryResolver,
     GenerationAdminRepository, GenerationDeliveryResolveRequest, GenerationDeliveryResolver,
-    GenerationDispatchOutcome, GenerationDriveDeliveryPort, GenerationOwnerScope,
+    GenerationDispatchOutcome, GenerationDriveDeliveryOutcome, GenerationDriveDeliveryPort,
+    GenerationOwnerScope,
     GenerationProvider, GenerationRepository, GenerationResultRepository, GenerationUsageFact,
     GenerationUsagePort, GenerationUsageSource, ListGenerationsParams, ListResultsParams,
     ListTimelineParams, SpeechCatalogPort, TimelineRepository,
@@ -2363,10 +2364,29 @@ async fn deliver_results_to_drive(
         .await
     {
         Ok(outcome) => {
-            if outcome.imported_count > 0 {
+            let GenerationDriveDeliveryOutcome {
+                results: mut delivered_results,
+                imported_count,
+                failed_count,
+            } = outcome;
+            if imported_count > 0 {
+                for result in delivered_results.iter_mut() {
+                    let imported = result
+                        .drive_node_id
+                        .as_deref()
+                        .is_some_and(|value| !value.trim().is_empty());
+                    if imported {
+                        // Once the media lives in Drive the expiring provider
+                        // URL is no longer the durable location: drop its expiry
+                        // so readers do not warn about a link that is irrelevant.
+                        if let Some(media) = result.resource_snapshot.as_mut() {
+                            media.expires_at = None;
+                        }
+                    }
+                }
                 if let Err(error) = state
                     .result_repository
-                    .replace_for_generation(&generation.id, &outcome.results)
+                    .replace_for_generation(&generation.id, &delivered_results)
                     .await
                 {
                     tracing::warn!(
@@ -2376,7 +2396,7 @@ async fn deliver_results_to_drive(
                     );
                     next.delivery_state = GenerationDeliveryState::Failed;
                 } else {
-                    next.delivery_state = if outcome.failed_count == 0 {
+                    next.delivery_state = if failed_count == 0 {
                         GenerationDeliveryState::Imported
                     } else {
                         GenerationDeliveryState::Failed
@@ -2394,8 +2414,8 @@ async fn deliver_results_to_drive(
             }
             tracing::info!(
                 generation_id = %generation.id,
-                imported = outcome.imported_count,
-                failed = outcome.failed_count,
+                imported = imported_count,
+                failed = failed_count,
                 "drive delivery settled"
             );
         }

@@ -2123,7 +2123,7 @@ async fn delivery_resolve_failure_falls_back_to_remote_only_without_inventing_ex
 }
 
 #[tokio::test]
-async fn to_drive_results_carry_the_expiry_and_the_executor_imports_them() {
+async fn to_drive_clears_the_provider_url_expiry_once_the_executor_imports_the_result() {
     let (_repo, results, state) = state_with_delivery_resolver(Arc::new(FixedDeliveryResolver {
         mode: GenerationDeliveryMode::ToDrive,
         ttl: Some(3_600),
@@ -2148,8 +2148,8 @@ async fn to_drive_results_carry_the_expiry_and_the_executor_imports_them() {
         .as_ref()
         .expect("provider media snapshot");
     assert!(
-        media.expires_at.is_some(),
-        "to_drive still records the vendor URL lifetime for the download deadline"
+        media.expires_at.is_none(),
+        "once the result lives in Drive its provider URL expiry is cleared"
     );
     let snapshot = _repo
         .deliveries
@@ -2242,9 +2242,10 @@ async fn retry_success_settles_the_delivery_snapshot_again() {
         media.url.as_deref(),
         Some("https://vendor.example/result.png")
     );
+    assert_eq!(rows[0].drive_node_id.as_deref(), Some("drive-node-0"));
     assert!(
-        media.expires_at.is_some(),
-        "the successful retry gets a fresh provider URL expiry"
+        media.expires_at.is_none(),
+        "the imported retry result drops the provider URL expiry"
     );
 }
 
@@ -2348,6 +2349,15 @@ async fn a_to_drive_generation_is_copied_into_drive_and_records_the_file_id() {
         rows[0].asset_id.is_none(),
         "auto-save is disabled by default; the Drive copy is still recorded"
     );
+    assert!(
+        rows[0]
+            .resource_snapshot
+            .as_ref()
+            .expect("media snapshot")
+            .expires_at
+            .is_none(),
+        "a result that lives in Drive no longer carries the provider URL expiry"
+    );
 
     let snapshot = repo
         .deliveries
@@ -2384,6 +2394,15 @@ async fn a_remote_only_generation_never_invokes_the_drive_executor() {
     );
     let rows = results.rows.lock().unwrap().clone();
     assert!(rows[0].drive_node_id.is_none());
+    assert!(
+        rows[0]
+            .resource_snapshot
+            .as_ref()
+            .expect("media snapshot")
+            .expires_at
+            .is_some(),
+        "remote_only results keep the provider URL expiry"
+    );
     let snapshot = repo.deliveries.lock().unwrap().get(&id).cloned().unwrap();
     assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Skipped);
 }
@@ -2410,6 +2429,15 @@ async fn a_failed_drive_copy_keeps_the_provider_url_and_marks_the_delivery_faile
     let rows = results.rows.lock().unwrap().clone();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].drive_node_id.is_none());
+    assert!(
+        rows[0]
+            .resource_snapshot
+            .as_ref()
+            .expect("media snapshot")
+            .expires_at
+            .is_some(),
+        "a failed Drive copy keeps the provider URL and its expiry"
+    );
     assert_eq!(
         rows[0]
             .resource_snapshot
