@@ -1,18 +1,31 @@
 //! Sound effect provider adapter.
 //!
 //! Sound effects are vendor-unified like image generation: one adapter
-//! dispatching to per-vendor surfaces. Today the ElevenLabs sound-generation
-//! surface is the only vendor; additional vendors slot in as new surfaces
-//! under `dispatch` instead of new adapters.
+//! dispatching to per-vendor surfaces. Four vendor surfaces are wired:
+//!
+//! - **ElevenLabs** `/v1/sound-generation` — synchronous, answers an audio URL.
+//! - **Kling** `/v1/audio/text-to-audio` — asynchronous, polled through
+//!   `/v1/audio/text-to-audio/{task_id}`.
+//! - **Vidu** `/ent/v2/text2audio` — asynchronous, polled through the shared
+//!   `/ent/v2/tasks/{task_id}/creations` surface.
+//! - **Stability AI** `/v2beta/audio/stable-audio-2/text-to-audio` — synchronous,
+//!   answers audio bytes.
+//!
+//! A vendor whose create answers a task id must persist it (`source_job_id`) so
+//! `retrieve` can poll the same surface; a vendor that answers media inline
+//! settles at dispatch. Both shapes are handled here instead of assuming one.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use cloudrouter_open_sdk::models::ElevenLabsSoundGenerationRequest;
+use cloudrouter_open_sdk::models::{
+    ElevenLabsSoundGenerationRequest, KlingSoundGenerationRequest, StabilityAudioRequest,
+    ViduTextToAudioRequest,
+};
 use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
 use sdkwork_intelligence_generations_service::domain::models::{
     CreateGenerationCommandRequest, GenerationModality, GenerationRecord, GenerationResult,
-    MediaResource,
+    GenerationStatus, MediaResource,
 };
 use sdkwork_intelligence_generations_service::error::GenerationsError;
 use sdkwork_intelligence_generations_service::ports::{
@@ -20,14 +33,23 @@ use sdkwork_intelligence_generations_service::ports::{
 };
 use sdkwork_utils_rust::caller_identity::CallerCredentials;
 
-use crate::gateway::MediaSdkGateway;
+use crate::gateway::{KlingAudioTaskEnvelope, MediaSdkGateway};
 use crate::vendor::{resolve_vendor, GenerationCommandInputs, VendorSelection};
-use crate::{succeeded_outcome, with_resolved_vendor};
+use crate::{
+    canceled_outcome, failed_outcome, pending_outcome, status_from_vendor, succeeded_outcome,
+    task_event, with_resolved_vendor,
+};
 
 /// Default ElevenLabs sound-effect model id.
 const DEFAULT_SOUND_EFFECT_MODEL: &str = "eleven_audio_v2";
 /// Default ElevenLabs output format for generated sound effects.
 const DEFAULT_SOUND_OUTPUT_FORMAT: &str = "mp3_44100_128";
+/// Default Kling sound-effect duration in seconds (Kling requires 3.0-10.0).
+const DEFAULT_KLING_SOUND_DURATION: f64 = 5.0;
+/// Default Vidu audio model id.
+const DEFAULT_VIDU_AUDIO_MODEL: &str = "audio1.0";
+/// Default Stability AI audio model id.
+const DEFAULT_STABILITY_AUDIO_MODEL: &str = "stable-audio-2";
 
 /// Sound effect generation provider dispatching through the media gateway.
 pub struct SoundEffectGenerationProviderAdapter {
@@ -85,16 +107,97 @@ impl GenerationProvider for SoundEffectGenerationProviderAdapter {
         };
         let selection = resolve_vendor(command, &self.default_vendor);
         let inputs = GenerationCommandInputs::from_command(command, &selection);
-        // Persist the resolved vendor for read-path attribution (mirrors the
-        // image/music/voice adapters).
+        // Persist the resolved vendor so the retrieve path polls the surface
+        // that created the task.
         let record = with_resolved_vendor(record, &selection.vendor);
         match selection.vendor.as_str() {
             "elevenlabs" => {
                 self::surfaces::dispatch_elevenlabs(provider, &record, &selection, &inputs).await
             }
+            "kling" => self::surfaces::dispatch_kling(provider, &record, &inputs).await,
+            "vidu" => self::surfaces::dispatch_vidu(provider, &record, &inputs).await,
+            "stability_ai" => {
+                self::surfaces::dispatch_stability_ai(provider, &record, &inputs).await
+            }
             other => Err(GenerationsError::Provider(format!(
                 "sound effect vendor {other:?} is not supported by the generations provider adapter"
             ))),
+        }
+    }
+
+    async fn retrieve(
+        &self,
+        record: &GenerationRecord,
+        context: &GenerationsRequestContext,
+    ) -> Result<Option<GenerationDispatchOutcome>, GenerationsError> {
+        // Polling carries the same caller identity as dispatch: without the
+        // binding a deployment without a service API key polls the open-api
+        // query endpoint unauthenticated and every task looks stuck.
+        let bound;
+        let provider = if context.caller().is_empty() {
+            self
+        } else {
+            bound = self.bind_caller(context.caller());
+            &bound
+        };
+        let Some(task_id) = record
+            .source_job_id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        else {
+            return Ok(None);
+        };
+        let inputs = GenerationCommandInputs::default();
+        match record.source_provider.as_deref().unwrap_or_default() {
+            "kling" => {
+                let task = provider
+                    .gateway
+                    .kling_retrieve_text_to_audio(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                Ok(Some(kling_audio_outcome(record, &inputs, &task)))
+            }
+            "vidu" => {
+                let task = provider
+                    .gateway
+                    .vidu_retrieve_audio_creations(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                let err_code = task
+                    .err_code
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|code| !code.is_empty());
+                Ok(Some(match status_from_vendor(task.state.as_deref()) {
+                    GenerationStatus::Succeeded => {
+                        let results = vidu_audio_results(record, &task);
+                        if results.is_empty() {
+                            failed_outcome(record, "vidu audio task finished without media")
+                        } else {
+                            let mut usage = GenerationUsage::new("vidu");
+                            // The retrieve path has no original command; Vidu
+                            // echoes the task duration, so meter that instead of
+                            // guessing from an empty input set.
+                            usage.audio_seconds = task
+                                .duration
+                                .map(|seconds| seconds as f64)
+                                .unwrap_or_default();
+                            succeeded_outcome(record, results, Some(usage), Vec::new())
+                        }
+                    }
+                    GenerationStatus::Failed => failed_outcome(
+                        record,
+                        &crate::vendor_failure_message("vidu audio task failed", err_code),
+                    ),
+                    GenerationStatus::Canceled => canceled_outcome(record),
+                    _ if err_code.is_some() => failed_outcome(
+                        record,
+                        &crate::vendor_failure_message("vidu audio task failed", err_code),
+                    ),
+                    _ => pending_outcome(record, task_id, Vec::new()),
+                }))
+            }
+            _ => Ok(None),
         }
     }
 }
@@ -161,10 +264,291 @@ mod surfaces {
             Vec::new(),
         ))
     }
+
+    /// Kling text-to-sound-effect. The create answers a task id; the render is
+    /// read back from `GET /v1/audio/text-to-audio/{task_id}`. A create that
+    /// answers no task id fails instead of stalling in `running`.
+    pub(super) async fn dispatch_kling(
+        adapter: &SoundEffectGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        let duration = inputs
+            .duration_seconds
+            .filter(|value| *value > 0.0)
+            .unwrap_or(DEFAULT_KLING_SOUND_DURATION);
+        let request = KlingSoundGenerationRequest {
+            callback_url: None,
+            duration,
+            external_task_id: None,
+            prompt: inputs.prompt.clone(),
+        };
+        let task = adapter
+            .gateway
+            .kling_create_text_to_audio(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        // A pending create without a task id can never be polled: fail the
+        // command instead of persisting a `running` record nobody can settle.
+        // A create that already reports a terminal state is settled below.
+        let create_status = status_from_vendor(
+            task.data
+                .as_ref()
+                .and_then(|data| data.task_status.as_deref()),
+        );
+        let has_task_id = task
+            .data
+            .as_ref()
+            .and_then(|data| data.task_id.as_deref())
+            .is_some_and(|value| !value.trim().is_empty());
+        if !has_task_id
+            && !matches!(
+                create_status,
+                GenerationStatus::Succeeded | GenerationStatus::Failed | GenerationStatus::Canceled
+            )
+        {
+            return Err(GenerationsError::Provider(
+                "kling audio task response is missing task_id".to_string(),
+            ));
+        }
+        let outcome = kling_audio_outcome(record, inputs, &task);
+        if matches!(
+            outcome.record.status,
+            GenerationStatus::Failed | GenerationStatus::Canceled
+        ) {
+            // A create that already reports a terminal state settles directly;
+            // returning it keeps the failure detail instead of retrying it.
+            return Ok(outcome);
+        }
+        if outcome.record.source_job_id.is_none() {
+            return Err(GenerationsError::Provider(
+                "kling audio task response is missing task_id".to_string(),
+            ));
+        }
+        Ok(outcome)
+    }
+
+    /// Vidu text-to-audio. Like the Vidu video/image surfaces this answers a
+    /// task id and is polled through `/ent/v2/tasks/{task_id}/creations`.
+    pub(super) async fn dispatch_vidu(
+        adapter: &SoundEffectGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        let request = ViduTextToAudioRequest {
+            bgm: None,
+            callback_url: None,
+            duration: inputs.duration_seconds.filter(|value| *value > 0.0),
+            model: model_or_default(inputs, DEFAULT_VIDU_AUDIO_MODEL),
+            off_peak: None,
+            payload: None,
+            prompt: inputs.prompt.clone(),
+            seed: inputs.seed,
+        };
+        let task = adapter
+            .gateway
+            .vidu_create_text_to_audio(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        let Some(task_id) = task
+            .task_id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        else {
+            return Err(GenerationsError::Provider(
+                "vidu audio task response is missing task_id".to_string(),
+            ));
+        };
+        Ok(pending_outcome(
+            record,
+            task_id,
+            vec![task_event(record, task_id)],
+        ))
+    }
+
+    /// Stability AI Stable Audio is synchronous and answers audio bytes, which
+    /// are surfaced as a data URI so the result keeps a renderable locator.
+    pub(super) async fn dispatch_stability_ai(
+        adapter: &SoundEffectGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        let output_format = inputs
+            .audio_format
+            .clone()
+            .or_else(|| inputs.response_format.clone());
+        let request = StabilityAudioRequest {
+            cfg_scale: inputs.cfg_scale,
+            duration: inputs.duration_seconds.filter(|value| *value > 0.0),
+            model: Some(model_or_default(inputs, DEFAULT_STABILITY_AUDIO_MODEL)),
+            output_format: output_format.clone(),
+            prompt: inputs.prompt.clone(),
+            seed: inputs.seed,
+            steps: None,
+        };
+        let bytes = adapter
+            .gateway
+            .stability_create_audio(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        if bytes.is_empty() {
+            return Err(GenerationsError::Provider(
+                "stability audio generation returned no audio bytes".to_string(),
+            ));
+        }
+        let mime = audio_mime_from_output_format(output_format.as_deref());
+        let mut usage = GenerationUsage::new("stability_ai");
+        usage.model = Some(model_or_default(inputs, DEFAULT_STABILITY_AUDIO_MODEL));
+        usage.audio_seconds = inputs.duration_seconds.unwrap_or_default();
+        Ok(succeeded_outcome(
+            record,
+            vec![sound_effect_result(
+                record,
+                &data_uri(&bytes, mime),
+                mime,
+                inputs.duration_seconds,
+            )],
+            Some(usage),
+            Vec::new(),
+        ))
+    }
 }
 
-/// Map an ElevenLabs output format (`mp3_44100_128`, `wav_44100`, ...) onto
-/// the audio content type.
+/// Map a Kling audio task envelope onto a dispatch outcome.
+///
+/// The envelope is `{ code, message, data: { task_id, task_status,
+/// task_status_msg, task_result: { audios: [...] } } }`; `code != 0` is a
+/// business failure even when the HTTP call succeeded.
+fn kling_audio_outcome(
+    record: &GenerationRecord,
+    inputs: &GenerationCommandInputs,
+    task: &KlingAudioTaskEnvelope,
+) -> GenerationDispatchOutcome {
+    let data = task.data.as_ref();
+    let task_id = data
+        .and_then(|data| data.task_id.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    let status = data.and_then(|data| data.task_status.as_deref());
+    let failure_message = data
+        .and_then(|data| data.task_status_msg.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .or_else(|| task.message.clone());
+    let business_failed = task.code.is_some_and(|code| code != 0);
+    let media = kling_audio_media(task);
+
+    if business_failed && media.is_empty() {
+        return failed_outcome(
+            record,
+            failure_message
+                .as_deref()
+                .unwrap_or("kling audio task failed"),
+        );
+    }
+    match status_from_vendor(status) {
+        GenerationStatus::Succeeded => {
+            if media.is_empty() {
+                return failed_outcome(record, "kling audio task finished without media");
+            }
+            let results = media
+                .iter()
+                .map(|url| sound_effect_result(record, url, "audio/mpeg", None))
+                .collect();
+            let mut usage = GenerationUsage::new("kling");
+            usage.model = Some(inputs.model.clone()).filter(|value| !value.is_empty());
+            // Kling's task result does not echo a rendered duration; never
+            // invent one on retrieve (dispatch still meters the requested
+            // duration when a create settles synchronously).
+            usage.audio_seconds = inputs.duration_seconds.unwrap_or(0.0);
+            succeeded_outcome(record, results, Some(usage), Vec::new())
+        }
+        GenerationStatus::Failed => failed_outcome(
+            record,
+            failure_message
+                .as_deref()
+                .unwrap_or("kling audio task failed"),
+        ),
+        GenerationStatus::Canceled => canceled_outcome(record),
+        _ => match task_id {
+            Some(task_id) => pending_outcome(record, &task_id, vec![task_event(record, &task_id)]),
+            // A pending envelope without a task id can never be polled; surface
+            // the contract violation instead of a stuck running record.
+            None => failed_outcome(record, "kling audio task response is missing task_id"),
+        },
+    }
+}
+
+/// Extract renderable audio URLs from a Kling audio task envelope.
+///
+/// Kling returns the render under `data.task_result.audios[]` (each entry
+/// carries `url`/`audio_url`). The nested result is why the adapter owns this
+/// envelope instead of the generated SDK model, whose `data` is a flat string
+/// map and would drop `task_result` entirely.
+fn kling_audio_media(task: &KlingAudioTaskEnvelope) -> Vec<String> {
+    let Some(audios) = task
+        .data
+        .as_ref()
+        .and_then(|data| data.task_result.as_ref())
+        .and_then(|result| result.audios.as_ref())
+    else {
+        return Vec::new();
+    };
+    let mut media = Vec::new();
+    for audio in audios {
+        let url = audio
+            .url
+            .as_deref()
+            .or(audio.audio_url.as_deref())
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let Some(url) = url {
+            if !media.iter().any(|entry: &String| entry == url) {
+                media.push(url.to_string());
+            }
+        }
+    }
+    media
+}
+
+/// Build the audio results of a Vidu task-creations response.
+fn vidu_audio_results(
+    record: &GenerationRecord,
+    task: &cloudrouter_open_sdk::models::ViduTaskCreationsResponse,
+) -> Vec<GenerationResult> {
+    task.creations
+        .iter()
+        .flatten()
+        .filter_map(|creation| {
+            creation
+                .audio_url
+                .clone()
+                .or_else(|| creation.url.clone())
+                .or_else(|| creation.uri.clone())
+        })
+        .map(|url| {
+            sound_effect_result(
+                record,
+                &url,
+                "audio/mpeg",
+                task.duration.map(|seconds| seconds as f64),
+            )
+        })
+        .collect()
+}
+
+fn data_uri(bytes: &[u8], mime: &str) -> String {
+    use base64::Engine as _;
+    format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
+/// Map an output format (`mp3_44100_128`, `wav_44100`, `wav`, ...) onto the
+/// audio content type.
 fn audio_mime_from_output_format(output_format: Option<&str>) -> &'static str {
     match output_format
         .map(str::trim)
@@ -285,6 +669,14 @@ mod tests {
         )
     }
 
+    fn pending_record(vendor: &str, task_id: &str) -> GenerationRecord {
+        let mut record = sample_record();
+        record.status = GenerationStatus::Running;
+        record.source_provider = Some(vendor.to_string());
+        record.source_job_id = Some(task_id.to_string());
+        record
+    }
+
     #[tokio::test]
     async fn sfx_elevenlabs_dispatch_maps_request_and_default_mime() {
         let gateway = Arc::new(ScriptedGateway::default());
@@ -370,5 +762,293 @@ mod tests {
             .await
             .expect_err("unknown sfx vendor must be rejected");
         assert!(error.to_string().contains("not supported"));
+    }
+
+    #[tokio::test]
+    async fn sfx_kling_create_persists_task_id_and_query_settles_with_media() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.kling_audio_create_task.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "code": 0,
+                "data": { "task_id": "kling-audio-1", "task_status": "submitted" }
+            }))
+            .expect("kling audio create fixture"),
+        );
+        let adapter = SoundEffectGenerationProviderAdapter::new(gateway.clone(), "elevenlabs");
+        let outcome = adapter
+            .dispatch(
+                &sample_record(),
+                &sfx_command("kling", serde_json::json!({ "durationSeconds": 6.0 })),
+                &context(),
+            )
+            .await
+            .expect("kling sfx create must succeed");
+        assert_eq!(outcome.record.status, GenerationStatus::Running);
+        assert_eq!(
+            outcome.record.source_job_id.as_deref(),
+            Some("kling-audio-1")
+        );
+        assert_eq!(outcome.record.source_provider.as_deref(), Some("kling"));
+        let request = gateway
+            .last_kling_audio_create_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("kling audio request captured");
+        assert_eq!(request.duration, 6.0);
+        assert_eq!(request.prompt, "thunder roll");
+
+        // Query: succeeded with a rendered audio URL.
+        *gateway.kling_audio_retrieve_task.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "code": 0,
+                "data": {
+                    "task_id": "kling-audio-1",
+                    "task_status": "succeed",
+                    "task_result": { "audios": [{ "url": "https://cdn.example/kling.mp3" }] }
+                }
+            }))
+            .expect("kling audio query fixture"),
+        );
+        let settled = adapter
+            .retrieve(&pending_record("kling", "kling-audio-1"), &context())
+            .await
+            .expect("kling sfx retrieve must succeed")
+            .expect("kling sfx retrieve must produce an outcome");
+        assert_eq!(settled.record.status, GenerationStatus::Succeeded);
+        assert_eq!(settled.results.len(), 1);
+        assert_eq!(
+            settled.results[0]
+                .resource_snapshot
+                .as_ref()
+                .unwrap()
+                .url
+                .as_deref(),
+            Some("https://cdn.example/kling.mp3")
+        );
+        assert_eq!(
+            gateway
+                .last_kling_audio_retrieve_task_id
+                .lock()
+                .unwrap()
+                .as_deref(),
+            Some("kling-audio-1")
+        );
+    }
+
+    #[tokio::test]
+    async fn sfx_kling_query_maps_failure_and_missing_media() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        let adapter = SoundEffectGenerationProviderAdapter::new(gateway.clone(), "elevenlabs");
+
+        *gateway.kling_audio_retrieve_task.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "code": 0,
+                "data": {
+                    "task_id": "kling-audio-1",
+                    "task_status": "failed",
+                    "task_status_msg": "prompt rejected"
+                }
+            }))
+            .expect("kling audio failure fixture"),
+        );
+        let failed = adapter
+            .retrieve(&pending_record("kling", "kling-audio-1"), &context())
+            .await
+            .expect("retrieve")
+            .expect("outcome");
+        assert_eq!(failed.record.status, GenerationStatus::Failed);
+        assert!(failed.results.is_empty());
+
+        // A terminal success without media must fail rather than report an
+        // empty success.
+        *gateway.kling_audio_retrieve_task.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "code": 0,
+                "data": { "task_id": "kling-audio-1", "task_status": "succeed" }
+            }))
+            .expect("kling audio empty fixture"),
+        );
+        let empty = adapter
+            .retrieve(&pending_record("kling", "kling-audio-1"), &context())
+            .await
+            .expect("retrieve")
+            .expect("outcome");
+        assert_eq!(empty.record.status, GenerationStatus::Failed);
+    }
+
+    #[tokio::test]
+    async fn sfx_kling_create_without_a_task_id_fails_instead_of_stalling() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.kling_audio_create_task.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "code": 0,
+                "data": { "task_status": "submitted" }
+            }))
+            .expect("kling audio fixture"),
+        );
+        let adapter = SoundEffectGenerationProviderAdapter::new(gateway, "elevenlabs");
+        let error = adapter
+            .dispatch(
+                &sample_record(),
+                &sfx_command("kling", serde_json::json!({})),
+                &context(),
+            )
+            .await
+            .expect_err("a kling create without a task id must fail");
+        assert!(error.to_string().contains("task_id"), "got: {error}");
+    }
+
+    #[tokio::test]
+    async fn sfx_vidu_create_persists_task_id_and_query_settles_with_audio() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.vidu_audio_task.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "task_id": "vidu-audio-1",
+                "state": "created"
+            }))
+            .expect("vidu audio fixture"),
+        );
+        let adapter = SoundEffectGenerationProviderAdapter::new(gateway.clone(), "elevenlabs");
+        let outcome = adapter
+            .dispatch(
+                &sample_record(),
+                &sfx_command("vidu", serde_json::json!({ "durationSeconds": 4.0 })),
+                &context(),
+            )
+            .await
+            .expect("vidu sfx create must succeed");
+        assert_eq!(outcome.record.status, GenerationStatus::Running);
+        assert_eq!(
+            outcome.record.source_job_id.as_deref(),
+            Some("vidu-audio-1")
+        );
+        let request = gateway
+            .last_vidu_audio_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("vidu audio request captured");
+        assert_eq!(request.model, "audio1.0");
+        assert_eq!(request.duration, Some(4.0));
+
+        *gateway.vidu_video_creations.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "state": "success",
+                "creations": [{ "audio_url": "https://cdn.example/vidu.mp3" }]
+            }))
+            .expect("vidu audio creations fixture"),
+        );
+        let settled = adapter
+            .retrieve(&pending_record("vidu", "vidu-audio-1"), &context())
+            .await
+            .expect("vidu sfx retrieve must succeed")
+            .expect("vidu sfx retrieve must produce an outcome");
+        assert_eq!(settled.record.status, GenerationStatus::Succeeded);
+        assert_eq!(settled.results.len(), 1);
+
+        // A terminal success without media fails.
+        *gateway.vidu_video_creations.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "state": "success",
+                "creations": []
+            }))
+            .expect("vidu audio empty fixture"),
+        );
+        let empty = adapter
+            .retrieve(&pending_record("vidu", "vidu-audio-1"), &context())
+            .await
+            .expect("retrieve")
+            .expect("outcome");
+        assert_eq!(empty.record.status, GenerationStatus::Failed);
+
+        // A vendor failure carries the error code.
+        *gateway.vidu_video_creations.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "state": "failed",
+                "err_code": "invalid_parameter"
+            }))
+            .expect("vidu audio failure fixture"),
+        );
+        let failed = adapter
+            .retrieve(&pending_record("vidu", "vidu-audio-1"), &context())
+            .await
+            .expect("retrieve")
+            .expect("outcome");
+        assert_eq!(failed.record.status, GenerationStatus::Failed);
+    }
+
+    #[tokio::test]
+    async fn sfx_vidu_create_without_a_task_id_fails_instead_of_stalling() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.vidu_audio_task.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({ "state": "created" }))
+                .expect("vidu audio fixture"),
+        );
+        let adapter = SoundEffectGenerationProviderAdapter::new(gateway, "elevenlabs");
+        let error = adapter
+            .dispatch(
+                &sample_record(),
+                &sfx_command("vidu", serde_json::json!({})),
+                &context(),
+            )
+            .await
+            .expect_err("a vidu create without a task id must fail");
+        assert!(error.to_string().contains("task_id"), "got: {error}");
+    }
+
+    #[tokio::test]
+    async fn sfx_stability_dispatch_returns_audio_bytes_as_a_data_uri() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.stability_audio_bytes.lock().unwrap() = Some(vec![1u8, 2, 3, 4]);
+        let adapter = SoundEffectGenerationProviderAdapter::new(gateway.clone(), "elevenlabs");
+        let outcome = adapter
+            .dispatch(
+                &sample_record(),
+                &sfx_command(
+                    "stability_ai",
+                    serde_json::json!({ "durationSeconds": 8.0, "responseFormat": "wav" }),
+                ),
+                &context(),
+            )
+            .await
+            .expect("stability sfx dispatch must succeed");
+        assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+        assert_eq!(
+            outcome.record.source_provider.as_deref(),
+            Some("stability_ai")
+        );
+        let request = gateway
+            .last_stability_audio_request
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("stability audio request captured");
+        assert_eq!(request.model.as_deref(), Some("stable-audio-2"));
+        assert_eq!(request.duration, Some(8.0));
+        assert_eq!(request.output_format.as_deref(), Some("wav"));
+        let snapshot = outcome.results[0].resource_snapshot.as_ref().unwrap();
+        assert_eq!(snapshot.content_type.as_deref(), Some("audio/wav"));
+        assert!(snapshot
+            .url
+            .as_deref()
+            .unwrap()
+            .starts_with("data:audio/wav;base64,"));
+    }
+
+    #[tokio::test]
+    async fn sfx_stability_empty_audio_bytes_fail_instead_of_reporting_success() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.stability_audio_bytes.lock().unwrap() = Some(Vec::new());
+        let adapter = SoundEffectGenerationProviderAdapter::new(gateway, "elevenlabs");
+        let error = adapter
+            .dispatch(
+                &sample_record(),
+                &sfx_command("stability_ai", serde_json::json!({})),
+                &context(),
+            )
+            .await
+            .expect_err("empty audio bytes must fail");
+        assert!(error.to_string().contains("no audio bytes"), "got: {error}");
     }
 }

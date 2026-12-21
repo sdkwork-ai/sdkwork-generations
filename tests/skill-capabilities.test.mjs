@@ -198,6 +198,43 @@ test('sound effect parameters use the generationConfig keys the adapters read', 
   });
 });
 
+test('sound effect vendors pass through and an async sound effect polls the original generation', () => {
+  for (const vendor of ['kling', 'vidu', 'stability_ai']) {
+    withFixture(context => {
+      const response = output(run(context, 'run.mjs', {
+        action: 'soundEffect.generate',
+        prompt: 'A distant thunder roll',
+        vendor,
+      }));
+      assert.equal(response.status, 'ok', vendor);
+      assert.equal(response.result.generationId, 'generation-1', vendor);
+      const requests = captured(context);
+      const creates = requests.filter(request => request.target.operationId === 'generations.soundEffects.create');
+      assert.equal(creates.length, 1, `${vendor} must create once`);
+      assert.equal(creates[0].input.body.parameters.vendor, vendor);
+      assert.ok(requests.some(request => request.target.operationId === 'generations.retrieve'
+        && request.input.path.generationId === 'generation-1'), `${vendor} must poll the created generation`);
+    });
+  }
+});
+
+test('a timed-out create is reported still running and is not submitted a second time', () => {
+  withFixture(context => {
+    const response = output(run(context, 'run.mjs', {
+      action: 'video.generate',
+      prompt: 'A paper plane over a city',
+      vendor: 'kling',
+      poll: { timeoutSeconds: 1, intervalSeconds: 0.5 },
+    }, { SKILL_TEST_MODE: 'running' }));
+    assert.equal(response.status, 'unavailable');
+    assert.equal(response.error.code, 'generation.still_running');
+    assert.equal(response.error.retryable, true);
+    assert.equal(response.error.details.generationId, 'generation-1');
+    const creates = captured(context).filter(request => request.target.operationId === 'generations.videos.textToVideo');
+    assert.equal(creates.length, 1, 'a timeout must not submit a fresh create');
+  });
+});
+
 test('speech voice tuning and music encoding controls map to command parameters', () => {
   withFixture(context => {
     const music = output(run(context, 'run.mjs', {

@@ -13,7 +13,11 @@ modality (image, video, music, voice, sfx), with vendor-specific surfaces behind
 - **Music**: Suno and Mureka task-style generation; MiniMax and ElevenLabs synchronous audio.
 - **Voice**: OpenAI, ElevenLabs, Volcengine/Jimeng and MiniMax speech synthesis; OpenAI-compatible
   transcription/translation.
-- **Sound effects**: ElevenLabs sound generation.
+- **Sound effects**: ElevenLabs sound generation (synchronous URL), Kling and Vidu text-to-audio
+  (asynchronous tasks), and Stability AI Stable Audio (synchronous bytes surfaced as an audio data
+  URI). Catalog sound-effect models for `bytedance` and `runway` have no CloudRouter audio
+  surface and are rejected as unsupported instead of falling back to the modality default; the
+  `kuaishou` catalog alias resolves to `kling`.
 - **Poster**: the skill's poster workflow composes the image actions; there is no separate poster
   modality or vendor surface.
 
@@ -22,9 +26,10 @@ modality (image, video, music, voice, sfx), with vendor-specific surfaces behind
 Some vendors return a task identifier from create and expose the result only through a query
 endpoint. The adapter persists the resolved vendor in `source_provider` and the task identifier in
 `source_job_id`, then `GenerationProvider::retrieve` polls the matching vendor query surface:
-Kling image/video, Vidu image/video, OpenAI video, Google Veo operation, Volcengine/Jimeng video,
-Suno and Mureka. Synchronous vendors (OpenAI/Gemini/MiniMax/Volcengine image, MiniMax/ElevenLabs
-music, speech and SFX) finish in dispatch.
+Kling image/video/audio, Vidu image/video/audio, OpenAI video, Google Veo operation,
+Volcengine/Jimeng video, Suno and Mureka. Synchronous vendors (OpenAI/Gemini/MiniMax/Volcengine
+image, MiniMax/ElevenLabs music, speech, and ElevenLabs/Stability AI sound effects) finish in
+dispatch.
 
 Query calls bind the same caller dual tokens as dispatch (`Authorization: Bearer` + `Access-Token`,
 no process API key fallback) and use the shared HTTP service registry target. Query responses map
@@ -33,6 +38,18 @@ the generation status and keep polling identically on a pending task. Vendor err
 are surfaced in the timeline; a terminal success without returned media fails instead of reporting
 an empty success. See `APP_SDK_INTEGRATION_SPEC.md` section 5.2.1 and 5.2.3 for the caller and
 registry rules.
+
+A create that answers a pending task without a task id cannot ever be queried, so it fails the
+command with a provider error instead of persisting a forever-`running` record. The same rule
+applies to every task-style vendor: if a vendor's create shape changes, the regression matrix
+(`tests/async_vendor_retrieve_matrix.rs`) fails before a stuck generation can reach users.
+
+The async task poll also depends on CloudRouter landing the query on the account that created the
+task. Media task creates store a sticky binding for the generated task id (`video_task`,
+`image_task`, `audio_task`, `music_task`) and CloudRouter task-query routes resolve the shared
+`task` alias binding; OpenAI video reads and content delivery look up the `video` object binding.
+A task created before bindings were recorded falls back to regular account routing rather than
+failing the poll.
 
 ## Speech voice catalog and backend defaults
 

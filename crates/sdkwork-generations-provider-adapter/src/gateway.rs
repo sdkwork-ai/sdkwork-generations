@@ -12,21 +12,21 @@ use cloudrouter_open_sdk::models::{
     ElevenLabsMusicGenerationRequest, ElevenLabsSoundGenerationRequest,
     ElevenLabsSoundGenerationResponse, ElevenLabsTextToSpeechRequest,
     ElevenLabsTextToSpeechResponse, KlingAvatarCreateRequest, KlingImageGenerationRequest,
-    KlingImageGenerationTask, KlingMotionControlRequest, KlingVideoGenerationRequest,
-    KlingVideoGenerationTask, MiniMaxMusicGenerationRequest, MiniMaxMusicGenerationResponse,
-    MinimaxImageGenerationRequest, MinimaxImageGenerationResponse, MinimaxTextToSpeechRequest,
-    MinimaxTextToSpeechResponse, MurekaMusicGenerationRequest, MurekaMusicGenerationTask,
-    OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest, OpenAiAudioTranslation,
-    OpenAiAudioTranslationRequest, OpenAiImageEditRequest, OpenAiImageGenerationRequest,
-    OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo, OpenAiVideoCreateRequest,
-    OpenAiVoiceList,
-    OpenAiVideoExtendRequest, ProviderGeneratedMedia, ProviderTaskError,
-    SunoMusicGenerationRequest, SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse,
+    KlingImageGenerationTask, KlingMotionControlRequest, KlingSoundGenerationRequest,
+    KlingVideoGenerationRequest, KlingVideoGenerationTask, MiniMaxMusicGenerationRequest,
+    MiniMaxMusicGenerationResponse, MinimaxImageGenerationRequest, MinimaxImageGenerationResponse,
+    MinimaxTextToSpeechRequest, MinimaxTextToSpeechResponse, MurekaMusicGenerationRequest,
+    MurekaMusicGenerationTask, OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest,
+    OpenAiAudioTranslation, OpenAiAudioTranslationRequest, OpenAiImageEditRequest,
+    OpenAiImageGenerationRequest, OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo,
+    OpenAiVideoCreateRequest, OpenAiVideoExtendRequest, OpenAiVoiceList, ProviderGeneratedMedia,
+    ProviderTaskError, StabilityAudioRequest, SunoMusicGenerationRequest,
+    SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse, ViduAudioGenerationTask,
     ViduImageGenerationTask, ViduImageToVideoRequest, ViduReferenceToImageRequest,
     ViduReferenceToVideoRequest, ViduStartEndToVideoRequest, ViduTaskCreationsResponse,
-    ViduTemplateRequest, ViduTemplateTask, ViduTextToVideoRequest, ViduVideoGenerationTask,
-    VolcengineContentGenerationTask, VolcengineContentGenerationTaskCreateRequest,
-    VolcengineContentGenerationTaskCreateResponse,
+    ViduTemplateRequest, ViduTemplateTask, ViduTextToAudioRequest, ViduTextToVideoRequest,
+    ViduVideoGenerationTask, VolcengineContentGenerationTask,
+    VolcengineContentGenerationTaskCreateRequest, VolcengineContentGenerationTaskCreateResponse,
 };
 use cloudrouter_open_sdk::{SdkworkAiClient, SdkworkError};
 use sdkwork_utils_rust::caller_identity::CallerCredentials;
@@ -219,6 +219,66 @@ pub trait MediaSdkGateway: Send + Sync {
         output_format: Option<&str>,
     ) -> Result<ElevenLabsSoundGenerationResponse, SdkworkError> {
         let _ = (body, output_format);
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    /// Kling text-to-sound-effect (`POST /kling/v1/audio/text-to-audio`).
+    async fn kling_create_text_to_audio(
+        &self,
+        body: &KlingSoundGenerationRequest,
+    ) -> Result<KlingAudioTaskEnvelope, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    /// Kling sound-effect task query (`GET /kling/v1/audio/text-to-audio/{task_id}`).
+    async fn kling_retrieve_text_to_audio(
+        &self,
+        task_id: &str,
+    ) -> Result<KlingAudioTaskEnvelope, SdkworkError> {
+        let _ = task_id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    /// Vidu text-to-audio (`POST /vidu/ent/v2/text2audio`).
+    async fn vidu_create_text_to_audio(
+        &self,
+        body: &ViduTextToAudioRequest,
+    ) -> Result<ViduAudioGenerationTask, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    /// Vidu audio task query (`GET /vidu/ent/v2/tasks/{task_id}/creations`).
+    async fn vidu_retrieve_audio_creations(
+        &self,
+        task_id: &str,
+    ) -> Result<ViduTaskCreationsResponse, SdkworkError> {
+        let _ = task_id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    /// Stability AI Stable Audio text-to-audio (returns audio bytes).
+    async fn stability_create_audio(
+        &self,
+        body: &StabilityAudioRequest,
+    ) -> Result<Vec<u8>, SdkworkError> {
+        let _ = body;
         Err(SdkworkError::HttpStatus {
             status: 599,
             body: "gateway method not wired in this test double".to_string(),
@@ -991,6 +1051,71 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
             .await
     }
 
+    async fn kling_create_text_to_audio(
+        &self,
+        body: &KlingSoundGenerationRequest,
+    ) -> Result<KlingAudioTaskEnvelope, SdkworkError> {
+        // The generated SDK model for this endpoint types `data` as a flat
+        // string map, which cannot carry Kling's nested `task_result.audios`;
+        // this envelope is owned by the adapter and issued through the SDK's
+        // authenticated HTTP transport, like the Volcengine image and Gemini
+        // video surfaces.
+        self.client()?
+            .http_client()
+            .post(
+                "/kling/v1/audio/text-to-audio",
+                Some(body),
+                None,
+                None,
+                Some("application/json"),
+            )
+            .await
+    }
+
+    async fn kling_retrieve_text_to_audio(
+        &self,
+        task_id: &str,
+    ) -> Result<KlingAudioTaskEnvelope, SdkworkError> {
+        let path = format!(
+            "/kling/v1/audio/text-to-audio/{}",
+            encode_path_segment(task_id)
+        );
+        self.client()?.http_client().get(&path, None, None).await
+    }
+
+    async fn vidu_create_text_to_audio(
+        &self,
+        body: &ViduTextToAudioRequest,
+    ) -> Result<ViduAudioGenerationTask, SdkworkError> {
+        self.client()?
+            .audio_vidu()
+            .create_ent_v2_text2audio(body)
+            .await
+    }
+
+    async fn vidu_retrieve_audio_creations(
+        &self,
+        task_id: &str,
+    ) -> Result<ViduTaskCreationsResponse, SdkworkError> {
+        // Vidu's audio task shares the video task query surface; the same
+        // `/ent/v2/tasks/{task_id}/creations` endpoint answers both, so a
+        // separate query method would be a duplicate call path.
+        self.client()?
+            .videos_vidu()
+            .list_ent_v2_tasks_creations(task_id)
+            .await
+    }
+
+    async fn stability_create_audio(
+        &self,
+        body: &StabilityAudioRequest,
+    ) -> Result<Vec<u8>, SdkworkError> {
+        self.client()?
+            .audio_stability_ai()
+            .create_text_to_audio(body)
+            .await
+    }
+
     async fn elevenlabs_create_text_to_speech(
         &self,
         voice_id: &str,
@@ -1590,6 +1715,58 @@ pub struct ProviderImageGenerationTask {
     pub error: Option<ProviderTaskError>,
 }
 
+/// Kling sound-effect task envelope (`/v1/audio/text-to-audio` create and
+/// query).
+///
+/// Kling answers `{ code, message, request_id, data: { task_id, task_status,
+/// task_status_msg, task_result: { audios: [{ id, url }] } } }`. The generated
+/// SDK model for this endpoint types `data` as a flat string map, which cannot
+/// carry the nested `task_result` the vendor actually returns; this envelope is
+/// owned here and issued through the SDK's authenticated HTTP transport, the
+/// same route already used for the Volcengine image and Gemini video surfaces.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct KlingAudioTaskEnvelope {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<KlingAudioTaskData>,
+}
+
+/// Kling sound-effect task record.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct KlingAudioTaskData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_status_msg: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_result: Option<KlingAudioTaskResult>,
+}
+
+/// Kling sound-effect task output.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct KlingAudioTaskResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audios: Option<Vec<KlingAudioResultItem>>,
+}
+
+/// One rendered Kling sound effect.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct KlingAudioResultItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_url: Option<String>,
+}
+
 /// Unwraps the contract's Kling image task envelope into the provider's
 /// canonical task shape.
 ///
@@ -1713,6 +1890,14 @@ pub mod test_support {
         pub last_minimax_image_request: Mutex<Option<MinimaxImageGenerationRequest>>,
         pub elevenlabs_sound_generation: Mutex<Option<ElevenLabsSoundGenerationResponse>>,
         pub last_elevenlabs_sound_request: Mutex<Option<ElevenLabsSoundGenerationRequest>>,
+        pub kling_audio_create_task: Mutex<Option<KlingAudioTaskEnvelope>>,
+        pub last_kling_audio_create_request: Mutex<Option<KlingSoundGenerationRequest>>,
+        pub kling_audio_retrieve_task: Mutex<Option<KlingAudioTaskEnvelope>>,
+        pub last_kling_audio_retrieve_task_id: Mutex<Option<String>>,
+        pub vidu_audio_task: Mutex<Option<ViduAudioGenerationTask>>,
+        pub last_vidu_audio_request: Mutex<Option<ViduTextToAudioRequest>>,
+        pub stability_audio_bytes: Mutex<Option<Vec<u8>>>,
+        pub last_stability_audio_request: Mutex<Option<StabilityAudioRequest>>,
         pub elevenlabs_text_to_speech: Mutex<Option<ElevenLabsTextToSpeechResponse>>,
         pub last_elevenlabs_text_to_speech:
             Mutex<Option<(String, ElevenLabsTextToSpeechRequest, Option<String>)>>,
@@ -1852,6 +2037,14 @@ pub mod test_support {
                 last_volcengine_video_retrieve_task_id: Mutex::new(None),
                 last_volcengine_video_request: Mutex::new(None),
                 audio_voice_list: Mutex::new(None),
+                kling_audio_create_task: Mutex::new(None),
+                last_kling_audio_create_request: Mutex::new(None),
+                kling_audio_retrieve_task: Mutex::new(None),
+                last_kling_audio_retrieve_task_id: Mutex::new(None),
+                vidu_audio_task: Mutex::new(None),
+                last_vidu_audio_request: Mutex::new(None),
+                stability_audio_bytes: Mutex::new(None),
+                last_stability_audio_request: Mutex::new(None),
             }
         }
     }
@@ -1904,6 +2097,80 @@ pub mod test_support {
                 .ok_or_else(|| SdkworkError::HttpStatus {
                     status: 599,
                     body: "no scripted elevenlabs sound generation response".to_string(),
+                })
+        }
+
+        async fn kling_create_text_to_audio(
+            &self,
+            body: &KlingSoundGenerationRequest,
+        ) -> Result<KlingAudioTaskEnvelope, SdkworkError> {
+            *self.last_kling_audio_create_request.lock().unwrap() = Some(body.clone());
+            self.kling_audio_create_task
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted kling audio create response".to_string(),
+                })
+        }
+
+        async fn kling_retrieve_text_to_audio(
+            &self,
+            task_id: &str,
+        ) -> Result<KlingAudioTaskEnvelope, SdkworkError> {
+            *self.last_kling_audio_retrieve_task_id.lock().unwrap() = Some(task_id.to_string());
+            self.kling_audio_retrieve_task
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted kling audio retrieve response".to_string(),
+                })
+        }
+
+        async fn vidu_create_text_to_audio(
+            &self,
+            body: &ViduTextToAudioRequest,
+        ) -> Result<ViduAudioGenerationTask, SdkworkError> {
+            *self.last_vidu_audio_request.lock().unwrap() = Some(body.clone());
+            self.vidu_audio_task
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted vidu audio response".to_string(),
+                })
+        }
+
+        async fn vidu_retrieve_audio_creations(
+            &self,
+            _task_id: &str,
+        ) -> Result<ViduTaskCreationsResponse, SdkworkError> {
+            self.vidu_video_creations
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted vidu audio creations response".to_string(),
+                })
+        }
+
+        async fn stability_create_audio(
+            &self,
+            body: &StabilityAudioRequest,
+        ) -> Result<Vec<u8>, SdkworkError> {
+            *self.last_stability_audio_request.lock().unwrap() = Some(body.clone());
+            self.stability_audio_bytes
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| SdkworkError::HttpStatus {
+                    status: 599,
+                    body: "no scripted stability audio response".to_string(),
                 })
         }
 

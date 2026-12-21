@@ -17,7 +17,17 @@ and character of the sound. Keep one source per effect, generate layers separate
 only when requested. Mark ambience as a loop where appropriate, review clarity in the first second,
 and keep duration within the requested value; a longer request is not a reason to create several
 sounds. `responseFormat` is used only when the user or a consuming system
-needs a specific format. Return the actual audio URL; do not describe a sound that was not returned.
+needs a specific format. Return the actual audio location; do not describe a sound that was not
+returned.
+
+Sound effects are vendor-routed. Pass `vendor` when the user or the chosen model names one:
+`elevenlabs` and `stability_ai` answer in one call, while `kling` and `vidu` accept the work and
+settle it asynchronously. A `queued` or `running` sound-effect generation is accepted work: keep
+polling the same `generationId` with `scripts/retrieve.mjs` and never submit another create because
+a poll timed out. A catalog `kuaishou` alias resolves to `kling`. `bytedance` and `runway`
+sound-effect models have no wired sound-effect adapter yet; report that the vendor is not supported
+instead of forcing the request onto the default vendor. Vendor-specific controls (for example
+`loop` or `promptInfluence`) may be rejected by a vendor that does not expose them.
 
 ## Speech
 

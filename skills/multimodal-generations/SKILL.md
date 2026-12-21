@@ -124,11 +124,13 @@ documented in `references/operations.md` and run through `scripts/manage.mjs`.
 - For an existing generation, read or act on its returned id instead of creating a replacement.
   Cancelling, favoriting, or saving to assets is a management action, never a second generation.
 - Vendor tasks settle asynchronously for image/video/music vendors such as Kling, Vidu, Google
-  Veo, Volcengine/Seedance, OpenAI video, Suno, and Mureka. A create that returns `queued` or
-  `running` is accepted work, not a failure: set `poll.timeoutSeconds` up to 600 for long video or
-  music renders, keep polling the same `generationId` with `scripts/retrieve.mjs`, and never send
-  another create because a poll timed out. Report a vendor-terminal `failed`/`canceled` outcome
-  with its detail instead of retrying it as a fresh creation.
+  Veo, Volcengine/Seedance, OpenAI video, Suno, and Mureka, and for Kling/Vidu sound effects. A
+  create that returns `queued` or `running` is accepted work, not a failure: set
+  `poll.timeoutSeconds` up to 600 for long video, music, or async sound-effect renders, keep
+  polling the same `generationId` with `scripts/retrieve.mjs`, and never send another create
+  because a poll timed out. Report a vendor-terminal `failed`/`canceled` outcome with its detail
+  instead of retrying it as a fresh creation. A vendor that has no adapter for the selected action
+  is reported as unsupported; never reroute the request to another vendor or modality.
 - Reference materials are constraints. Pass every supplied reference; never silently drop,
   reorder, sample, or substitute a text description for missing image/video/audio material. State
   each reference's role when they serve different purposes.

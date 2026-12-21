@@ -97,7 +97,7 @@ const REJECTION_CASES: &[RejectionCase] = &[
     },
     RejectionCase {
         label: "sfx",
-        unwired_vendors: &["openai", "suno", "minimax", "kling", "vidu", "volcengine"],
+        unwired_vendors: &["openai", "suno", "minimax", "volcengine"],
     },
 ];
 
