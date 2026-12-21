@@ -83,6 +83,11 @@ sdkwork-discovery-client = { path = "../sdkwork-discovery/crates/sdkwork-discove
 # Assets (for auto-save integration)
 sdkwork-api-drive-assembly = { path = "../sdkwork-drive/crates/sdkwork-api-drive-assembly" }
 sdkwork-routes-drive-app-api = { path = "../sdkwork-drive/crates/sdkwork-routes-drive-app-api" }
+# Drive generated-media delivery (to_drive copy executor)
+sdkwork-drive-uploader-service = { path = "../sdkwork-drive/crates/sdkwork-drive-uploader-service" }
+sdkwork-drive-object-runtime = { path = "../sdkwork-drive/crates/sdkwork-drive-object-runtime" }
+sdkwork-drive-workspace-service = { path = "../sdkwork-drive/crates/sdkwork-drive-workspace-service" }
+sdkwork-drive-storage-contract = { path = "../sdkwork-drive/crates/sdkwork-drive-storage-contract" }
 
 # Local crate dependencies
 sdkwork-generations-database-host = { path = "crates/sdkwork-generations-database-host" }

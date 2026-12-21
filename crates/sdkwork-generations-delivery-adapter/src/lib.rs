@@ -14,11 +14,13 @@
 //! scope; a deployment-level key is never used here.
 
 pub mod asset;
+pub mod drive;
 
 pub use asset::{
     CloudRouterGenerationAssetPort, ASSET_SOURCE_DOMAIN, ASSET_SOURCE_RESOURCE_TYPE,
     COLLECTION_ITEMS_PATH_PREFIX, CREATE_ASSET_PATH,
 };
+pub use drive::CloudRouterDriveDeliveryAdapter;
 
 use std::time::Duration;
 

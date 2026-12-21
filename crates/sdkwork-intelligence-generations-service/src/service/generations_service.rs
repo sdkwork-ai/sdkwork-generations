@@ -18,10 +18,12 @@ use crate::error::GenerationsError;
 use crate::ports::{
     ActionReservation, AssetPort, CreationReservation, DefaultRemoteOnlyDeliveryResolver,
     GenerationAdminRepository, GenerationDeliveryResolveRequest, GenerationDeliveryResolver,
-    GenerationDispatchOutcome, GenerationOwnerScope, GenerationProvider, GenerationRepository,
-    GenerationResultRepository, GenerationUsageFact, GenerationUsagePort, GenerationUsageSource,
-    ListGenerationsParams, ListResultsParams, ListTimelineParams, SpeechCatalogPort,
-    TimelineRepository, UpdateGenerationAttemptParams, UpdateGenerationProviderStateParams,
+    GenerationDispatchOutcome, GenerationDriveDeliveryPort, GenerationOwnerScope,
+    GenerationProvider, GenerationRepository, GenerationResultRepository, GenerationUsageFact,
+    GenerationUsagePort, GenerationUsageSource, ListGenerationsParams, ListResultsParams,
+    ListTimelineParams, SpeechCatalogPort, TimelineRepository,
+    UnconfiguredGenerationDriveDeliveryPort, UpdateGenerationAttemptParams,
+    UpdateGenerationProviderStateParams,
 };
 
 pub use super::handlers::build_app_routes;
@@ -47,6 +49,7 @@ pub struct GenerationsServiceState {
     admin_repository: Option<Arc<dyn GenerationAdminRepository>>,
     speech_catalog: Option<Arc<dyn SpeechCatalogPort>>,
     delivery_resolver: Arc<dyn GenerationDeliveryResolver>,
+    drive_delivery_port: Arc<dyn GenerationDriveDeliveryPort>,
 }
 
 impl GenerationsServiceState {
@@ -76,6 +79,7 @@ impl GenerationsServiceState {
             admin_repository: None,
             speech_catalog: None,
             delivery_resolver: Arc::new(DefaultRemoteOnlyDeliveryResolver),
+            drive_delivery_port: Arc::new(UnconfiguredGenerationDriveDeliveryPort),
         }
     }
 
@@ -109,6 +113,17 @@ impl GenerationsServiceState {
         delivery_resolver: Arc<dyn GenerationDeliveryResolver>,
     ) -> Self {
         self.delivery_resolver = delivery_resolver;
+        self
+    }
+
+    /// Wire the executor that copies `to_drive` results into SDKWork Drive.
+    /// Without one, a `to_drive` policy marks its delivery as failed rather
+    /// than pretending the media was copied.
+    pub fn with_drive_delivery_port(
+        mut self,
+        drive_delivery_port: Arc<dyn GenerationDriveDeliveryPort>,
+    ) -> Self {
+        self.drive_delivery_port = drive_delivery_port;
         self
     }
 
@@ -405,6 +420,7 @@ impl GenerationsService {
             }
         };
         let final_record = persist_outcome(state, outcome, GenerationUsageSource::Dispatch).await?;
+        deliver_results_to_drive(state, context, &final_record).await;
         Self::auto_save_results(state, context, &final_record).await;
         Ok(GenerationCommandResponse {
             generation: final_record,
@@ -878,6 +894,7 @@ impl GenerationsService {
                             return Err(error);
                         }
                     };
+                deliver_results_to_drive(state, context, &final_record).await;
                 Self::auto_save_results(state, context, &final_record).await;
                 remember_action(state, &scope, key, "retry", &final_record).await?;
                 Ok(final_record)
@@ -1647,6 +1664,7 @@ pub async fn refresh_pending_generation(
     };
     match persist_outcome(state, outcome, GenerationUsageSource::Retrieve).await {
         Ok(refreshed) => {
+            deliver_results_to_drive(state, context, &refreshed).await;
             GenerationsService::auto_save_results(state, context, &refreshed).await;
             Some(refreshed)
         }
@@ -2222,5 +2240,120 @@ async fn resolve_delivery_snapshot(
             error = %error,
             "delivery snapshot persist failed"
         );
+    }
+}
+
+/// Copy a `to_drive` generation's results into SDKWork Drive through the
+/// injected delivery executor and persist the returned Drive identity.
+///
+/// Runs after a generation settles as succeeded. A `remote_only` policy, an
+/// already-imported snapshot or a generation without results is a no-op. The
+/// delivery is marked imported only when every result was copied; a failure
+/// keeps the provider URL on the results and marks the delivery failed.
+async fn deliver_results_to_drive(
+    state: &GenerationsServiceState,
+    context: &GenerationsRequestContext,
+    generation: &GenerationRecord,
+) {
+    if generation.status != GenerationStatus::Succeeded {
+        return;
+    }
+    let snapshot = match state.repository.get_delivery_snapshot(&generation.id).await {
+        Ok(Some(snapshot)) => snapshot,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(
+                generation_id = %generation.id,
+                error = %error,
+                "drive delivery: snapshot read failed"
+            );
+            return;
+        }
+    };
+    if !snapshot.delivery_mode.copies_to_drive()
+        || snapshot.delivery_state == GenerationDeliveryState::Imported
+    {
+        return;
+    }
+    let results = match state
+        .result_repository
+        .list(ListResultsParams {
+            generation_id: generation.id.clone(),
+            cursor: None,
+            page_size: Some(100),
+        })
+        .await
+    {
+        Ok((results, _, _)) => results,
+        Err(error) => {
+            tracing::warn!(
+                generation_id = %generation.id,
+                error = %error,
+                "drive delivery: result list failed"
+            );
+            return;
+        }
+    };
+    if results.is_empty() {
+        return;
+    }
+    let mut next = snapshot.clone();
+    match state
+        .drive_delivery_port
+        .deliver(&snapshot, &results, context)
+        .await
+    {
+        Ok(outcome) => {
+            if outcome.imported_count > 0 {
+                if let Err(error) = state
+                    .result_repository
+                    .replace_for_generation(&generation.id, &outcome.results)
+                    .await
+                {
+                    tracing::warn!(
+                        generation_id = %generation.id,
+                        error = %error,
+                        "drive delivery: result identity persist failed"
+                    );
+                    next.delivery_state = GenerationDeliveryState::Failed;
+                } else {
+                    next.delivery_state = if outcome.failed_count == 0 {
+                        GenerationDeliveryState::Imported
+                    } else {
+                        GenerationDeliveryState::Failed
+                    };
+                }
+            } else {
+                next.delivery_state = GenerationDeliveryState::Failed;
+            }
+            if let Err(error) = state.repository.save_delivery_snapshot(&next).await {
+                tracing::warn!(
+                    generation_id = %generation.id,
+                    error = %error,
+                    "drive delivery: state persist failed"
+                );
+            }
+            tracing::info!(
+                generation_id = %generation.id,
+                imported = outcome.imported_count,
+                failed = outcome.failed_count,
+                "drive delivery settled"
+            );
+        }
+        Err(error) => {
+            next.delivery_state = GenerationDeliveryState::Failed;
+            if let Err(save_error) = state.repository.save_delivery_snapshot(&next).await {
+                tracing::warn!(
+                    generation_id = %generation.id,
+                    error = %save_error,
+                    "drive delivery: failed state persist failed"
+                );
+            }
+            tracing::warn!(
+                generation_id = %generation.id,
+                error = %error,
+                "drive delivery failed; results keep the provider URL"
+            );
+        }
     }
 }

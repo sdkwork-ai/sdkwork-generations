@@ -9,7 +9,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use crate::context::GenerationsRequestContext;
 use crate::domain::delivery::GenerationDeliverySnapshot;
+use crate::domain::models::GenerationResult;
 use crate::error::GenerationsError;
 use sdkwork_utils_rust::caller_identity::CallerCredentials;
 
@@ -64,6 +66,51 @@ impl GenerationDeliveryResolver for DefaultRemoteOnlyDeliveryResolver {
                 request.user_id,
                 request.media_kind,
                 request.vendor_code,
+            ))
+        })
+    }
+}
+
+/// Outcome of copying one generation's results into SDKWork Drive.
+///
+/// `results` carries the same results with `drive_space_id`, `drive_node_id`
+/// and `drive_uri` filled for every result that was copied. A result whose
+/// copy failed keeps its provider URL and stays in the list unchanged.
+pub struct GenerationDriveDeliveryOutcome {
+    pub results: Vec<GenerationResult>,
+    pub imported_count: usize,
+    pub failed_count: usize,
+}
+
+/// Executor that copies a `to_drive` generation's provider-hosted results into
+/// SDKWork Drive and returns their Drive file identity.
+///
+/// Only called for generations whose persisted delivery policy resolved to
+/// `to_drive`. The default implementation is unconfigured: a `to_drive`
+/// policy without an executor fails the delivery state instead of pretending
+/// the media was copied.
+pub trait GenerationDriveDeliveryPort: Send + Sync {
+    fn deliver<'a>(
+        &'a self,
+        snapshot: &'a GenerationDeliverySnapshot,
+        results: &'a [GenerationResult],
+        context: &'a GenerationsRequestContext,
+    ) -> GenerationDeliveryFuture<'a, GenerationDriveDeliveryOutcome>;
+}
+
+/// Executor used when the composition host wired no Drive delivery adapter.
+pub struct UnconfiguredGenerationDriveDeliveryPort;
+
+impl GenerationDriveDeliveryPort for UnconfiguredGenerationDriveDeliveryPort {
+    fn deliver<'a>(
+        &'a self,
+        _snapshot: &'a GenerationDeliverySnapshot,
+        _results: &'a [GenerationResult],
+        _context: &'a GenerationsRequestContext,
+    ) -> GenerationDeliveryFuture<'a, GenerationDriveDeliveryOutcome> {
+        Box::pin(async move {
+            Err(GenerationsError::Delivery(
+                "drive delivery executor is not configured".to_owned(),
             ))
         })
     }

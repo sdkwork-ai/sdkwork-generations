@@ -13,7 +13,8 @@ pub mod speech_catalog;
 pub use admin::{GenerationAdminRepository, ListDispatchJobsParams, ListSourceEventsParams};
 pub use delivery::{
     DefaultRemoteOnlyDeliveryResolver, GenerationDeliveryFuture, GenerationDeliveryResolveRequest,
-    GenerationDeliveryResolver,
+    GenerationDeliveryResolver, GenerationDriveDeliveryOutcome, GenerationDriveDeliveryPort,
+    UnconfiguredGenerationDriveDeliveryPort,
 };
 pub use provider::{
     AssetPort, GenerationDispatchOutcome, GenerationProvider, GenerationUsage, GenerationUsageFact,

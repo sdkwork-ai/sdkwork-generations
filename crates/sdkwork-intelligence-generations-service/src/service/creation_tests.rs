@@ -2089,10 +2089,14 @@ async fn delivery_resolve_failure_falls_back_to_remote_only_without_inventing_ex
 }
 
 #[tokio::test]
-async fn to_drive_results_carry_the_expiry_but_stay_pending_for_the_executor() {
+async fn to_drive_results_carry_the_expiry_and_the_executor_imports_them() {
     let (_repo, results, state) = state_with_delivery_resolver(Arc::new(FixedDeliveryResolver {
         mode: GenerationDeliveryMode::ToDrive,
         ttl: Some(3_600),
+    }));
+    let state = state.with_drive_delivery_port(Arc::new(RecordingDriveDeliveryPort {
+        calls: Mutex::new(Vec::new()),
+        fail: false,
     }));
     let created = GenerationsService::create_generation(
         &state,
@@ -2123,10 +2127,11 @@ async fn to_drive_results_carry_the_expiry_but_stay_pending_for_the_executor() {
     assert_eq!(snapshot.delivery_mode, GenerationDeliveryMode::ToDrive);
     assert_eq!(
         snapshot.delivery_state,
-        GenerationDeliveryState::Pending,
-        "to_drive stays pending for the delivery executor"
+        GenerationDeliveryState::Imported,
+        "the wired executor copies the result and settles the delivery"
     );
     assert!(snapshot.assets_expires_at_epoch_ms.is_some());
+    assert_eq!(rows[0].drive_node_id.as_deref(), Some("drive-node-0"));
 }
 
 #[tokio::test]
@@ -2147,6 +2152,10 @@ async fn retry_success_settles_the_delivery_snapshot_again() {
     .with_delivery_resolver(Arc::new(FixedDeliveryResolver {
         mode: GenerationDeliveryMode::ToDrive,
         ttl: Some(3_600),
+    }))
+    .with_drive_delivery_port(Arc::new(RecordingDriveDeliveryPort {
+        calls: Mutex::new(Vec::new()),
+        fail: false,
     }));
     let context = owner(None);
     let created = GenerationsService::create_generation(
@@ -2185,7 +2194,7 @@ async fn retry_success_settles_the_delivery_snapshot_again() {
         .cloned()
         .expect("retried delivery snapshot");
     assert_eq!(snapshot.delivery_mode, GenerationDeliveryMode::ToDrive);
-    assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Pending);
+    assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Imported);
     assert!(snapshot.assets_expires_at_epoch_ms.is_some());
     assert!(snapshot.remote_url.is_some());
 
@@ -2203,4 +2212,177 @@ async fn retry_success_settles_the_delivery_snapshot_again() {
         media.expires_at.is_some(),
         "the successful retry gets a fresh provider URL expiry"
     );
+}
+
+/// Drive delivery stub: copies results by stamping synthetic Drive identities.
+struct RecordingDriveDeliveryPort {
+    calls: Mutex<Vec<(String, usize)>>,
+    fail: bool,
+}
+
+impl GenerationDriveDeliveryPort for RecordingDriveDeliveryPort {
+    fn deliver<'a>(
+        &'a self,
+        snapshot: &'a GenerationDeliverySnapshot,
+        results: &'a [GenerationResult],
+        _context: &'a GenerationsRequestContext,
+    ) -> GenerationDeliveryFuture<'a, GenerationDriveDeliveryOutcome> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((snapshot.generation_id.clone(), results.len()));
+            if self.fail {
+                return Err(GenerationsError::Delivery(
+                    "drive uploader unavailable".to_string(),
+                ));
+            }
+            let imported_count = results.len();
+            let mut updated = results.to_vec();
+            for (index, result) in updated.iter_mut().enumerate() {
+                result.drive_space_id = Some("space-1".to_string());
+                result.drive_node_id = Some(format!("drive-node-{index}"));
+                result.drive_uri = Some(format!("drive://spaces/space-1/nodes/drive-node-{index}"));
+            }
+            Ok(GenerationDriveDeliveryOutcome {
+                results: updated,
+                imported_count,
+                failed_count: 0,
+            })
+        })
+    }
+}
+
+fn state_with_drive_delivery(
+    mode: GenerationDeliveryMode,
+    port: Arc<RecordingDriveDeliveryPort>,
+) -> (Arc<Memory>, Arc<Results>, GenerationsServiceState) {
+    let repo = Arc::new(Memory::default());
+    let results = Arc::new(Results::default());
+    let state = GenerationsServiceState::new(
+        repo.clone(),
+        results.clone(),
+        Arc::new(Timeline),
+        Arc::new(GenerationsConfig::default()),
+        Arc::new(vec![Box::new(SingleSuccessProvider {
+            calls: Mutex::new(0),
+        })]),
+        Arc::new(UnconfiguredGenerationAssetPort),
+        Arc::new(NoUsage),
+    )
+    .with_delivery_resolver(Arc::new(FixedDeliveryResolver {
+        mode,
+        ttl: Some(3_600),
+    }))
+    .with_drive_delivery_port(port);
+    (repo, results, state)
+}
+
+#[tokio::test]
+async fn a_to_drive_generation_is_copied_into_drive_and_records_the_file_id() {
+    let port = Arc::new(RecordingDriveDeliveryPort {
+        calls: Mutex::new(Vec::new()),
+        fail: false,
+    });
+    let (repo, results, state) =
+        state_with_drive_delivery(GenerationDeliveryMode::ToDrive, port.clone());
+    let created = GenerationsService::create_generation(
+        &state,
+        &owner(None),
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    let id = created.generation.id.clone();
+    assert_eq!(
+        port.calls.lock().unwrap().clone(),
+        vec![(id.clone(), 1usize)],
+        "the executor is called exactly once for the to_drive generation"
+    );
+
+    let rows = results.rows.lock().unwrap().clone();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].drive_node_id.as_deref(), Some("drive-node-0"));
+    assert_eq!(rows[0].drive_space_id.as_deref(), Some("space-1"));
+    assert_eq!(
+        rows[0].drive_uri.as_deref(),
+        Some("drive://spaces/space-1/nodes/drive-node-0")
+    );
+    assert!(
+        rows[0].asset_id.is_none(),
+        "auto-save is disabled by default; the Drive copy is still recorded"
+    );
+
+    let snapshot = repo
+        .deliveries
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .expect("delivery snapshot");
+    assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Imported);
+    assert!(snapshot.assets_expires_at_epoch_ms.is_some());
+}
+
+#[tokio::test]
+async fn a_remote_only_generation_never_invokes_the_drive_executor() {
+    let port = Arc::new(RecordingDriveDeliveryPort {
+        calls: Mutex::new(Vec::new()),
+        fail: false,
+    });
+    let (repo, results, state) =
+        state_with_drive_delivery(GenerationDeliveryMode::RemoteOnly, port.clone());
+    let created = GenerationsService::create_generation(
+        &state,
+        &owner(None),
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    let id = created.generation.id.clone();
+    assert!(
+        port.calls.lock().unwrap().is_empty(),
+        "remote_only must never copy media into Drive"
+    );
+    let rows = results.rows.lock().unwrap().clone();
+    assert!(rows[0].drive_node_id.is_none());
+    let snapshot = repo.deliveries.lock().unwrap().get(&id).cloned().unwrap();
+    assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Skipped);
+}
+
+#[tokio::test]
+async fn a_failed_drive_copy_keeps_the_provider_url_and_marks_the_delivery_failed() {
+    let port = Arc::new(RecordingDriveDeliveryPort {
+        calls: Mutex::new(Vec::new()),
+        fail: true,
+    });
+    let (repo, results, state) =
+        state_with_drive_delivery(GenerationDeliveryMode::ToDrive, port.clone());
+    let created = GenerationsService::create_generation(
+        &state,
+        &owner(None),
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    let id = created.generation.id.clone();
+    assert_eq!(port.calls.lock().unwrap().len(), 1);
+    let rows = results.rows.lock().unwrap().clone();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].drive_node_id.is_none());
+    assert_eq!(
+        rows[0]
+            .resource_snapshot
+            .as_ref()
+            .and_then(|media| media.url.as_deref()),
+        Some("https://vendor.example/result.png")
+    );
+    let snapshot = repo.deliveries.lock().unwrap().get(&id).cloned().unwrap();
+    assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Failed);
 }

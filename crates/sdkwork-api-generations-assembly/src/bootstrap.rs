@@ -102,6 +102,12 @@ async fn assemble_business_routes(
             );
         }
     }
+    // Real `to_drive` executor: copies provider-hosted results into SDKWork
+    // Drive through the shared uploader service and returns the Drive file id.
+    // Only invoked when the storage-center policy resolved to `to_drive`.
+    state = state.with_drive_delivery_port(Arc::new(
+        sdkwork_generations_delivery_adapter::CloudRouterDriveDeliveryAdapter::new(pool.clone()),
+    ));
 
     let app_router = sdkwork_routes_generations_app_api::build_router().with_state(state.clone());
     let backend_router = sdkwork_routes_generations_backend_api::build_router().with_state(state);

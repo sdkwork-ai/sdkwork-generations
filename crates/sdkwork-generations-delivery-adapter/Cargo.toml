@@ -10,12 +10,19 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
-reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 sdkwork-intelligence-generations-service = { workspace = true }
 sdkwork-utils-rust = { workspace = true }
 sdkwork-assets-app-sdk-generated-rust = { workspace = true }
+sdkwork-drive-uploader-service.workspace = true
+sdkwork-drive-object-runtime.workspace = true
+sdkwork-drive-workspace-service.workspace = true
+sdkwork-drive-storage-contract.workspace = true
+sqlx.workspace = true
+tokio-stream.workspace = true
+uuid.workspace = true
 tokio = { workspace = true }
 tracing.workspace = true
 
