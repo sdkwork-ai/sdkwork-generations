@@ -378,4 +378,26 @@ mod tests {
         assert!(matches!(error, GenerationsError::Delivery(_)), "{error}");
         server.await.expect("server");
     }
+
+    #[tokio::test]
+    async fn bind_caller_returns_a_resolver_carrying_the_verified_pair() {
+        let body = r#"{"code":0,"data":{"deliveryMode":"remote_only","vendorAssetTtlSeconds":600},"traceId":"trace-1"}"#;
+        let (base_url, server) = serve_once("HTTP/1.1 200 OK", body).await;
+        let resolver: std::sync::Arc<dyn GenerationDeliveryResolver> = std::sync::Arc::new(
+            CloudRouterDeliveryPolicyResolver::with_base_url(base_url, Duration::from_secs(5))
+                .expect("resolver"),
+        );
+        let bound = resolver
+            .bind_caller(&caller())
+            .expect("the storage-center adapter binds the creating caller");
+        let snapshot = bound.resolve(request()).await.expect("resolved snapshot");
+        assert_eq!(snapshot.delivery_mode, GenerationDeliveryMode::RemoteOnly);
+        assert_eq!(snapshot.vendor_asset_ttl_seconds, Some(600));
+        assert!(snapshot.assets_expires_at_epoch_ms.is_none());
+
+        let captured = server.await.expect("server");
+        let lower = captured.to_ascii_lowercase();
+        assert!(lower.contains("authorization: bearer caller-auth-token"));
+        assert!(lower.contains("access-token: caller-access-token"));
+    }
 }

@@ -1968,3 +1968,119 @@ async fn remote_only_results_keep_the_provider_url_and_its_expiry() {
     assert_eq!(snapshot.remote_url.as_deref(), media.url.as_deref());
     assert!(snapshot.assets_expires_at_epoch_ms.is_some());
 }
+
+/// Storage-center policy stub whose resolution always fails.
+struct FailingDeliveryResolver;
+
+impl GenerationDeliveryResolver for FailingDeliveryResolver {
+    fn resolve<'a>(
+        &'a self,
+        _request: GenerationDeliveryResolveRequest,
+    ) -> GenerationDeliveryFuture<'a, GenerationDeliverySnapshot> {
+        Box::pin(async move {
+            Err(GenerationsError::Delivery(
+                "storage center unavailable".to_string(),
+            ))
+        })
+    }
+}
+
+fn state_with_delivery_resolver(
+    resolver: Arc<dyn GenerationDeliveryResolver>,
+) -> (Arc<Memory>, Arc<Results>, GenerationsServiceState) {
+    let repo = Arc::new(Memory::default());
+    let results = Arc::new(Results::default());
+    let state = GenerationsServiceState::new(
+        repo.clone(),
+        results.clone(),
+        Arc::new(Timeline),
+        Arc::new(GenerationsConfig::default()),
+        Arc::new(vec![Box::new(SingleSuccessProvider {
+            calls: Mutex::new(0),
+        })]),
+        Arc::new(UnconfiguredGenerationAssetPort),
+        Arc::new(NoUsage),
+    )
+    .with_delivery_resolver(resolver);
+    (repo, results, state)
+}
+
+#[tokio::test]
+async fn delivery_resolve_failure_falls_back_to_remote_only_without_inventing_expiry() {
+    let (repo, results, state) = state_with_delivery_resolver(Arc::new(FailingDeliveryResolver));
+    let created = GenerationsService::create_generation(
+        &state,
+        &owner(None),
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    let id = created.generation.id.clone();
+
+    let rows = results.rows.lock().unwrap().clone();
+    let media = rows[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("provider media snapshot");
+    assert!(
+        media.expires_at.is_none(),
+        "no TTL was reported, so no expiry may be invented"
+    );
+    assert!(media.url.is_some());
+
+    let snapshot = repo
+        .deliveries
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .expect("fallback snapshot is persisted");
+    assert_eq!(snapshot.delivery_mode, GenerationDeliveryMode::RemoteOnly);
+    assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Skipped);
+    assert_eq!(snapshot.remote_url.as_deref(), media.url.as_deref());
+    assert!(snapshot.assets_expires_at_epoch_ms.is_none());
+    assert_eq!(rows[0].asset_id, None);
+}
+
+#[tokio::test]
+async fn to_drive_results_carry_the_expiry_but_stay_pending_for_the_executor() {
+    let (_repo, results, state) = state_with_delivery_resolver(Arc::new(FixedDeliveryResolver {
+        mode: GenerationDeliveryMode::ToDrive,
+        ttl: Some(3_600),
+    }));
+    let created = GenerationsService::create_generation(
+        &state,
+        &owner(None),
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    let id = created.generation.id.clone();
+    let rows = results.rows.lock().unwrap().clone();
+    let media = rows[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("provider media snapshot");
+    assert!(
+        media.expires_at.is_some(),
+        "to_drive still records the vendor URL lifetime for the download deadline"
+    );
+    let snapshot = _repo
+        .deliveries
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .expect("delivery snapshot");
+    assert_eq!(snapshot.delivery_mode, GenerationDeliveryMode::ToDrive);
+    assert_eq!(
+        snapshot.delivery_state,
+        GenerationDeliveryState::Pending,
+        "to_drive stays pending for the delivery executor"
+    );
+    assert!(snapshot.assets_expires_at_epoch_ms.is_some());
+}
