@@ -61,6 +61,10 @@ impl MockVendor {
         );
         requests.remove(0)
     }
+
+    fn take_all(&self) -> Vec<CapturedRequest> {
+        std::mem::take(&mut *self.requests.lock().expect("mock vendor requests"))
+    }
 }
 
 /// Start a local HTTP mock vendor answering each accepted connection with
@@ -1168,6 +1172,276 @@ async fn bytedance_video_creation_calls_the_byte_dance_content_task_route() {
     assert_eq!(request.body["resolution"], "720p");
     assert_eq!(request.body["duration"], 5);
     assert_eq!(request.body["ratio"], "16:9");
+}
+
+// ---------------------------------------------------------------------------
+// async query / result-read contracts
+// ---------------------------------------------------------------------------
+
+fn running_task(record: GenerationRecord, vendor: &str, task_id: &str) -> GenerationRecord {
+    let mut record = record;
+    record.status = GenerationStatus::Running;
+    record.source_provider = Some(vendor.to_string());
+    record.source_job_id = Some(task_id.to_string());
+    record
+}
+
+fn single_result_url(
+    outcome: &sdkwork_intelligence_generations_service::ports::GenerationDispatchOutcome,
+) -> String {
+    outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.url.clone())
+        .expect("the polled vendor media url is parsed into a result")
+}
+
+#[tokio::test]
+async fn alibaba_video_retrieve_reads_the_task_output() {
+    let vendor = start_mock_vendor(
+        r#"{"output":{"task_id":"ali-task-1","task_status":"SUCCEEDED","video_url":"https://cdn.example/ali.mp4"}}"#,
+    )
+    .await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let task = running_task(
+        record(GenerationModality::Video, "text_to_video"),
+        "alibaba",
+        "ali-task-1",
+    );
+
+    let outcome = provider
+        .retrieve(&task, &context())
+        .await
+        .expect("the mock vendor answered the alibaba task query")
+        .expect("a retrieve outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(single_result_url(&outcome), "https://cdn.example/ali.mp4");
+
+    let request = vendor.take();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path, "/alibaba/api/v1/tasks/ali-task-1");
+    assert_service_identity(&request);
+}
+
+#[tokio::test]
+async fn black_forest_labs_image_retrieve_settles_with_the_sample_url() {
+    let vendor = start_mock_vendor(
+        r#"{"id":"bfl-task-1","status":"Ready","result":{"sample":"https://cdn.example/bfl.png"}}"#,
+    )
+    .await;
+    let provider = ImageGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let task = running_task(
+        record(GenerationModality::Image, "text_to_image"),
+        "black_forest_labs",
+        "bfl-task-1",
+    );
+
+    let outcome = provider
+        .retrieve(&task, &context())
+        .await
+        .expect("the mock vendor answered the black forest labs result query")
+        .expect("a retrieve outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(single_result_url(&outcome), "https://cdn.example/bfl.png");
+
+    let request = vendor.take();
+    assert_eq!(request.method, "GET");
+    assert_eq!(
+        request.path,
+        "/black_forest_labs/v1/get_result?id=bfl-task-1"
+    );
+    assert_service_identity(&request);
+}
+
+#[tokio::test]
+async fn runway_video_retrieve_reads_the_task_output_and_sends_version_header() {
+    let vendor = start_mock_vendor(
+        r#"{"id":"runway-task-1","status":"SUCCEEDED","output":["https://cdn.example/runway.mp4"]}"#,
+    )
+    .await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let task = running_task(
+        record(GenerationModality::Video, "text_to_video"),
+        "runway",
+        "runway-task-1",
+    );
+
+    let outcome = provider
+        .retrieve(&task, &context())
+        .await
+        .expect("the mock vendor answered the runway task query")
+        .expect("a retrieve outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(
+        single_result_url(&outcome),
+        "https://cdn.example/runway.mp4"
+    );
+
+    let request = vendor.take();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path, "/runway/v1/tasks/runway-task-1");
+    assert_service_identity(&request);
+    assert!(
+        request.headers.contains("x-runway-version: 2024-11-06"),
+        "runway task reads require the version header, headers: {}",
+        request.headers
+    );
+}
+
+#[tokio::test]
+async fn pixverse_video_retrieve_reads_the_result_envelope() {
+    let vendor = start_mock_vendor(
+        r#"{"ErrCode":0,"Resp":{"video_id":4242,"status":1,"url":"https://cdn.example/pix.webm"}}"#,
+    )
+    .await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let task = running_task(
+        record(GenerationModality::Video, "text_to_video"),
+        "pixverse",
+        "4242",
+    );
+
+    let outcome = provider
+        .retrieve(&task, &context())
+        .await
+        .expect("the mock vendor answered the pixverse result query")
+        .expect("a retrieve outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(single_result_url(&outcome), "https://cdn.example/pix.webm");
+
+    let request = vendor.take();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path, "/pixverse/openapi/v2/video/result/4242");
+    assert_service_identity(&request);
+    assert!(
+        request
+            .headers
+            .lines()
+            .any(|line| line.starts_with("ai-trace-id: ")),
+        "pixverse result reads require the trace header, headers: {}",
+        request.headers
+    );
+}
+
+#[tokio::test]
+async fn xai_video_retrieve_reads_the_video_url() {
+    let vendor = start_mock_vendor(
+        r#"{"request_id":"xai-req-1","status":"done","model":"grok-imagine-video","video":{"url":"https://cdn.example/xai.mp4"}}"#,
+    )
+    .await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let task = running_task(
+        record(GenerationModality::Video, "text_to_video"),
+        "xai",
+        "xai-req-1",
+    );
+
+    let outcome = provider
+        .retrieve(&task, &context())
+        .await
+        .expect("the mock vendor answered the xai video query")
+        .expect("a retrieve outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(single_result_url(&outcome), "https://cdn.example/xai.mp4");
+
+    let request = vendor.take();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path, "/xai/v1/videos/xai-req-1");
+    assert_service_identity(&request);
+}
+
+#[tokio::test]
+async fn zhipu_video_retrieve_reads_the_video_result() {
+    let vendor = start_mock_vendor(
+        r#"{"id":"zhipu-task-1","task_status":"SUCCESS","model":"cogvideox-3","video_result":[{"url":"https://cdn.example/zhipu.mp4"}]}"#,
+    )
+    .await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let task = running_task(
+        record(GenerationModality::Video, "text_to_video"),
+        "zhipu",
+        "zhipu-task-1",
+    );
+
+    let outcome = provider
+        .retrieve(&task, &context())
+        .await
+        .expect("the mock vendor answered the zhipu async-result query")
+        .expect("a retrieve outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(single_result_url(&outcome), "https://cdn.example/zhipu.mp4");
+
+    let request = vendor.take();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path, "/zhipu/api/paas/v4/async-result/zhipu-task-1");
+    assert_service_identity(&request);
+}
+
+#[tokio::test]
+async fn luma_video_retrieve_reads_the_assets_video() {
+    let vendor = start_mock_vendor(
+        r#"{"id":"luma-task-1","state":"completed","model":"ray-3.2","assets":{"video":"https://cdn.example/luma.mp4"}}"#,
+    )
+    .await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let task = running_task(
+        record(GenerationModality::Video, "text_to_video"),
+        "luma_ai",
+        "luma-task-1",
+    );
+
+    let outcome = provider
+        .retrieve(&task, &context())
+        .await
+        .expect("the mock vendor answered the luma generation query")
+        .expect("a retrieve outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(single_result_url(&outcome), "https://cdn.example/luma.mp4");
+
+    let request = vendor.take();
+    assert_eq!(request.method, "GET");
+    assert_eq!(
+        request.path,
+        "/luma_ai/dream-machine/v1/generations/luma-task-1"
+    );
+    assert_service_identity(&request);
+}
+
+#[tokio::test]
+async fn minimax_video_retrieve_queries_the_task_then_retrieves_the_file_url() {
+    let vendor = start_mock_vendor(
+        r#"{"task_id":"mm-task-1","status":"Success","file_id":"mm-file-1","file":{"file_id":"mm-file-1","download_url":"https://cdn.example/mm.mp4"}}"#,
+    )
+    .await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+    let task = running_task(
+        record(GenerationModality::Video, "text_to_video"),
+        "minimax",
+        "mm-task-1",
+    );
+
+    let outcome = provider
+        .retrieve(&task, &context())
+        .await
+        .expect("the mock vendor answered the minimax task and file queries")
+        .expect("a retrieve outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(single_result_url(&outcome), "https://cdn.example/mm.mp4");
+
+    let requests = vendor.take_all();
+    assert_eq!(requests.len(), 2, "task query then file retrieve");
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(
+        requests[0].path,
+        "/minimax/v1/query/video_generation?task_id=mm-task-1"
+    );
+    assert_service_identity(&requests[0]);
+    assert_eq!(requests[1].method, "GET");
+    assert_eq!(
+        requests[1].path,
+        "/minimax/v1/files/retrieve?file_id=mm-file-1"
+    );
+    assert_service_identity(&requests[1]);
 }
 
 #[tokio::test]
