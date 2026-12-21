@@ -27,16 +27,7 @@ client.setAuthToken('your-auth-token');
 client.setAccessToken('your-access-token');
 
 // Use the SDK
-const params = {
-  cursor: 'cursor',
-  page_size: 2,
-  status: 'queued',
-  modality: 'image',
-  operation_type: 'operation_type',
-  q: 'q',
-  conversationId: 'conversationId',
-};
-const result = await client.generations.list(params);
+const result = await client.generations.voice.options();
 ```
 
 ## Authentication
@@ -70,17 +61,8 @@ const client = new SdkworkAppClient({
 ### generations_api
 
 ```typescript
-// GET /app/v3/api/generations
-const params = {
-  cursor: 'cursor',
-  page_size: 2,
-  status: 'queued',
-  modality: 'image',
-  operation_type: 'operation_type',
-  q: 'q',
-  conversationId: 'conversationId',
-};
-const result = await client.generations.list(params);
+// GET /app/v3/api/generations/voice/options
+const result = await client.generations.voice.options();
 ```
 
 ## Error Handling
@@ -89,16 +71,7 @@ const result = await client.generations.list(params);
 import { SdkworkAppClient, NetworkError, TimeoutError, AuthenticationError } from 'sdkwork-generations-app-sdk-generated-typescript';
 
 try {
-  const params = {
-    cursor: 'cursor',
-    page_size: 2,
-    status: 'queued',
-    modality: 'image',
-    operation_type: 'operation_type',
-    q: 'q',
-    conversationId: 'conversationId',
-  };
-  const result = await client.generations.list(params);
+  const result = await client.generations.voice.options();
 } catch (error) {
   if (error instanceof AuthenticationError) {
     console.error('Authentication failed:', error.message);

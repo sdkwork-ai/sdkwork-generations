@@ -7,6 +7,8 @@ export type { GenerationActionRequest } from './generation-action-request';
 export type { FavoriteGenerationRequest } from './favorite-generation-request';
 export type { SaveGenerationResultToAssetsRequest } from './save-generation-result-to-assets-request';
 export type { GenerationCommandResponse } from './generation-command-response';
+export type { GenerationStoragePreference } from './generation-storage-preference';
+export type { SetStoragePreferenceRequest } from './set-storage-preference-request';
 export type { GenerationRecord } from './generation-record';
 export type { GenerationRecordPage } from './generation-record-page';
 export type { GenerationResult } from './generation-result';
@@ -55,3 +57,5 @@ export type { GenerationsFavoriteResponse } from './generations-favorite-respons
 export type { GenerationsResultsSaveToAssetsResponse } from './generations-results-save-to-assets-response';
 export type { GenerationsPricingEstimateResponse } from './generations-pricing-estimate-response';
 export type { GenerationsVoiceOptionsResponse } from './generations-voice-options-response';
+export type { GenerationsStoragePreferencesGetResponse } from './generations-storage-preferences-get-response';
+export type { GenerationsStoragePreferencesUpdateResponse } from './generations-storage-preferences-update-response';

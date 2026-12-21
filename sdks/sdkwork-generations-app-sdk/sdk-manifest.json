@@ -1,7 +1,6 @@
 {
   "schemaVersion": 1,
   "sdkName": "sdkwork-generations-app-sdk",
-  "workspace": "sdkwork-generations-app-sdk",
   "sdkOwner": "sdkwork-generations",
   "sdkFamily": "sdkwork-generations-app-sdk",
   "apiAuthority": "sdkwork-generations-app-api",
@@ -121,6 +120,6 @@
   "baseUrl": "http://127.0.0.1:18090",
   "standardProfile": "sdkwork-v3",
   "fixedSdkVersion": "0.1.0",
-  "ownerOnlyOperationCount": 23,
+  "ownerOnlyOperationCount": 25,
   "managedBy": "tools/generations_sdk_generator_runner.mjs"
 }

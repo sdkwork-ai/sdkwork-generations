@@ -1047,6 +1047,38 @@ mod repository {
             .await?;
             Ok(())
         }
+
+        async fn get_auto_save_preference(
+            &self,
+            scope: &GenerationOwnerScope,
+        ) -> Result<Option<bool>, GenerationsError> {
+            let enabled = sqlx::query_scalar::<_, bool>(
+                "SELECT auto_save_to_drive FROM generation_storage_preference WHERE tenant_id = $1 AND organization_id = $2 AND user_id = $3",
+            )
+            .bind(&scope.tenant_id)
+            .bind(scope.organization_id.as_deref().unwrap_or("0"))
+            .bind(&scope.user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(enabled)
+        }
+
+        async fn set_auto_save_preference(
+            &self,
+            scope: &GenerationOwnerScope,
+            enabled: bool,
+        ) -> Result<(), GenerationsError> {
+            sqlx::query(
+                "INSERT INTO generation_storage_preference (tenant_id, organization_id, user_id, auto_save_to_drive, updated_at) VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP) ON CONFLICT (tenant_id, organization_id, user_id) DO UPDATE SET auto_save_to_drive = EXCLUDED.auto_save_to_drive, updated_at = CURRENT_TIMESTAMP",
+            )
+            .bind(&scope.tenant_id)
+            .bind(scope.organization_id.as_deref().unwrap_or("0"))
+            .bind(&scope.user_id)
+            .bind(enabled)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
     }
 
     #[derive(sqlx::FromRow)]

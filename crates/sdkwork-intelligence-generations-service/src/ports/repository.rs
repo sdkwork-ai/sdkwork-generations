@@ -264,6 +264,23 @@ pub trait GenerationRepository: Send + Sync {
     ) -> Result<(), GenerationsError> {
         Ok(())
     }
+
+    /// The caller's automatic Drive sync switch; `None` when never set.
+    async fn get_auto_save_preference(
+        &self,
+        _scope: &GenerationOwnerScope,
+    ) -> Result<Option<bool>, GenerationsError> {
+        Ok(None)
+    }
+
+    /// Persist the caller's automatic Drive sync switch.
+    async fn set_auto_save_preference(
+        &self,
+        _scope: &GenerationOwnerScope,
+        _enabled: bool,
+    ) -> Result<(), GenerationsError> {
+        Ok(())
+    }
 }
 
 /// Provider-assigned state to persist on a generation record.

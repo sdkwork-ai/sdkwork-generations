@@ -9,16 +9,15 @@
     "protocol": "http",
     "packageName": "sdkwork-generations-app-sdk-generated-typescript"
   },
-  "changeFingerprint": "fd9eb61b792a7de28e32bc8917bbffc1d4c0e04159dca30e715e6bcbd7dbcad6",
+  "changeFingerprint": "92cdb538217fb05488900bf62900f74af541c7781feecd651771fb1f847c200d",
   "changes": {
-    "createdGeneratedFiles": [],
-    "updatedGeneratedFiles": [
-      "README.md",
-      "src/api/generations-api.ts",
-      "src/types/create-generation-command-request.ts",
-      "src/types/generation-record.ts"
+    "createdGeneratedFiles": [
+      "src/types/generation-storage-preference.ts",
+      "src/types/generations-storage-preferences-get-response.ts",
+      "src/types/generations-storage-preferences-update-response.ts",
+      "src/types/set-storage-preference-request.ts"
     ],
-    "unchangedGeneratedFiles": [
+    "updatedGeneratedFiles": [
       "bin/publish-core.mjs",
       "bin/publish.ps1",
       "bin/publish.sh",
@@ -27,8 +26,10 @@
       "CHANGELOG.md",
       "LICENSE",
       "package.json",
+      "README.md",
       "sdkwork-sdk.json",
       "src/api/base.ts",
+      "src/api/generations-api.ts",
       "src/api/index.ts",
       "src/api/paths.ts",
       "src/auth/index.ts",
@@ -37,6 +38,7 @@
       "src/index.ts",
       "src/sdk.ts",
       "src/types/common.ts",
+      "src/types/create-generation-command-request.ts",
       "src/types/favorite-generation-request.ts",
       "src/types/field-error.ts",
       "src/types/generation-action-request.ts",
@@ -46,6 +48,7 @@
       "src/types/generation-pricing-estimate-request.ts",
       "src/types/generation-pricing-estimate.ts",
       "src/types/generation-record-page.ts",
+      "src/types/generation-record.ts",
       "src/types/generation-result-page.ts",
       "src/types/generation-result.ts",
       "src/types/generation-status.ts",
@@ -88,55 +91,232 @@
       "src/types/sdk-work-resource-response.ts",
       "tsconfig.json"
     ],
+    "unchangedGeneratedFiles": [
+      "src/types/generations-voice-options-response.ts",
+      "src/types/speech-defaults.ts",
+      "src/types/speech-model-option.ts",
+      "src/types/speech-options.ts",
+      "src/types/speech-provider-option.ts",
+      "src/types/speech-voice-option.ts"
+    ],
     "deletedGeneratedFiles": [],
     "scaffoldedFiles": [],
     "preservedScaffoldFiles": [
       "custom/build-runtime.mjs",
       "custom/README.md"
     ],
-    "backedUpFiles": []
+    "backedUpFiles": [
+      "bin/publish.ps1",
+      "bin/publish.sh",
+      "bin/sdk-gen.bat",
+      "bin/sdk-gen.sh",
+      "CHANGELOG.md",
+      "LICENSE",
+      "package.json",
+      "README.md",
+      "sdkwork-sdk.json",
+      "src/api/base.ts",
+      "src/api/generations-api.ts",
+      "src/api/index.ts",
+      "src/api/paths.ts",
+      "src/auth/index.ts",
+      "src/http/client.ts",
+      "src/http/index.ts",
+      "src/index.ts",
+      "src/sdk.ts",
+      "src/types/common.ts",
+      "src/types/create-generation-command-request.ts",
+      "src/types/favorite-generation-request.ts",
+      "src/types/field-error.ts",
+      "src/types/generation-action-request.ts",
+      "src/types/generation-command-response.ts",
+      "src/types/generation-modality.ts",
+      "src/types/generation-pricing-estimate-line.ts",
+      "src/types/generation-pricing-estimate-request.ts",
+      "src/types/generation-pricing-estimate.ts",
+      "src/types/generation-record-page.ts",
+      "src/types/generation-record.ts",
+      "src/types/generation-result-page.ts",
+      "src/types/generation-result.ts",
+      "src/types/generation-status.ts",
+      "src/types/generation-timeline-event-page.ts",
+      "src/types/generation-timeline-event.ts",
+      "src/types/generations-cancel-response.ts",
+      "src/types/generations-favorite-response.ts",
+      "src/types/generations-images-edit-response202.ts",
+      "src/types/generations-images-text-to-response202.ts",
+      "src/types/generations-list-response.ts",
+      "src/types/generations-music-lyrics-to-response202.ts",
+      "src/types/generations-music-text-to-response202.ts",
+      "src/types/generations-pricing-estimate-response.ts",
+      "src/types/generations-results-list-response.ts",
+      "src/types/generations-results-save-to-assets-response.ts",
+      "src/types/generations-retrieve-response.ts",
+      "src/types/generations-retry-response202.ts",
+      "src/types/generations-sound-effects-create-response201.ts",
+      "src/types/generations-timeline-list-response.ts",
+      "src/types/generations-videos-avatar-response202.ts",
+      "src/types/generations-videos-extend-response202.ts",
+      "src/types/generations-videos-image-to-response202.ts",
+      "src/types/generations-videos-motion-mimicry-response202.ts",
+      "src/types/generations-videos-text-to-response202.ts",
+      "src/types/generations-voice-speech-response202.ts",
+      "src/types/generations-voice-transcription-response202.ts",
+      "src/types/generations-voice-translation-response202.ts",
+      "src/types/index.ts",
+      "src/types/media-resource.ts",
+      "src/types/page-info.ts",
+      "src/types/problem-detail.ts",
+      "src/types/save-generation-result-to-assets-request.ts",
+      "src/types/sdk-work-api-response.ts",
+      "src/types/sdk-work-command-data.ts",
+      "src/types/sdk-work-command-response.ts",
+      "src/types/sdk-work-list-response.ts",
+      "src/types/sdk-work-page-data.ts",
+      "src/types/sdk-work-platform-error-code.ts",
+      "src/types/sdk-work-resource-data.ts",
+      "src/types/sdk-work-resource-response.ts",
+      "tsconfig.json"
+    ]
   },
   "impact": {
     "schemaVersion": 1,
     "areas": [
       "api-surface",
       "models",
-      "documentation"
+      "runtime",
+      "build-metadata",
+      "publish-workflow",
+      "documentation",
+      "unknown"
     ],
     "details": [
       {
         "area": "api-surface",
         "paths": [
-          "src/api/generations-api.ts"
+          "src/api/base.ts",
+          "src/api/generations-api.ts",
+          "src/api/index.ts",
+          "src/api/paths.ts",
+          "src/http/client.ts",
+          "src/sdk.ts"
         ]
       },
       {
         "area": "models",
         "paths": [
+          "src/types/common.ts",
           "src/types/create-generation-command-request.ts",
-          "src/types/generation-record.ts"
+          "src/types/favorite-generation-request.ts",
+          "src/types/field-error.ts",
+          "src/types/generation-action-request.ts",
+          "src/types/generation-command-response.ts",
+          "src/types/generation-modality.ts",
+          "src/types/generation-pricing-estimate-line.ts",
+          "src/types/generation-pricing-estimate-request.ts",
+          "src/types/generation-pricing-estimate.ts",
+          "src/types/generation-record-page.ts",
+          "src/types/generation-record.ts",
+          "src/types/generation-result-page.ts",
+          "src/types/generation-result.ts",
+          "src/types/generation-status.ts",
+          "src/types/generation-storage-preference.ts",
+          "src/types/generation-timeline-event-page.ts",
+          "src/types/generation-timeline-event.ts",
+          "src/types/generations-cancel-response.ts",
+          "src/types/generations-favorite-response.ts",
+          "src/types/generations-images-edit-response202.ts",
+          "src/types/generations-images-text-to-response202.ts",
+          "src/types/generations-list-response.ts",
+          "src/types/generations-music-lyrics-to-response202.ts",
+          "src/types/generations-music-text-to-response202.ts",
+          "src/types/generations-pricing-estimate-response.ts",
+          "src/types/generations-results-list-response.ts",
+          "src/types/generations-results-save-to-assets-response.ts",
+          "src/types/generations-retrieve-response.ts",
+          "src/types/generations-retry-response202.ts",
+          "src/types/generations-sound-effects-create-response201.ts",
+          "src/types/generations-storage-preferences-get-response.ts",
+          "src/types/generations-storage-preferences-update-response.ts",
+          "src/types/generations-timeline-list-response.ts",
+          "src/types/generations-videos-avatar-response202.ts",
+          "src/types/generations-videos-extend-response202.ts",
+          "src/types/generations-videos-image-to-response202.ts",
+          "src/types/generations-videos-motion-mimicry-response202.ts",
+          "src/types/generations-videos-text-to-response202.ts",
+          "src/types/generations-voice-speech-response202.ts",
+          "src/types/generations-voice-transcription-response202.ts",
+          "src/types/generations-voice-translation-response202.ts",
+          "src/types/index.ts",
+          "src/types/media-resource.ts",
+          "src/types/page-info.ts",
+          "src/types/problem-detail.ts",
+          "src/types/save-generation-result-to-assets-request.ts",
+          "src/types/sdk-work-api-response.ts",
+          "src/types/sdk-work-command-data.ts",
+          "src/types/sdk-work-command-response.ts",
+          "src/types/sdk-work-list-response.ts",
+          "src/types/sdk-work-page-data.ts",
+          "src/types/sdk-work-platform-error-code.ts",
+          "src/types/sdk-work-resource-data.ts",
+          "src/types/sdk-work-resource-response.ts",
+          "src/types/set-storage-preference-request.ts"
+        ]
+      },
+      {
+        "area": "runtime",
+        "paths": [
+          "src/auth/index.ts",
+          "src/http/client.ts",
+          "src/http/index.ts"
+        ]
+      },
+      {
+        "area": "build-metadata",
+        "paths": [
+          "package.json",
+          "sdkwork-sdk.json",
+          "tsconfig.json"
+        ]
+      },
+      {
+        "area": "publish-workflow",
+        "paths": [
+          "bin/publish-core.mjs",
+          "bin/publish.ps1",
+          "bin/publish.sh",
+          "bin/sdk-gen.bat",
+          "bin/sdk-gen.sh"
         ]
       },
       {
         "area": "documentation",
         "paths": [
+          "CHANGELOG.md",
           "README.md"
+        ]
+      },
+      {
+        "area": "unknown",
+        "paths": [
+          "LICENSE",
+          "src/index.ts"
         ]
       }
     ],
     "requiresVerification": true,
-    "summary": "Detected impact areas: api-surface, models, documentation. Verification is required."
+    "summary": "Detected impact areas: api-surface, models, runtime, build-metadata, publish-workflow, documentation, unknown. Verification is required."
   },
   "verificationPlan": {
     "shouldRun": true,
     "runPhase": "now",
-    "summary": "Detected impact areas: api-surface, models, documentation. Verification is required. Run the required verification commands now against the generated SDK output.",
+    "summary": "Detected impact areas: api-surface, models, runtime, build-metadata, publish-workflow, documentation, unknown. Verification is required. Run the required verification commands now against the generated SDK output.",
     "steps": [
       {
         "id": "check",
         "title": "Unified package check",
         "required": true,
-        "rationale": "Validate the generated package with the unified publish helper. Triggered by: api-surface, models, documentation.",
+        "rationale": "Validate the generated package with the unified publish helper. Triggered by: api-surface, models, runtime, build-metadata, publish-workflow, documentation, unknown.",
         "workingDirectory": "D:\\sdkwork-space\\sdkwork-generations\\sdks\\sdkwork-generations-app-sdk\\sdkwork-generations-app-sdk-typescript\\generated\\server-openapi",
         "command": "node",
         "args": [
@@ -154,7 +334,7 @@
         "id": "build",
         "title": "Unified package build",
         "required": true,
-        "rationale": "Run the full package build because this language uses a lighter check path than the final build. Triggered by: api-surface, models, documentation.",
+        "rationale": "Run the full package build because this language uses a lighter check path than the final build. Triggered by: api-surface, models, runtime, build-metadata, publish-workflow, documentation, unknown.",
         "workingDirectory": "D:\\sdkwork-space\\sdkwork-generations\\sdks\\sdkwork-generations-app-sdk\\sdkwork-generations-app-sdk-typescript\\generated\\server-openapi",
         "command": "node",
         "args": [
@@ -172,12 +352,15 @@
   },
   "executionDecision": {
     "schemaVersion": 1,
-    "riskLevel": "medium",
+    "riskLevel": "high",
     "nextAction": "verify",
     "requiresManualReview": false,
     "applyRequiresExpectedFingerprint": false,
     "summary": "Changes have been applied. Run the required verification plan now.",
     "reasons": [
+      "backed-up-generated-files",
+      "manual-review-required",
+      "unknown-impact",
       "verification-required"
     ]
   },

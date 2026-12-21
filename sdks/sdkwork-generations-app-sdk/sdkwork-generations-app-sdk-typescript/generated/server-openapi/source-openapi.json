@@ -263,7 +263,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -376,7 +376,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -489,7 +489,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -602,7 +602,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -715,7 +715,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -828,7 +828,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -941,7 +941,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1054,7 +1054,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1167,7 +1167,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1280,7 +1280,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1393,7 +1393,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1506,7 +1506,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -1619,7 +1619,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -2121,7 +2121,7 @@
                           ],
                           "properties": {
                             "item": {
-                              "$ref": "#/components/schemas/GenerationCommandResponse"
+                              "$ref": "#/components/schemas/GenerationRecord"
                             }
                           }
                         }
@@ -2529,6 +2529,122 @@
           }
         }
       }
+    },
+    "/app/v3/api/generations/preferences/storage": {
+      "get": {
+        "tags": [
+          "generationsApi"
+        ],
+        "operationId": "generations.storagePreferences.get",
+        "summary": "Read the automatic Drive sync preference.",
+        "description": "Returns the authenticated caller's switch for automatically copying generated media into SDKWork Drive. When off, generated results stay remote (provider URL + expiry) and the user saves them to Drive/assets by hand.",
+        "x-sdkwork-owner": "sdkwork-generations",
+        "x-sdkwork-api-authority": "sdkwork-generations-app-api",
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Storage auto-save preference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "item"
+                          ],
+                          "properties": {
+                            "item": {
+                              "$ref": "#/components/schemas/GenerationStoragePreference"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "generationsApi"
+        ],
+        "operationId": "generations.storagePreferences.update",
+        "summary": "Switch automatic Drive sync on or off.",
+        "description": "Stores the authenticated caller's automatic Drive sync switch. The switch can only narrow the storage-center delivery policy: turning it off keeps every generation remote_only even when a tenant or organization policy says to_drive. Purchasing a storage capability is a separate membership action.",
+        "x-sdkwork-owner": "sdkwork-generations",
+        "x-sdkwork-api-authority": "sdkwork-generations-app-api",
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetStoragePreferenceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated storage auto-save preference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "item"
+                          ],
+                          "properties": {
+                            "item": {
+                              "$ref": "#/components/schemas/GenerationStoragePreference"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2645,7 +2761,7 @@
                       ],
                       "properties": {
                         "item": {
-                          "$ref": "#/components/schemas/GenerationCommandResponse"
+                          "$ref": "#/components/schemas/GenerationRecord"
                         }
                       }
                     }
@@ -2784,6 +2900,10 @@
           "metadata": {
             "type": "object",
             "additionalProperties": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "Expiry of the provider-hosted URL (RFC 3339), derived from the vendor asset TTL. Absent when the vendor publishes no lifetime or once the result lives in Drive."
           }
         }
       },
@@ -2869,6 +2989,34 @@
         "properties": {
           "generation": {
             "$ref": "#/components/schemas/GenerationRecord"
+          }
+        }
+      },
+      "GenerationStoragePreference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "autoSaveToDrive",
+          "updatedAt"
+        ],
+        "properties": {
+          "autoSaveToDrive": {
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "SetStoragePreferenceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "autoSaveToDrive"
+        ],
+        "properties": {
+          "autoSaveToDrive": {
+            "type": "boolean"
           }
         }
       },

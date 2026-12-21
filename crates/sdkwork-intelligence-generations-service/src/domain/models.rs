@@ -328,6 +328,22 @@ pub struct FavoriteGenerationRequest {
     pub favorite: bool,
 }
 
+/// Request body for switching automatic Drive sync of generated media.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetStoragePreferenceRequest {
+    #[serde(rename = "autoSaveToDrive")]
+    pub auto_save_to_drive: bool,
+}
+
+/// The authenticated caller's automatic Drive sync preference.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenerationStoragePreference {
+    #[serde(rename = "autoSaveToDrive")]
+    pub auto_save_to_drive: bool,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+}
+
 /// Request body for saving a generation result to assets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveGenerationResultToAssetsRequest {

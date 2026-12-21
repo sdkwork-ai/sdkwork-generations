@@ -4,11 +4,14 @@ use std::sync::Arc;
 
 use crate::config::GenerationsConfig;
 use crate::context::GenerationsRequestContext;
-use crate::domain::delivery::{GenerationDeliverySnapshot, GenerationDeliveryState};
+use crate::domain::delivery::{
+    GenerationDeliveryMode, GenerationDeliverySnapshot, GenerationDeliveryState,
+};
 use crate::domain::models::{
     CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationAttempt,
     GenerationCommandResponse, GenerationModality, GenerationRecord, GenerationResult,
-    GenerationStatus, GenerationTimelineEvent, PageInfo, SaveGenerationResultToAssetsRequest,
+    GenerationStatus, GenerationStoragePreference, GenerationTimelineEvent, PageInfo,
+    SaveGenerationResultToAssetsRequest, SetStoragePreferenceRequest,
 };
 use crate::domain::pricing::{
     GenerationPricingError, GenerationPricingEstimate, GenerationPricingEstimateRequest,
@@ -1095,6 +1098,40 @@ impl GenerationsService {
     /// and enabled auto-save. Without that policy the generation keeps the
     /// provider URL only and the user saves results by hand. Failures are
     /// traced but do not propagate as errors.
+    /// The authenticated caller's automatic Drive sync preference.
+    pub async fn get_storage_preference(
+        state: &GenerationsServiceState,
+        context: &GenerationsRequestContext,
+    ) -> Result<GenerationStoragePreference, GenerationsError> {
+        let scope = owner_scope(context);
+        let auto_save_to_drive = state
+            .repository
+            .get_auto_save_preference(&scope)
+            .await?
+            .unwrap_or(false);
+        Ok(GenerationStoragePreference {
+            auto_save_to_drive,
+            updated_at: now_iso(),
+        })
+    }
+
+    /// Switches automatic Drive sync of generated media on or off for the caller.
+    pub async fn set_storage_preference(
+        state: &GenerationsServiceState,
+        context: &GenerationsRequestContext,
+        request: &SetStoragePreferenceRequest,
+    ) -> Result<GenerationStoragePreference, GenerationsError> {
+        let scope = owner_scope(context);
+        state
+            .repository
+            .set_auto_save_preference(&scope, request.auto_save_to_drive)
+            .await?;
+        Ok(GenerationStoragePreference {
+            auto_save_to_drive: request.auto_save_to_drive,
+            updated_at: now_iso(),
+        })
+    }
+
     pub async fn auto_save_results(
         state: &GenerationsServiceState,
         context: &GenerationsRequestContext,
@@ -2223,7 +2260,7 @@ async fn resolve_delivery_snapshot(
         .delivery_resolver
         .bind_caller(context.caller())
         .unwrap_or_else(|| state.delivery_resolver.clone());
-    let snapshot = match resolver.resolve(request).await {
+    let mut snapshot = match resolver.resolve(request).await {
         Ok(snapshot) => snapshot,
         Err(error) => {
             tracing::warn!(
@@ -2234,6 +2271,28 @@ async fn resolve_delivery_snapshot(
             fallback
         }
     };
+    // The caller's own auto-save switch can only narrow a `to_drive` policy:
+    // an explicit "off" keeps generated media remote (provider URL + expiry)
+    // even when a broader tenant/organization policy allows Drive copies.
+    if snapshot.delivery_mode.copies_to_drive() {
+        match state
+            .repository
+            .get_auto_save_preference(&owner_scope(context))
+            .await
+        {
+            Ok(Some(false)) => {
+                snapshot.delivery_mode = GenerationDeliveryMode::RemoteOnly;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(
+                    generation_id = %record.id,
+                    error = %error,
+                    "auto-save preference read failed; following the resolved policy"
+                );
+            }
+        }
+    }
     if let Err(error) = state.repository.save_delivery_snapshot(&snapshot).await {
         tracing::warn!(
             generation_id = %record.id,

@@ -38,6 +38,7 @@ struct Memory {
     action_receipts: Mutex<BTreeMap<Slot, ActionReceipt>>,
     attempts: Mutex<Vec<GenerationAttempt>>,
     deliveries: Mutex<BTreeMap<String, GenerationDeliverySnapshot>>,
+    storage_preferences: Mutex<BTreeMap<(String, String, String), bool>>,
     cancel_calls: Mutex<usize>,
     retry_calls: Mutex<usize>,
     favorite_calls: Mutex<usize>,
@@ -301,6 +302,39 @@ impl GenerationRepository for Memory {
         generation_id: &str,
     ) -> Result<Option<GenerationDeliverySnapshot>, GenerationsError> {
         Ok(self.deliveries.lock().unwrap().get(generation_id).cloned())
+    }
+    async fn get_auto_save_preference(
+        &self,
+        scope: &GenerationOwnerScope,
+    ) -> Result<Option<bool>, GenerationsError> {
+        let key = (
+            scope.tenant_id.clone(),
+            scope
+                .organization_id
+                .clone()
+                .unwrap_or_else(|| "0".to_string()),
+            scope.user_id.clone(),
+        );
+        Ok(self.storage_preferences.lock().unwrap().get(&key).copied())
+    }
+    async fn set_auto_save_preference(
+        &self,
+        scope: &GenerationOwnerScope,
+        enabled: bool,
+    ) -> Result<(), GenerationsError> {
+        let key = (
+            scope.tenant_id.clone(),
+            scope
+                .organization_id
+                .clone()
+                .unwrap_or_else(|| "0".to_string()),
+            scope.user_id.clone(),
+        );
+        self.storage_preferences
+            .lock()
+            .unwrap()
+            .insert(key, enabled);
+        Ok(())
     }
     async fn set_favorite(
         &self,
@@ -2385,4 +2419,133 @@ async fn a_failed_drive_copy_keeps_the_provider_url_and_marks_the_delivery_faile
     );
     let snapshot = repo.deliveries.lock().unwrap().get(&id).cloned().unwrap();
     assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Failed);
+}
+
+#[tokio::test]
+async fn the_storage_preference_defaults_off_and_can_be_switched_on_and_off() {
+    let (_repo, _results, state) = state_with_delivery_resolver(Arc::new(FixedDeliveryResolver {
+        mode: GenerationDeliveryMode::RemoteOnly,
+        ttl: None,
+    }));
+    let context = owner(None);
+    let initial = GenerationsService::get_storage_preference(&state, &context)
+        .await
+        .unwrap();
+    assert!(!initial.auto_save_to_drive, "auto-save starts switched off");
+
+    let enabled = GenerationsService::set_storage_preference(
+        &state,
+        &context,
+        &SetStoragePreferenceRequest {
+            auto_save_to_drive: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(enabled.auto_save_to_drive);
+    assert!(
+        GenerationsService::get_storage_preference(&state, &context)
+            .await
+            .unwrap()
+            .auto_save_to_drive
+    );
+
+    let disabled = GenerationsService::set_storage_preference(
+        &state,
+        &context,
+        &SetStoragePreferenceRequest {
+            auto_save_to_drive: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!disabled.auto_save_to_drive);
+    assert!(
+        !GenerationsService::get_storage_preference(&state, &context)
+            .await
+            .unwrap()
+            .auto_save_to_drive
+    );
+}
+
+#[tokio::test]
+async fn a_user_who_switched_auto_save_off_keeps_a_to_drive_policy_remote_only() {
+    let port = Arc::new(RecordingDriveDeliveryPort {
+        calls: Mutex::new(Vec::new()),
+        fail: false,
+    });
+    let (repo, results, state) =
+        state_with_drive_delivery(GenerationDeliveryMode::ToDrive, port.clone());
+    let context = owner(None);
+    GenerationsService::set_storage_preference(
+        &state,
+        &context,
+        &SetStoragePreferenceRequest {
+            auto_save_to_drive: false,
+        },
+    )
+    .await
+    .unwrap();
+    let created = GenerationsService::create_generation(
+        &state,
+        &context,
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    let id = created.generation.id.clone();
+    assert!(
+        port.calls.lock().unwrap().is_empty(),
+        "an explicit opt-out keeps generated media remote"
+    );
+    let snapshot = repo.deliveries.lock().unwrap().get(&id).cloned().unwrap();
+    assert_eq!(snapshot.delivery_mode, GenerationDeliveryMode::RemoteOnly);
+    assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Skipped);
+    let rows = results.rows.lock().unwrap().clone();
+    assert!(rows[0].drive_node_id.is_none());
+    assert_eq!(rows[0].asset_id, None);
+    assert!(rows[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("media snapshot")
+        .expires_at
+        .is_some());
+}
+
+#[tokio::test]
+async fn a_user_who_switched_auto_save_on_follows_the_to_drive_policy() {
+    let port = Arc::new(RecordingDriveDeliveryPort {
+        calls: Mutex::new(Vec::new()),
+        fail: false,
+    });
+    let (repo, results, state) =
+        state_with_drive_delivery(GenerationDeliveryMode::ToDrive, port.clone());
+    let context = owner(None);
+    GenerationsService::set_storage_preference(
+        &state,
+        &context,
+        &SetStoragePreferenceRequest {
+            auto_save_to_drive: true,
+        },
+    )
+    .await
+    .unwrap();
+    let created = GenerationsService::create_generation(
+        &state,
+        &context,
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    let id = created.generation.id.clone();
+    assert_eq!(port.calls.lock().unwrap().len(), 1);
+    let snapshot = repo.deliveries.lock().unwrap().get(&id).cloned().unwrap();
+    assert_eq!(snapshot.delivery_mode, GenerationDeliveryMode::ToDrive);
+    assert_eq!(snapshot.delivery_state, GenerationDeliveryState::Imported);
+    let rows = results.rows.lock().unwrap().clone();
+    assert_eq!(rows[0].drive_node_id.as_deref(), Some("drive-node-0"));
 }

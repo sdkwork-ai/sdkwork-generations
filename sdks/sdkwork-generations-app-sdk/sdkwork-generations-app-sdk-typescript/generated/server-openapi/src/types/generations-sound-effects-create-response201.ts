@@ -1,8 +1,8 @@
-import type { GenerationCommandResponse } from './generation-command-response';
+import type { GenerationRecord } from './generation-record';
 
 export interface GenerationsSoundEffectsCreateResponse201 {
   code: 0;
-  data: unknown & { item: GenerationCommandResponse; };
+  data: unknown & { item: GenerationRecord; };
   /** Server-owned request correlation id. */
   traceId: string;
 }
