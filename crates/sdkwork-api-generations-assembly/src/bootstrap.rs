@@ -584,7 +584,7 @@ mod repository {
             id: &str,
             _reason: Option<&str>,
         ) -> Result<Option<GenerationRecord>, GenerationsError> {
-            sqlx::query(
+            let rows_affected = sqlx::query(
                 "UPDATE generation_record SET status = 'canceled', updated_at = $5 WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND organization_id = $4 AND status NOT IN ('succeeded', 'failed', 'canceled')"
             )
             .bind(id)
@@ -593,7 +593,30 @@ mod repository {
                 .bind(scope.organization_id.as_deref().unwrap_or("0"))
                 .bind(chrono::Utc::now())
                 .execute(&self.pool)
+                .await?
+                .rows_affected();
+
+            if rows_affected > 0 {
+                // Keep the attempt log consistent with the canceled record:
+                // the in-flight attempt ends as canceled, never as still
+                // running, so attempt history cannot misreport the outcome.
+                sqlx::query(
+                    r#"
+                    UPDATE generation_attempt SET
+                        status = 'canceled',
+                        completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP),
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE generation_id = $1
+                      AND attempt_no = (
+                          SELECT MAX(attempt_no) FROM generation_attempt WHERE generation_id = $1
+                      )
+                      AND status NOT IN ('succeeded', 'failed', 'canceled')
+                    "#,
+                )
+                .bind(id)
+                .execute(&self.pool)
                 .await?;
+            }
 
             // Returns the record whether the transition applied or the record
             // was already terminal; a record outside the scope resolves to None.

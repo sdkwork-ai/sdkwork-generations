@@ -144,6 +144,21 @@ impl GenerationRepository for Memory {
             GenerationStatus::Succeeded | GenerationStatus::Failed | GenerationStatus::Canceled
         ) {
             record.status = GenerationStatus::Canceled;
+            let mut attempts = self.attempts.lock().unwrap();
+            if let Some(attempt) = attempts
+                .iter_mut()
+                .filter(|attempt| attempt.generation_id == id)
+                .max_by_key(|attempt| attempt.attempt_no)
+            {
+                if !matches!(
+                    attempt.status,
+                    GenerationStatus::Succeeded
+                        | GenerationStatus::Failed
+                        | GenerationStatus::Canceled
+                ) {
+                    attempt.status = GenerationStatus::Canceled;
+                }
+            }
         }
         Ok(Some(record.clone()))
     }
@@ -1608,4 +1623,75 @@ async fn retry_starts_a_traceable_attempt_and_replaces_previous_results() {
             .status_code(),
         404
     );
+}
+
+/// Provider that accepts the work and leaves the generation running (async).
+struct PendingProvider {
+    calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl GenerationProvider for PendingProvider {
+    fn modality(&self) -> GenerationModality {
+        GenerationModality::Image
+    }
+    fn operation_types(&self) -> Vec<&str> {
+        vec!["text_to_image"]
+    }
+    fn vendor(&self) -> &str {
+        "scripted"
+    }
+    async fn dispatch(
+        &self,
+        record: &GenerationRecord,
+        _: &CreateGenerationCommandRequest,
+        _: &GenerationsRequestContext,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        *self.calls.lock().unwrap() += 1;
+        let mut record = record.clone();
+        record.source_provider = Some("scripted".into());
+        record.source_job_id = Some("job-pending".into());
+        record.status = GenerationStatus::Running;
+        Ok(GenerationDispatchOutcome::from_record(record))
+    }
+}
+
+#[tokio::test]
+async fn cancel_marks_the_current_attempt_canceled() {
+    let repo = Arc::new(Memory::default());
+    let state = GenerationsServiceState::new(
+        repo.clone(),
+        Arc::new(Results::default()),
+        Arc::new(Timeline),
+        Arc::new(GenerationsConfig::default()),
+        Arc::new(vec![Box::new(PendingProvider {
+            calls: Mutex::new(0),
+        })]),
+        Arc::new(UnconfiguredGenerationAssetPort),
+        Arc::new(NoUsage),
+    );
+    let context = owner(None);
+    let created = GenerationsService::create_generation(
+        &state,
+        &context,
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.generation.status, GenerationStatus::Running);
+    let id = created.generation.id.clone();
+
+    let canceled = GenerationsService::cancel_generation(&state, &context, &id, Some("stop"))
+        .await
+        .unwrap();
+    assert_eq!(canceled.status, GenerationStatus::Canceled);
+
+    let attempts = GenerationsService::list_generation_attempts(&state, &context, &id)
+        .await
+        .unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].status, GenerationStatus::Canceled);
+    assert_eq!(attempts[0].source_job_id.as_deref(), Some("job-pending"));
 }
