@@ -178,6 +178,7 @@ impl GenerationProvider for VideoGenerationProviderAdapter {
             "runway" => dispatch_runway(provider, &record, &inputs).await,
             "xai" => dispatch_xai(provider, &record, &inputs).await,
             "zhipu" => dispatch_zhipu(provider, &record, &inputs).await,
+            "bytedance" => dispatch_bytedance(provider, &record, &inputs).await,
             other => Err(GenerationsError::Provider(format!(
                 "video vendor {other:?} is not supported by the generations provider adapter"
             ))),
@@ -417,6 +418,28 @@ impl GenerationProvider for VideoGenerationProviderAdapter {
                     task.task_status.as_deref(),
                     zhipu_video_media(&task),
                     None,
+                    task.model.as_deref(),
+                )))
+            }
+            "bytedance" => {
+                let task = provider
+                    .gateway
+                    .bytedance_retrieve_video_task(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                let media = task
+                    .content
+                    .as_ref()
+                    .and_then(|content| content.video_url.clone())
+                    .map(|url| url_media(vec![url]))
+                    .unwrap_or_default();
+                Ok(Some(outcome_from_media_task(
+                    record,
+                    "bytedance",
+                    task.id.as_deref(),
+                    task.status.as_deref(),
+                    media,
+                    task.error.as_ref().map(crate::task_error_message),
                     task.model.as_deref(),
                 )))
             }
@@ -987,6 +1010,64 @@ async fn dispatch_volcengine(
     record: &GenerationRecord,
     inputs: &GenerationCommandInputs,
 ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+    let body = seedance_video_task_body(record, inputs)?;
+    let response = adapter
+        .gateway
+        .volcengine_create_video_task_body(&body)
+        .await
+        .map_err(crate::media_sdk_error)?;
+    let Some(task_id) = response
+        .id
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return Err(GenerationsError::Provider(
+            "volcengine task response is missing task_id".to_string(),
+        ));
+    };
+    Ok(pending_outcome(
+        record,
+        task_id,
+        vec![task_event(record, task_id)],
+    ))
+}
+
+/// ByteDance's catalog Seedance route (`/bytedance/api/v3/contents/generations/
+/// tasks`) speaks the same body as Volcengine Ark but is a separate CloudRouter
+/// api code/account binding.
+async fn dispatch_bytedance(
+    adapter: &VideoGenerationProviderAdapter,
+    record: &GenerationRecord,
+    inputs: &GenerationCommandInputs,
+) -> Result<GenerationDispatchOutcome, GenerationsError> {
+    let body = seedance_video_task_body(record, inputs)?;
+    let response = adapter
+        .gateway
+        .bytedance_create_video_task_body(&body)
+        .await
+        .map_err(crate::media_sdk_error)?;
+    let Some(task_id) = response
+        .id
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return Err(GenerationsError::Provider(
+            "bytedance task response is missing task_id".to_string(),
+        ));
+    };
+    Ok(pending_outcome(
+        record,
+        task_id,
+        vec![task_event(record, task_id)],
+    ))
+}
+
+/// Build the Seedance create body shared by the Volcengine and ByteDance task
+/// routes (`/volcengine/...` and `/bytedance/...` speak the same body).
+fn seedance_video_task_body(
+    record: &GenerationRecord,
+    inputs: &GenerationCommandInputs,
+) -> Result<serde_json::Value, GenerationsError> {
     // Seedance's `content` array carries every media reference as its own part
     // ahead of the prompt text. The `role` decides what the reference means:
     // first/last-frame tasks must mark the frames, while reference-to-video
@@ -1144,25 +1225,7 @@ async fn dispatch_volcengine(
     if let Some(watermark) = inputs.watermark {
         body["watermark"] = serde_json::Value::Bool(watermark);
     }
-    let response = adapter
-        .gateway
-        .volcengine_create_video_task_body(&body)
-        .await
-        .map_err(crate::media_sdk_error)?;
-    let Some(task_id) = response
-        .id
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-    else {
-        return Err(GenerationsError::Provider(
-            "volcengine task response is missing task_id".to_string(),
-        ));
-    };
-    Ok(pending_outcome(
-        record,
-        task_id,
-        vec![task_event(record, task_id)],
-    ))
+    Ok(body)
 }
 
 // -- Additional vendor video surfaces ---------------------------------------
@@ -2315,8 +2378,9 @@ mod video_lifecycle_tests {
     use std::sync::Arc;
 
     use cloudrouter_open_sdk::models::{
-        KlingVideoGenerationTask, OpenAiVideo, ProviderGeneratedMedia, ViduCreation,
-        ViduTaskCreationsResponse, ViduTemplateTask, VolcengineContentGenerationTaskCreateResponse,
+        BytedanceVideoGenerationTask, KlingVideoGenerationTask, OpenAiVideo,
+        ProviderGeneratedMedia, ViduCreation, ViduTaskCreationsResponse, ViduTemplateTask,
+        VolcengineContentGenerationTaskCreateResponse,
     };
     use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
     use sdkwork_intelligence_generations_service::domain::models::{
@@ -3298,11 +3362,10 @@ mod video_lifecycle_tests {
         // `first_frame` / `last_frame` content parts. Previously the roles were
         // ignored, so a first/last-frame command degraded to a plain prompt.
         let gateway = Arc::new(ScriptedGateway::default());
-        *gateway.volcengine_video_task.lock().unwrap() =
-            Some(VolcengineContentGenerationTaskCreateResponse {
-                id: Some("seedance-task-frames".to_string()),
-                ..VolcengineContentGenerationTaskCreateResponse::default()
-            });
+        *gateway.bytedance_video_task.lock().unwrap() = Some(BytedanceVideoGenerationTask {
+            id: Some("seedance-task-frames".to_string()),
+            ..BytedanceVideoGenerationTask::default()
+        });
         let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
 
         let mut command = command("bytedance/doubao-seedance-2-0-260128");
@@ -3324,7 +3387,7 @@ mod video_lifecycle_tests {
             .expect("seedance first/last frame dispatch succeeds");
 
         let request = gateway
-            .last_volcengine_video_request
+            .last_bytedance_video_request
             .lock()
             .unwrap()
             .clone()
@@ -3360,11 +3423,10 @@ mod video_lifecycle_tests {
         // Omni-reference submits carry a motion video; the adapter must forward
         // it as a `video_url` content part instead of dropping it.
         let gateway = Arc::new(ScriptedGateway::default());
-        *gateway.volcengine_video_task.lock().unwrap() =
-            Some(VolcengineContentGenerationTaskCreateResponse {
-                id: Some("seedance-task-omni".to_string()),
-                ..VolcengineContentGenerationTaskCreateResponse::default()
-            });
+        *gateway.bytedance_video_task.lock().unwrap() = Some(BytedanceVideoGenerationTask {
+            id: Some("seedance-task-omni".to_string()),
+            ..BytedanceVideoGenerationTask::default()
+        });
         let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
 
         let mut command = command("bytedance/doubao-seedance-2-0-260128");
@@ -3382,7 +3444,7 @@ mod video_lifecycle_tests {
             .expect("seedance omni reference dispatch succeeds");
 
         let request = gateway
-            .last_volcengine_video_request
+            .last_bytedance_video_request
             .lock()
             .unwrap()
             .clone()
@@ -3480,10 +3542,10 @@ mod video_lifecycle_tests {
     async fn video_audio_choice_reaches_the_vendor_body() {
         // Seedance: `generate_audio` on the content-generation body.
         let seedance_gateway = Arc::new(ScriptedGateway::default());
-        *seedance_gateway.volcengine_video_task.lock().unwrap() =
-            Some(VolcengineContentGenerationTaskCreateResponse {
+        *seedance_gateway.bytedance_video_task.lock().unwrap() =
+            Some(BytedanceVideoGenerationTask {
                 id: Some("seedance-audio-task".to_string()),
-                ..VolcengineContentGenerationTaskCreateResponse::default()
+                ..BytedanceVideoGenerationTask::default()
             });
         let seedance = VideoGenerationProviderAdapter::new(seedance_gateway.clone(), "openai");
         let mut seedance_command = command("bytedance/doubao-seedance-2-0-260128");
@@ -3500,7 +3562,7 @@ mod video_lifecycle_tests {
             .await
             .expect("seedance dispatch succeeds");
         let body = seedance_gateway
-            .last_volcengine_video_request
+            .last_bytedance_video_request
             .lock()
             .unwrap()
             .clone()
@@ -3535,11 +3597,10 @@ mod video_lifecycle_tests {
     #[tokio::test]
     async fn volcengine_start_end_frame_marks_first_and_last_frame() {
         let gateway = Arc::new(ScriptedGateway::default());
-        *gateway.volcengine_video_task.lock().unwrap() =
-            Some(VolcengineContentGenerationTaskCreateResponse {
-                id: Some("seedance-task-2".to_string()),
-                ..VolcengineContentGenerationTaskCreateResponse::default()
-            });
+        *gateway.bytedance_video_task.lock().unwrap() = Some(BytedanceVideoGenerationTask {
+            id: Some("seedance-task-2".to_string()),
+            ..BytedanceVideoGenerationTask::default()
+        });
         let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
 
         let mut command = command("bytedance/doubao-seedance-2-5-260623");
@@ -3558,7 +3619,7 @@ mod video_lifecycle_tests {
             .expect("seedance first/last frame dispatch succeeds");
 
         let request = gateway
-            .last_volcengine_video_request
+            .last_bytedance_video_request
             .lock()
             .unwrap()
             .clone()
@@ -3597,11 +3658,10 @@ mod video_lifecycle_tests {
     #[tokio::test]
     async fn volcengine_reference_to_video_marks_reference_images() {
         let gateway = Arc::new(ScriptedGateway::default());
-        *gateway.volcengine_video_task.lock().unwrap() =
-            Some(VolcengineContentGenerationTaskCreateResponse {
-                id: Some("seedance-task-3".to_string()),
-                ..VolcengineContentGenerationTaskCreateResponse::default()
-            });
+        *gateway.bytedance_video_task.lock().unwrap() = Some(BytedanceVideoGenerationTask {
+            id: Some("seedance-task-3".to_string()),
+            ..BytedanceVideoGenerationTask::default()
+        });
         let provider = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
 
         let mut command = command("bytedance/doubao-seedance-2-0-fast-260128");
@@ -3620,7 +3680,7 @@ mod video_lifecycle_tests {
             .expect("seedance reference dispatch succeeds");
 
         let request = gateway
-            .last_volcengine_video_request
+            .last_bytedance_video_request
             .lock()
             .unwrap()
             .clone()

@@ -14,13 +14,15 @@ use std::sync::Arc;
 
 use cloudrouter_open_sdk::models::{
     AlibabaAsyncTask, AlibabaImageGenerationResponse, AlibabaVideoGenerationResponse,
-    AlibabaVideoGenerationTask, BlackForestLabsImageGenerationTask,
-    BlackForestLabsVideoGenerationTask, LumaGenerationAssets, LumaVideoGenerationTask,
-    MinimaxFileRetrieveResponse, MinimaxVideoGenerationTask, PixverseTaskResp,
-    PixverseVideoGenerationResponse, PixverseVideoGenerationTask, ProviderGeneratedMedia,
-    RunwayTask, RunwayTaskAccepted, StabilityImageGenerationResponse, XaiGeneratedImage,
-    XaiImageGenerationResponse, XaiVideoGenerationTask, XaiVideoStartResponse, XaiVideoUrl,
-    ZhipuImageGenerationResponse, ZhipuImageResult, ZhipuVideoGenerationTask, ZhipuVideoResult,
+    AlibabaVideoGenerationTask, ArkImageGenerationData, ArkVideoTaskContent,
+    BlackForestLabsImageGenerationTask, BlackForestLabsVideoGenerationTask,
+    BytedanceImageGenerationResponse, BytedanceVideoGenerationTask, LumaGenerationAssets,
+    LumaVideoGenerationTask, MinimaxFileRetrieveResponse, MinimaxVideoGenerationTask,
+    PixverseTaskResp, PixverseVideoGenerationResponse, PixverseVideoGenerationTask,
+    ProviderGeneratedMedia, RunwayTask, RunwayTaskAccepted, StabilityImageGenerationResponse,
+    XaiGeneratedImage, XaiImageGenerationResponse, XaiVideoGenerationTask, XaiVideoStartResponse,
+    XaiVideoUrl, ZhipuImageGenerationResponse, ZhipuImageResult, ZhipuVideoGenerationTask,
+    ZhipuVideoResult,
 };
 use sdkwork_generations_provider_adapter::gateway::test_support::ScriptedGateway;
 use sdkwork_generations_provider_adapter::{
@@ -696,4 +698,119 @@ fn stability_music_alibaba_and_bytedance_speech_settle_with_audio() {
     assert_eq!(request.req_params.speaker, "zh_female_cancan_mars");
     assert_eq!(request.req_params.model.as_deref(), Some("seed-tts-2.0"));
     assert_eq!(request.req_params.text, "a coverage probe");
+}
+
+#[test]
+fn bytedance_seedream_and_seedance_use_their_own_surfaces() {
+    let runtime = runtime();
+
+    // Seedream image: synchronous OpenAI-style data envelope on the ByteDance route.
+    let gateway = Arc::new(ScriptedGateway::default());
+    *gateway.bytedance_image_response.lock().unwrap() = Some(BytedanceImageGenerationResponse {
+        data: Some(vec![ArkImageGenerationData {
+            url: Some("https://cdn.example.test/seedream.png".to_string()),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    });
+    let adapter = ImageGenerationProviderAdapter::new(gateway.clone(), "openai");
+    let outcome = runtime
+        .block_on(adapter.dispatch(
+            &record(GenerationModality::Image, "text_to_image"),
+            &command(
+                "bytedance",
+                "doubao-seedream-4-0-250828",
+                serde_json::json!({"generationConfig": {"size": "2048x2048"}}),
+            ),
+            &context(),
+        ))
+        .expect("bytedance image dispatch");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(
+        result_urls(&outcome),
+        vec!["https://cdn.example.test/seedream.png"]
+    );
+    assert_eq!(outcome.record.source_provider.as_deref(), Some("bytedance"));
+    let request = gateway
+        .last_bytedance_image_request
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("bytedance image request captured");
+    assert_eq!(request.model, "doubao-seedream-4-0-250828");
+    assert_eq!(request.size.as_deref(), Some("2048x2048"));
+    assert!(gateway
+        .last_volcengine_image_request
+        .lock()
+        .unwrap()
+        .is_none());
+
+    // Seedance video: async task on the ByteDance route, then poll the same route.
+    let gateway = Arc::new(ScriptedGateway::default());
+    *gateway.bytedance_video_task.lock().unwrap() = Some(BytedanceVideoGenerationTask {
+        id: Some("bytedance-task-1".to_string()),
+        ..Default::default()
+    });
+    let adapter = VideoGenerationProviderAdapter::new(gateway.clone(), "openai");
+    let pending_record_source = record(GenerationModality::Video, "text_to_video");
+    let outcome = runtime
+        .block_on(adapter.dispatch(
+            &pending_record_source,
+            &command(
+                "bytedance",
+                "doubao-seedance-2-0-260128",
+                serde_json::json!({
+                    "generationConfig": {"resolution": "720p", "durationSeconds": 5}
+                }),
+            ),
+            &context(),
+        ))
+        .expect("bytedance video dispatch");
+    assert_eq!(outcome.record.status, GenerationStatus::Running);
+    assert_eq!(
+        outcome.record.source_job_id.as_deref(),
+        Some("bytedance-task-1")
+    );
+    assert_eq!(outcome.record.source_provider.as_deref(), Some("bytedance"));
+    let body = gateway
+        .last_bytedance_video_request
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("bytedance video body captured");
+    assert_eq!(body["model"], "doubao-seedance-2-0-260128");
+    assert_eq!(body["content"][0]["type"], "text");
+    assert!(gateway
+        .last_volcengine_video_request
+        .lock()
+        .unwrap()
+        .is_none());
+
+    *gateway.bytedance_video_retrieve_task.lock().unwrap() = Some(BytedanceVideoGenerationTask {
+        id: Some("bytedance-task-1".to_string()),
+        status: Some("succeeded".to_string()),
+        content: Some(ArkVideoTaskContent {
+            video_url: Some("https://cdn.example.test/seedance.mp4".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let pending = pending_record(&pending_record_source, "bytedance", "bytedance-task-1");
+    let outcome = runtime
+        .block_on(adapter.retrieve(&pending, &context()))
+        .expect("bytedance retrieve")
+        .expect("a retrieve outcome");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(
+        result_urls(&outcome),
+        vec!["https://cdn.example.test/seedance.mp4"]
+    );
+    assert_eq!(
+        gateway
+            .last_bytedance_video_retrieve_task_id
+            .lock()
+            .unwrap()
+            .as_deref(),
+        Some("bytedance-task-1")
+    );
 }

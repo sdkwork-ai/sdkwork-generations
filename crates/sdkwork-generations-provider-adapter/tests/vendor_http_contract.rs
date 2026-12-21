@@ -881,8 +881,7 @@ async fn runway_image_creation_sends_version_header_and_prompt_text() {
 #[tokio::test]
 async fn pixverse_video_creation_sends_uuid_trace_header_and_maps_quality() {
     // The generated PixVerse envelope is PascalCase (`ErrCode` / `Resp`).
-    let vendor =
-        start_mock_vendor(r#"{"ErrCode":0,"Resp":{"video_id":4242,"status":5}}"#).await;
+    let vendor = start_mock_vendor(r#"{"ErrCode":0,"Resp":{"video_id":4242,"status":5}}"#).await;
     let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
 
     let outcome = provider
@@ -1093,6 +1092,82 @@ async fn bytedance_speech_sends_required_headers_and_aggregates_ndjson_audio() {
         request.body["req_params"]["audio_params"]["sample_rate"],
         24000
     );
+}
+
+#[tokio::test]
+async fn bytedance_image_creation_calls_the_byte_dance_image_route() {
+    let vendor =
+        start_mock_vendor(r#"{"created":1,"data":[{"url":"https://cdn.example/bd.png"}]}"#).await;
+    let provider = ImageGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Image, "text_to_image"),
+            &command(
+                "doubao-seedream-4-0-250828",
+                serde_json::json!({
+                    "vendor": "bytedance",
+                    "generationConfig": { "size": "2048x2048" }
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the bytedance image call");
+    assert_eq!(outcome.record.status, GenerationStatus::Succeeded);
+    assert_eq!(outcome.record.source_provider.as_deref(), Some("bytedance"));
+    let snapshot = outcome.results[0]
+        .resource_snapshot
+        .as_ref()
+        .expect("the vendor image url is parsed into a result");
+    assert_eq!(snapshot.url.as_deref(), Some("https://cdn.example/bd.png"));
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/bytedance/api/v3/images/generations");
+    assert_service_identity(&request);
+    assert_eq!(request.body["model"], "doubao-seedream-4-0-250828");
+    assert_eq!(request.body["prompt"], "a vendor HTTP probe");
+    assert_eq!(request.body["size"], "2048x2048");
+}
+
+#[tokio::test]
+async fn bytedance_video_creation_calls_the_byte_dance_content_task_route() {
+    let vendor = start_mock_vendor(r#"{"id":"bd-task-1"}"#).await;
+    let provider = VideoGenerationProviderAdapter::new(gateway(&vendor.base_url), "openai");
+
+    let outcome = provider
+        .dispatch(
+            &record(GenerationModality::Video, "text_to_video"),
+            &command(
+                "doubao-seedance-2-0-260128",
+                serde_json::json!({
+                    "vendor": "bytedance",
+                    "generationConfig": {
+                        "resolution": "720p",
+                        "durationSeconds": 5,
+                        "aspectRatio": "16:9"
+                    }
+                }),
+            ),
+            &context(),
+        )
+        .await
+        .expect("the mock vendor answered the bytedance video call");
+    assert_eq!(outcome.record.status, GenerationStatus::Running);
+    assert_eq!(outcome.record.source_job_id.as_deref(), Some("bd-task-1"));
+    assert_eq!(outcome.record.source_provider.as_deref(), Some("bytedance"));
+
+    let request = vendor.take();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/bytedance/api/v3/contents/generations/tasks");
+    assert_service_identity(&request);
+    assert_eq!(request.body["model"], "doubao-seedance-2-0-260128");
+    assert_eq!(request.body["content"][0]["type"], "text");
+    assert_eq!(request.body["content"][0]["text"], "a vendor HTTP probe");
+    assert_eq!(request.body["resolution"], "720p");
+    assert_eq!(request.body["duration"], 5);
+    assert_eq!(request.body["ratio"], "16:9");
 }
 
 #[tokio::test]

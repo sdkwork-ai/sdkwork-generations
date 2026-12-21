@@ -245,7 +245,9 @@ impl McpProvider for GenerationsMcpProvider {
         .with_description(
             "Supported media generation vendors and dispatch surfaces (openai, \
              google/nano-banana, vidu, kling, volcengine/jimeng, minimax, suno, \
-             mureka, elevenlabs). Async vendors require polling the same generation id.",
+             mureka, elevenlabs, alibaba, black_forest_labs, luma_ai, pixverse, runway, \
+             stability_ai, xai, zhipu, bytedance). Async vendors require polling the \
+             same generation id.",
         )])
     }
 

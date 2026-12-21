@@ -325,7 +325,8 @@ function buildOperation(input) {
 
 function normalizedVendor(value) {
   const vendor = value.trim().toLowerCase()
-  if (vendor === 'bytedance' || vendor === 'doubao') return 'volcengine'
+  if (vendor === 'doubao') return 'volcengine'
+  if (vendor === 'byte_dance' || vendor === 'byte-dance') return 'bytedance'
   if (vendor === 'eleven-labs') return 'elevenlabs'
   if (vendor === 'google' || vendor === 'gemini') return 'nano-banana'
   return vendor

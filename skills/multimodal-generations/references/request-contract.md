@@ -36,7 +36,7 @@ Target: `generations.images.textToImage`.
 | Field | Mapping |
 |---|---|
 | `prompt` (required) | `body.prompt` |
-| `vendor` | Optional non-empty string -> `body.parameters.vendor` (`openai`, `nano-banana`/google, `vidu`, `kling`/kuaishou, `volcengine`/`jimeng`, `minimax`, `alibaba`, `black_forest_labs`, `runway`, `stability_ai`, `xai`, or `zhipu`; use the model's `vendorCode` / model prefix when present) |
+| `vendor` | Optional non-empty string -> `body.parameters.vendor` (`openai`, `nano-banana`/google, `vidu`, `kling`/kuaishou, `volcengine`/`jimeng`, `bytedance`/`seedream`, `minimax`, `alibaba`, `black_forest_labs`, `runway`, `stability_ai`, `xai`, or `zhipu`; use the model's `vendorCode` / model prefix when present) |
 | `size` | `body.parameters.size` |
 | `aspectRatio` | `body.parameters.generationConfig.aspectRatio` |
 | `resolution` | `body.parameters.generationConfig.resolution` (vendor tier such as `1K` or `2K`) |
@@ -83,7 +83,7 @@ Target: `generations.videos.textToVideo` when `referenceImages` is absent or emp
 | `referenceImages` | Ordered URL array -> `body.parameters.referenceImages[]` entries `{"url":"..."}` |
 | `lastFrame` | URL -> `body.parameters.imageTail`; requires a first-frame reference |
 | `referenceAssets` | Only for video actions: alternating `[role, url]` strings, using `first_frame`, `last_frame`, `audio`, and `video` -> `body.parameters.referenceAssets[]` entries `{"role":"...","url":"..."}` |
-| `vendor` | `body.parameters.vendor` (`openai`, `nano-banana`, `kling`, `vidu`, `volcengine`/`jimeng`, `alibaba`, `black_forest_labs`, `luma_ai`, `minimax`, `pixverse`, `runway`, `xai`, or `zhipu`; use the model's `vendorCode` / model prefix when present) |
+| `vendor` | `body.parameters.vendor` (`openai`, `nano-banana`, `kling`, `vidu`, `volcengine`/`jimeng`, `bytedance`/`seedance`, `alibaba`, `black_forest_labs`, `luma_ai`, `minimax`, `pixverse`, `runway`, `xai`, or `zhipu`; use the model's `vendorCode` / model prefix when present) |
 | `durationSeconds` | Positive integer -> `body.parameters.generationConfig.durationSeconds` |
 | `aspectRatio` | `body.parameters.generationConfig.aspectRatio` |
 | `resolution` | `body.parameters.generationConfig.resolution` |

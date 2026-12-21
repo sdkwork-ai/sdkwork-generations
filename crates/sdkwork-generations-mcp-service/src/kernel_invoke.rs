@@ -19,23 +19,30 @@ pub const CAPABILITY_DOCUMENT: &str = "\
 sdkwork-generations MCP capabilities
 
   Image generation: openai (gpt-image generations/edits), nano-banana/google (gemini), \
-  vidu (reference-to-image), kling (image generation), volcengine/jimeng (doubao seedream), \
-  minimax (image-01). Posters use the image generation actions.
+  vidu (reference-to-image), kling (image generation), volcengine/jimeng, bytedance \
+  (seedream), minimax (image-01), alibaba (wanx), black_forest_labs (flux), runway, stability_ai \
+  (stable image), xai (grok imagine), zhipu (cogview). Posters use the image generation actions.
   Video generation: openai (sora create/extend), google veo, kling, vidu \
-  (text/image/reference/start-end/motion template), volcengine/jimeng (seedance); \
+  (text/image/reference/start-end/motion template), volcengine/jimeng, bytedance (seedance), \
+  alibaba (wan/happywan), black_forest_labs (flux 3 video), luma_ai (dream machine), \
+  minimax, pixverse, runway, xai (generation/extend), zhipu (cogvideox); \
   digital-human lip-sync (avatar, kling) and motion mimicry (kling/vidu) use the same \
   generation record pipeline.
-  Speech synthesis: openai, elevenlabs, volcengine/jimeng, minimax; transcription and \
-  translation via the OpenAI-compatible whisper surface.
+  Speech synthesis: openai, elevenlabs, volcengine/jimeng, minimax, alibaba (dashscope tts), \
+  bytedance (seed tts); transcription and translation via the OpenAI-compatible whisper \
+  surface.
   Speech provider/model/voice choices and backend defaults: speech.options. Use its \
   selectable voices with the matching vendor; custom or cloned voice ids must stay on \
   their owning vendor. _catalog_dynamic is a vendor library marker, not a voice id.
-  Music generation: suno, mureka, minimax, elevenlabs. Sound effects: elevenlabs.
-  Video extension: the same video surfaces accept a source video.
+  Music generation: suno, mureka, minimax, elevenlabs, stability_ai. Sound effects: \
+  elevenlabs, kling, vidu, stability_ai.
+  Video extension: the same video surfaces accept a source video (openai sora, xai).
 
 Vendor dispatch happens through the cloudrouter media gateway (account-pool routed).
-  Async vendors expose generation.*.retrieve tools: kling image/video, vidu image/video, \
-  openai video, google veo, volcengine/jimeng video, suno music, and mureka music. \
+  Async vendors expose generation.*.retrieve tools: kling image/video/audio, vidu \
+  image/video/audio, openai video, google veo, volcengine/jimeng video, bytedance video, suno music, mureka \
+  music, alibaba image/video, black_forest_labs image/video, runway image/video, luma_ai \
+  video, minimax video, pixverse video, xai video, and zhipu video. \
   A queued/running task is accepted work: poll the same generation id with the matching \
   retrieve tool; never create a second job because a poll timed out. A retrieve waits \
   for completion by default (budget clamped to ~2 minutes) and returns the final or \
@@ -81,7 +88,13 @@ fn create_image(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Image, &operation_type, &command, input.idempotency_key.as_deref())
+    run_create(
+        port,
+        GenerationModality::Image,
+        &operation_type,
+        &command,
+        input.idempotency_key.as_deref(),
+    )
 }
 
 fn create_video(
@@ -98,7 +111,13 @@ fn create_video(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Video, &operation_type, &command, input.idempotency_key.as_deref())
+    run_create(
+        port,
+        GenerationModality::Video,
+        &operation_type,
+        &command,
+        input.idempotency_key.as_deref(),
+    )
 }
 
 fn create_speech(
@@ -113,7 +132,13 @@ fn create_speech(
         crate::speech_parameters(&input),
         None,
     );
-    run_create(port, GenerationModality::Voice, "speech", &command, input.idempotency_key.as_deref())
+    run_create(
+        port,
+        GenerationModality::Voice,
+        "speech",
+        &command,
+        input.idempotency_key.as_deref(),
+    )
 }
 
 fn speech_options(
@@ -144,7 +169,13 @@ fn create_video_extend(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Video, "video_extend", &command, input.idempotency_key.as_deref())
+    run_create(
+        port,
+        GenerationModality::Video,
+        "video_extend",
+        &command,
+        input.idempotency_key.as_deref(),
+    )
 }
 
 fn create_sound_effect(
@@ -159,7 +190,13 @@ fn create_sound_effect(
         crate::sound_effect_parameters(&input),
         None,
     );
-    run_create(port, GenerationModality::Sfx, "sound_effects", &command, input.idempotency_key.as_deref())
+    run_create(
+        port,
+        GenerationModality::Sfx,
+        "sound_effects",
+        &command,
+        input.idempotency_key.as_deref(),
+    )
 }
 
 fn create_avatar_video(
@@ -167,7 +204,8 @@ fn create_avatar_video(
     arguments_json: &str,
 ) -> Result<String, String> {
     let input: GenerateAvatarVideoInput = parse_arguments(arguments_json)?;
-    let mut parameters = crate::avatar_video_parameters(&input).map_err(|error| error.to_string())?;
+    let mut parameters =
+        crate::avatar_video_parameters(&input).map_err(|error| error.to_string())?;
     crate::insert_vendor(&mut parameters, input.vendor.as_deref());
     let command = crate::create_command(
         &tenant_id(),
@@ -176,7 +214,13 @@ fn create_avatar_video(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Video, "avatar_video", &command, input.idempotency_key.as_deref())
+    run_create(
+        port,
+        GenerationModality::Video,
+        "avatar_video",
+        &command,
+        input.idempotency_key.as_deref(),
+    )
 }
 
 fn create_motion_mimicry(
@@ -199,7 +243,13 @@ fn create_motion_mimicry(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Video, "motion_mimicry", &command, input.idempotency_key.as_deref())
+    run_create(
+        port,
+        GenerationModality::Video,
+        "motion_mimicry",
+        &command,
+        input.idempotency_key.as_deref(),
+    )
 }
 
 fn create_transcription(
@@ -207,7 +257,11 @@ fn create_transcription(
     arguments_json: &str,
 ) -> Result<String, String> {
     let input: TranscribeAudioInput = parse_arguments(arguments_json)?;
-    let parameters = crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref(), input.response_format.as_deref());
+    let parameters = crate::voice_analysis_parameters(
+        &input.audio_url,
+        input.language.as_deref(),
+        input.response_format.as_deref(),
+    );
     let command = crate::create_command(
         &tenant_id(),
         input.prompt.as_deref().unwrap_or_default(),
@@ -215,7 +269,13 @@ fn create_transcription(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Voice, "transcription", &command, input.idempotency_key.as_deref())
+    run_create(
+        port,
+        GenerationModality::Voice,
+        "transcription",
+        &command,
+        input.idempotency_key.as_deref(),
+    )
 }
 
 fn create_translation(
@@ -223,7 +283,11 @@ fn create_translation(
     arguments_json: &str,
 ) -> Result<String, String> {
     let input: TranslateAudioInput = parse_arguments(arguments_json)?;
-    let parameters = crate::voice_analysis_parameters(&input.audio_url, input.language.as_deref(), input.response_format.as_deref());
+    let parameters = crate::voice_analysis_parameters(
+        &input.audio_url,
+        input.language.as_deref(),
+        input.response_format.as_deref(),
+    );
     let command = crate::create_command(
         &tenant_id(),
         input.prompt.as_deref().unwrap_or_default(),
@@ -231,7 +295,13 @@ fn create_translation(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Voice, "translation", &command, input.idempotency_key.as_deref())
+    run_create(
+        port,
+        GenerationModality::Voice,
+        "translation",
+        &command,
+        input.idempotency_key.as_deref(),
+    )
 }
 
 fn create_music(
@@ -247,7 +317,13 @@ fn create_music(
         parameters,
         None,
     );
-    run_create(port, GenerationModality::Music, &operation_type, &command, input.idempotency_key.as_deref())
+    run_create(
+        port,
+        GenerationModality::Music,
+        &operation_type,
+        &command,
+        input.idempotency_key.as_deref(),
+    )
 }
 
 fn retrieve(port: &Arc<dyn GenerationsMcpPort>, arguments_json: &str) -> Result<String, String> {

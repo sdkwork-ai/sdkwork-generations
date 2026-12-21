@@ -56,7 +56,7 @@
     },
     {
       "path": "references/request-contract.md",
-      "sha256": "5a6e25d730b9a3d8cffe3c68ca2838d3656d0002b48d11ba193a3ed0920d68e5"
+      "sha256": "cd2fa8b8c512ed987be91441d27f8b65e285b959f47fa6053635b9657ae82e8f"
     },
     {
       "path": "references/video.md",
@@ -84,11 +84,11 @@
     },
     {
       "path": "scripts/run.mjs",
-      "sha256": "733aee97920c09c810c0b0f95fada57f769923e681dadc766f1c15630b0ba4a8"
+      "sha256": "8a88e2e278d7e7c9c19ac6c832d8a1178a724cf49289f7066cef2cac9237ece9"
     },
     {
       "path": "SKILL.md",
-      "sha256": "5d6d816b03bc08a4a84ebf78909380c50343ecc4751a10606bf46d8e57f7c239"
+      "sha256": "1aa81d825696316bb7f1dc7fec0778a2a86b2bc16bdd63630788c3bc641bff63"
     }
   ]
 }

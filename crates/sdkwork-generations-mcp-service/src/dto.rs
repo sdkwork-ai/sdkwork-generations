@@ -13,7 +13,9 @@ pub struct GenerateImageInput {
     /// generation instead of dispatching a second billable task.
     #[serde(default)]
     pub idempotency_key: Option<String>,
-    /// Vendor slug (`openai`, `nano-banana`, `vidu`, `kling`, `volcengine`).
+    /// Vendor slug (`openai`, `nano-banana`/google, `vidu`, `kling`/kuaishou,
+    /// `volcengine`/`jimeng`, `bytedance`/`seedream`, `minimax`, `alibaba`, `black_forest_labs`, `runway`,
+    /// `stability_ai`, `xai`, or `zhipu`).
     #[serde(default)]
     pub vendor: Option<String>,
     /// Provider model id or catalog key.
@@ -97,7 +99,9 @@ pub struct GenerateVideoInput {
     /// generation instead of dispatching a second billable task.
     #[serde(default)]
     pub idempotency_key: Option<String>,
-    /// Vendor slug (`openai`, `kling`, `vidu`, `volcengine`).
+    /// Vendor slug (`openai`, `nano-banana`, `kling`, `vidu`, `volcengine`/`jimeng`, `bytedance`/`seedance`,
+    /// `alibaba`, `black_forest_labs`, `luma_ai`, `minimax`, `pixverse`, `runway`,
+    /// `xai`, or `zhipu`).
     #[serde(default)]
     pub vendor: Option<String>,
     /// Provider model id or catalog key.
@@ -169,7 +173,9 @@ pub struct GenerateVideoExtendInput {
     /// `audio`, or `video`.
     #[serde(default)]
     pub reference_assets: Vec<TaggedReferenceAsset>,
-    /// Vendor slug (`openai`, `kling`, `vidu`, `volcengine`).
+    /// Vendor slug (`openai`, `nano-banana`, `kling`, `vidu`, `volcengine`/`jimeng`, `bytedance`/`seedance`,
+    /// `alibaba`, `black_forest_labs`, `luma_ai`, `minimax`, `pixverse`, `runway`,
+    /// `xai`, or `zhipu`).
     #[serde(default)]
     pub vendor: Option<String>,
     /// Provider model id or catalog key.
@@ -228,7 +234,8 @@ pub struct SynthesizeSpeechInput {
     pub idempotency_key: Option<String>,
     /// Text to synthesize.
     pub text: String,
-    /// Vendor slug (`openai`, `elevenlabs`, `volcengine`, or `minimax`).
+    /// Vendor slug (`openai`, `elevenlabs`, `volcengine`, `jimeng`, `minimax`,
+    /// `alibaba`, or `bytedance`).
     /// Absent resolves the modality default.
     #[serde(default)]
     pub vendor: Option<String>,
@@ -274,7 +281,8 @@ pub struct GenerateMusicInput {
     pub idempotency_key: Option<String>,
     /// Music description prompt (or lyrics when `lyrics` is absent).
     pub prompt: String,
-    /// Vendor slug (`suno`, `minimax`). Absent resolves the modality default.
+    /// Vendor slug (`suno`, `minimax`, `elevenlabs`, `mureka`, or `stability_ai`).
+    /// Absent resolves the modality default.
     #[serde(default)]
     pub vendor: Option<String>,
     /// Style tags, for example `pop, upbeat`.
@@ -325,7 +333,8 @@ pub struct GenerateSoundEffectInput {
     pub idempotency_key: Option<String>,
     /// Natural-language description of the sound effect.
     pub prompt: String,
-    /// Vendor slug (`elevenlabs`). Absent resolves the modality default.
+    /// Vendor slug (`elevenlabs`, `kling`, `vidu`, or `stability_ai`). Absent
+    /// resolves the modality default.
     #[serde(default)]
     pub vendor: Option<String>,
     /// Sound-effect model id or Cloud Router catalog key.

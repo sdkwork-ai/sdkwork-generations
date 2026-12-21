@@ -13,22 +13,23 @@ use cloudrouter_open_sdk::models::{
     AlibabaVideoGenerationRequest, AlibabaVideoGenerationResponse, AlibabaVideoGenerationTask,
     BlackForestLabsImageGenerationRequest, BlackForestLabsImageGenerationTask,
     BlackForestLabsVideoGenerationRequest, BlackForestLabsVideoGenerationTask,
-    BytedanceSpeechRequest, ElevenLabsMusicGenerationRequest, ElevenLabsSoundGenerationRequest,
-    ElevenLabsSoundGenerationResponse, ElevenLabsTextToSpeechRequest,
-    ElevenLabsTextToSpeechResponse, KlingAvatarCreateRequest, KlingImageGenerationRequest,
-    KlingImageGenerationTask, KlingMotionControlRequest, KlingSoundGenerationRequest,
-    KlingVideoGenerationRequest, KlingVideoGenerationTask, LumaVideoGenerationRequest,
-    LumaVideoGenerationTask, MiniMaxMusicGenerationRequest, MiniMaxMusicGenerationResponse,
-    MinimaxFileRetrieveResponse, MinimaxImageGenerationRequest, MinimaxImageGenerationResponse,
-    MinimaxTextToSpeechRequest, MinimaxTextToSpeechResponse, MinimaxVideoGenerationRequest,
-    MinimaxVideoGenerationTask, MurekaMusicGenerationRequest, MurekaMusicGenerationTask,
-    OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest, OpenAiAudioTranslation,
-    OpenAiAudioTranslationRequest, OpenAiImageEditRequest, OpenAiImageGenerationRequest,
-    OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo, OpenAiVideoCreateRequest,
-    OpenAiVideoExtendRequest, OpenAiVoiceList, PixverseVideoGenerationRequest,
-    PixverseVideoGenerationResponse, PixverseVideoGenerationTask, ProviderGeneratedMedia,
-    ProviderTaskError, RunwayImageToVideoRequest, RunwayTask, RunwayTaskAccepted,
-    RunwayTextToImageRequest, RunwayTextToVideoRequest, StabilityAudioRequest,
+    BytedanceImageGenerationRequest, BytedanceImageGenerationResponse, BytedanceSpeechRequest,
+    BytedanceVideoGenerationTask, ElevenLabsMusicGenerationRequest,
+    ElevenLabsSoundGenerationRequest, ElevenLabsSoundGenerationResponse,
+    ElevenLabsTextToSpeechRequest, ElevenLabsTextToSpeechResponse, KlingAvatarCreateRequest,
+    KlingImageGenerationRequest, KlingImageGenerationTask, KlingMotionControlRequest,
+    KlingSoundGenerationRequest, KlingVideoGenerationRequest, KlingVideoGenerationTask,
+    LumaVideoGenerationRequest, LumaVideoGenerationTask, MiniMaxMusicGenerationRequest,
+    MiniMaxMusicGenerationResponse, MinimaxFileRetrieveResponse, MinimaxImageGenerationRequest,
+    MinimaxImageGenerationResponse, MinimaxTextToSpeechRequest, MinimaxTextToSpeechResponse,
+    MinimaxVideoGenerationRequest, MinimaxVideoGenerationTask, MurekaMusicGenerationRequest,
+    MurekaMusicGenerationTask, OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest,
+    OpenAiAudioTranslation, OpenAiAudioTranslationRequest, OpenAiImageEditRequest,
+    OpenAiImageGenerationRequest, OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo,
+    OpenAiVideoCreateRequest, OpenAiVideoExtendRequest, OpenAiVoiceList,
+    PixverseVideoGenerationRequest, PixverseVideoGenerationResponse, PixverseVideoGenerationTask,
+    ProviderGeneratedMedia, ProviderTaskError, RunwayImageToVideoRequest, RunwayTask,
+    RunwayTaskAccepted, RunwayTextToImageRequest, RunwayTextToVideoRequest, StabilityAudioRequest,
     StabilityImageGenerationRequest, StabilityImageGenerationResponse, SunoMusicGenerationRequest,
     SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse, ViduAudioGenerationTask,
     ViduImageGenerationTask, ViduImageToVideoRequest, ViduReferenceToImageRequest,
@@ -938,6 +939,39 @@ pub trait MediaSdkGateway: Send + Sync {
         body: &BytedanceSpeechRequest,
     ) -> Result<Vec<u8>, SdkworkError> {
         let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn bytedance_create_image_generation(
+        &self,
+        body: &BytedanceImageGenerationRequest,
+    ) -> Result<BytedanceImageGenerationResponse, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn bytedance_create_video_task_body(
+        &self,
+        body: &serde_json::Value,
+    ) -> Result<BytedanceVideoGenerationTask, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn bytedance_retrieve_video_task(
+        &self,
+        task_id: &str,
+    ) -> Result<BytedanceVideoGenerationTask, SdkworkError> {
+        let _ = task_id;
         Err(SdkworkError::HttpStatus {
             status: 599,
             body: "gateway method not wired in this test double".to_string(),
@@ -2064,6 +2098,42 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
             .await?;
         bytedance_audio_from_frames(&bytes)
     }
+
+    async fn bytedance_create_image_generation(
+        &self,
+        body: &BytedanceImageGenerationRequest,
+    ) -> Result<BytedanceImageGenerationResponse, SdkworkError> {
+        self.client()?
+            .images_bytedance()
+            .create_api_v3_images_generation(body)
+            .await
+    }
+
+    async fn bytedance_create_video_task_body(
+        &self,
+        body: &serde_json::Value,
+    ) -> Result<BytedanceVideoGenerationTask, SdkworkError> {
+        self.client()?
+            .http_client()
+            .post(
+                "/bytedance/api/v3/contents/generations/tasks",
+                Some(body),
+                None,
+                None,
+                Some("application/json"),
+            )
+            .await
+    }
+
+    async fn bytedance_retrieve_video_task(
+        &self,
+        task_id: &str,
+    ) -> Result<BytedanceVideoGenerationTask, SdkworkError> {
+        self.client()?
+            .videos_bytedance()
+            .list_api_v3_contents_generations_tasks(task_id)
+            .await
+    }
 }
 
 /// Runway API version header required on every Runway call.
@@ -2745,6 +2815,12 @@ pub mod test_support {
         pub last_alibaba_speech_request: Mutex<Option<AlibabaSpeechRequest>>,
         pub bytedance_speech_bytes: Mutex<Option<Vec<u8>>>,
         pub last_bytedance_speech_request: Mutex<Option<BytedanceSpeechRequest>>,
+        pub bytedance_image_response: Mutex<Option<BytedanceImageGenerationResponse>>,
+        pub last_bytedance_image_request: Mutex<Option<BytedanceImageGenerationRequest>>,
+        pub bytedance_video_task: Mutex<Option<BytedanceVideoGenerationTask>>,
+        pub bytedance_video_retrieve_task: Mutex<Option<BytedanceVideoGenerationTask>>,
+        pub last_bytedance_video_request: Mutex<Option<serde_json::Value>>,
+        pub last_bytedance_video_retrieve_task_id: Mutex<Option<String>>,
     }
 
     impl Default for ScriptedGateway {
@@ -2857,6 +2933,12 @@ pub mod test_support {
                 last_alibaba_speech_request: Mutex::new(None),
                 bytedance_speech_bytes: Mutex::new(None),
                 last_bytedance_speech_request: Mutex::new(None),
+                bytedance_image_response: Mutex::new(None),
+                last_bytedance_image_request: Mutex::new(None),
+                bytedance_video_task: Mutex::new(None),
+                bytedance_video_retrieve_task: Mutex::new(None),
+                last_bytedance_video_request: Mutex::new(None),
+                last_bytedance_video_retrieve_task_id: Mutex::new(None),
             }
         }
     }
@@ -3841,6 +3923,39 @@ pub mod test_support {
             scripted(
                 self.bytedance_speech_bytes.lock().unwrap().clone(),
                 "bytedance speech",
+            )
+        }
+
+        async fn bytedance_create_image_generation(
+            &self,
+            body: &BytedanceImageGenerationRequest,
+        ) -> Result<BytedanceImageGenerationResponse, SdkworkError> {
+            *self.last_bytedance_image_request.lock().unwrap() = Some(body.clone());
+            scripted(
+                self.bytedance_image_response.lock().unwrap().clone(),
+                "bytedance image",
+            )
+        }
+
+        async fn bytedance_create_video_task_body(
+            &self,
+            body: &serde_json::Value,
+        ) -> Result<BytedanceVideoGenerationTask, SdkworkError> {
+            *self.last_bytedance_video_request.lock().unwrap() = Some(body.clone());
+            scripted(
+                self.bytedance_video_task.lock().unwrap().clone(),
+                "bytedance video",
+            )
+        }
+
+        async fn bytedance_retrieve_video_task(
+            &self,
+            task_id: &str,
+        ) -> Result<BytedanceVideoGenerationTask, SdkworkError> {
+            *self.last_bytedance_video_retrieve_task_id.lock().unwrap() = Some(task_id.to_string());
+            scripted(
+                self.bytedance_video_retrieve_task.lock().unwrap().clone(),
+                "bytedance video retrieve",
             )
         }
     }

@@ -88,8 +88,14 @@ pub fn normalize_vendor(value: &str) -> String {
     let normalized = value.trim().to_ascii_lowercase();
     match normalized.as_str() {
         "google" | "gemini" | "veo" => VENDOR_NANO_BANANA.to_string(),
-        "bytedance" | "byte_dance" | "volces" | "ark" | "doubao" | "seedream" | "seedance" => {
-            VENDOR_VOLCENGINE.to_string()
+        "volces" | "ark" | "doubao" => VENDOR_VOLCENGINE.to_string(),
+        // ByteDance's catalog routes (`bytedance.image_generation` /
+        // `bytedance.video_generation` / `bytedance.speech`) are separate from the
+        // Volcengine Ark routes in CloudRouter: their paths live under
+        // `/bytedance/...` and their accounts bind different api codes. Keep the
+        // vendor distinct so a Seedream/Seedance model reaches its own surface.
+        "bytedance" | "byte_dance" | "byte-dance" | "seedream" | "seedance" => {
+            "bytedance".to_string()
         }
         // The model catalog files Kling under its parent company code
         // (`vendorCode: "kuaishou"`), while every dispatch surface — and the
@@ -993,7 +999,7 @@ mod tests {
             ("google", "nano-banana"),
             ("kuaishou", "kling"),
             ("vidu", "vidu"),
-            ("bytedance", "volcengine"),
+            ("bytedance", "bytedance"),
             ("suno", "suno"),
             ("minimax", "minimax"),
             ("elevenlabs", "elevenlabs"),

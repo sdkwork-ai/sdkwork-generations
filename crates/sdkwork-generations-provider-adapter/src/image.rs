@@ -8,11 +8,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use cloudrouter_open_sdk::models::{
-    AlibabaImageGenerationRequest, BlackForestLabsImageGenerationRequest,
-    MinimaxImageGenerationRequest, OpenAiImageEditRequest, OpenAiImageGenerationRequest,
-    OpenAiImageReferenceInput, ProviderGeneratedMedia, RunwayTextToImageRequest,
-    StabilityImageGenerationRequest, ViduReferenceToImageRequest, XaiImageEditRequest,
-    XaiImageGenerationRequest, XaiImageUrl, ZhipuImageGenerationRequest,
+    AlibabaImageGenerationRequest, ArkImageGenerationData, BlackForestLabsImageGenerationRequest,
+    BytedanceImageGenerationRequest, MinimaxImageGenerationRequest, OpenAiImageEditRequest,
+    OpenAiImageGenerationRequest, OpenAiImageReferenceInput, ProviderGeneratedMedia,
+    RunwayTextToImageRequest, StabilityImageGenerationRequest, ViduReferenceToImageRequest,
+    XaiImageEditRequest, XaiImageGenerationRequest, XaiImageUrl, ZhipuImageGenerationRequest,
 };
 use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
 use sdkwork_intelligence_generations_service::domain::models::{
@@ -124,6 +124,7 @@ impl GenerationProvider for ImageGenerationProviderAdapter {
             }
             "xai" => self::surfaces::dispatch_xai(provider, &record, &inputs).await,
             "zhipu" => self::surfaces::dispatch_zhipu(provider, &record, &inputs).await,
+            "bytedance" => self::surfaces::dispatch_bytedance(provider, &record, &inputs).await,
             other => Err(GenerationsError::Provider(format!(
                 "image vendor {other:?} is not supported by the generations provider adapter"
             ))),
@@ -1235,6 +1236,96 @@ mod surfaces {
         usage.model = Some(model);
         usage.image_count = results.len() as i64;
         Ok(finish_outcome(record, results, Some(usage)))
+    }
+
+    // -- ByteDance Seedream image -------------------------------------------
+
+    pub(super) async fn dispatch_bytedance(
+        adapter: &ImageGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("bytedance", inputs)?;
+        if inputs.seed.is_some() {
+            return Err(GenerationsError::InvalidInput(
+                "bytedance image surface does not accept seed; omit it or choose a vendor that supports seeds"
+                    .to_string(),
+            ));
+        }
+        let grouped_generation = inputs.image_count.filter(|count| *count > 1);
+        let model = model_or_default(inputs, "doubao-seedream-4-0-250828");
+        let request = BytedanceImageGenerationRequest {
+            model: model.clone(),
+            prompt: (!inputs.prompt.trim().is_empty()).then(|| inputs.prompt.clone()),
+            image: inputs.first_reference_image(),
+            size: inputs.size.clone(),
+            response_format: inputs.response_format.clone(),
+            background: inputs.background.clone(),
+            output_format: inputs.output_format.clone(),
+            sequential_image_generation: grouped_generation.map(|_| "auto".to_string()),
+            sequential_image_generation_options: grouped_generation.map(|count| {
+                std::collections::HashMap::from([("max_images".to_string(), count.to_string())])
+            }),
+            watermark: inputs.watermark,
+            ..Default::default()
+        };
+        let response = adapter
+            .gateway
+            .bytedance_create_image_generation(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        if let Some(error) = response.error.as_ref() {
+            return Err(GenerationsError::Provider(crate::task_error_message(error)));
+        }
+        let images = response.data.unwrap_or_default();
+        let results = images
+            .iter()
+            .filter_map(bytedance_image_locator)
+            .map(|(url, mime_type)| image_result(record, &url, mime_type))
+            .collect::<Vec<_>>();
+        if results.is_empty() {
+            return Err(GenerationsError::Provider(
+                "bytedance image generation returned no media".to_string(),
+            ));
+        }
+        let mut usage = GenerationUsage::new("bytedance");
+        usage.model = Some(model);
+        usage.image_count = results.len() as i64;
+        Ok(finish_outcome(record, results, Some(usage)))
+    }
+
+    /// Resolve one Seedream image record to a renderable locator.
+    fn bytedance_image_locator(
+        image: &ArkImageGenerationData,
+    ) -> Option<(String, Option<&'static str>)> {
+        if let Some(url) = image
+            .url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+        {
+            return Some((url.to_string(), None));
+        }
+        let payload = image.b64_json.as_deref()?.trim();
+        if payload.is_empty() {
+            return None;
+        }
+        let mime_type = match image
+            .output_format
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("jpg") | Some("jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            Some("gif") => "image/gif",
+            _ => "image/png",
+        };
+        Some((
+            format!("data:{mime_type};base64,{payload}"),
+            Some(mime_type),
+        ))
     }
 
     /// Convert BFL's flat `result` map into generated-media entries.

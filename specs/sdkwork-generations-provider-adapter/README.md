@@ -7,7 +7,8 @@ modality (image, video, music, voice, sfx), with vendor-specific surfaces behind
 ## Wired vendor surfaces
 
 - **Image**: OpenAI-compatible generations/edits, Google Gemini image (`nano-banana`), Vidu
-  reference-to-image, Kling image, Volcengine/Jimeng image, MiniMax Image-01, Alibaba DashScope
+  reference-to-image, Kling image, Volcengine/Jimeng image, ByteDance Seedream (synchronous
+  OpenAI-style `data` envelope), MiniMax Image-01, Alibaba DashScope
   Wanx (asynchronous task), Black Forest Labs FLUX (`flux-{model}`, `/get_result` poll), Runway
   text-to-image (task poll), Stability AI Stable Image (synchronous JSON base64), xAI Grok Imagine
   generations and edits, Zhipu CogView.
@@ -21,9 +22,9 @@ modality (image, video, music, voice, sfx), with vendor-specific surfaces behind
   Stability AI Stable Audio (synchronous bytes; `-sfx` catalog model maps to the wire enum).
 - **Voice**: OpenAI, ElevenLabs, Volcengine/Jimeng, MiniMax, Alibaba DashScope TTS and ByteDance
   Seed TTS speech synthesis; OpenAI-compatible transcription/translation. Seed TTS answers NDJSON
-  frames; the gateway joins the base64 audio frames into one file. Its voices stay on the
-  `bytedance` provider in `speech.options` even though image/video aliases map `bytedance` models
-  onto Volcengine Ark.
+  frames; the gateway joins the base64 audio frames into one file. `bytedance` is its own
+  provider across image (Seedream), video (Seedance) and speech (Seed TTS); `volcengine`/`jimeng`
+  remain separate surfaces, and `bytedance` voices stay on the `bytedance` speech provider.
 - **Sound effects**: ElevenLabs sound generation (synchronous URL), Kling and Vidu text-to-audio
   (asynchronous tasks), and Stability AI Stable Audio (synchronous bytes surfaced as an audio data
   URI). Catalog sound-effect models for `bytedance` and `runway` have no CloudRouter audio
@@ -38,7 +39,7 @@ Some vendors return a task identifier from create and expose the result only thr
 endpoint. The adapter persists the resolved vendor in `source_provider` and the task identifier in
 `source_job_id`, then `GenerationProvider::retrieve` polls the matching vendor query surface:
 Kling image/video/audio, Vidu image/video/audio, OpenAI video, Google Veo operation,
-Volcengine/Jimeng video, Suno, Mureka, Alibaba image/video, Black Forest Labs image/video, Runway
+Volcengine/Jimeng video, ByteDance Seedance video, Suno, Mureka, Alibaba image/video, Black Forest Labs image/video, Runway
 image/video, Luma Dream Machine, MiniMax video, PixVerse, xAI video and Zhipu video. Synchronous
 vendors (OpenAI/Gemini/MiniMax/Volcengine image, Stability AI image, xAI/Zhipu image,
 MiniMax/ElevenLabs/Stability AI music, speech, and ElevenLabs/Stability AI sound effects) finish

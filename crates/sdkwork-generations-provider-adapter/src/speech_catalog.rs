@@ -68,9 +68,9 @@ fn metadata_list(values: &HashMap<String, String>, key: &str) -> Vec<String> {
 fn voice_option(voice: OpenAiVoice) -> Option<SpeechVoiceOption> {
     let metadata = voice.metadata.unwrap_or_default();
     let vendor_code = metadata_value(&metadata, "vendorCode")?.to_owned();
-    // Seed TTS voices belong to the dedicated `/bytedance/.../tts` surface;
-    // the image/video alias that maps `bytedance` onto Volcengine must not
-    // re-home them onto the OpenAI-shaped Ark speech endpoint.
+    // Seed TTS voices belong to the dedicated `/bytedance/.../tts` surface,
+    // which is separate from the OpenAI-shaped Volcengine Ark speech endpoint.
+    // Keep every ByteDance spelling on the `bytedance` provider.
     let vendor = if matches!(
         vendor_code.trim().to_ascii_lowercase().as_str(),
         "bytedance" | "byte_dance" | "byte-dance"
