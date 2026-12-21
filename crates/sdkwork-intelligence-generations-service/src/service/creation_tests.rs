@@ -1695,3 +1695,133 @@ async fn cancel_marks_the_current_attempt_canceled() {
     assert_eq!(attempts[0].status, GenerationStatus::Canceled);
     assert_eq!(attempts[0].source_job_id.as_deref(), Some("job-pending"));
 }
+
+struct SingleSuccessProvider {
+    calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl GenerationProvider for SingleSuccessProvider {
+    fn modality(&self) -> GenerationModality {
+        GenerationModality::Image
+    }
+    fn operation_types(&self) -> Vec<&str> {
+        vec!["text_to_image"]
+    }
+    fn vendor(&self) -> &str {
+        "scripted"
+    }
+    async fn dispatch(
+        &self,
+        record: &GenerationRecord,
+        _: &CreateGenerationCommandRequest,
+        _: &GenerationsRequestContext,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        *self.calls.lock().unwrap() += 1;
+        let mut record = record.clone();
+        record.source_provider = Some("scripted".into());
+        record.source_job_id = Some("job-done".into());
+        record.status = GenerationStatus::Succeeded;
+        record.result_count = 1;
+        let results = vec![GenerationResult {
+            id: format!("{}:done-result", record.id),
+            generation_id: record.id.clone(),
+            result_type: "image".into(),
+            drive_space_id: None,
+            drive_node_id: None,
+            drive_uri: None,
+            resource_snapshot: None,
+            asset_id: None,
+            preview_text: None,
+            created_at: "2026-12-19T00:00:00Z".into(),
+        }];
+        Ok(GenerationDispatchOutcome {
+            record,
+            results,
+            timeline_events: vec![],
+            usage: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn persisting_the_same_generation_again_replaces_instead_of_accumulating_results() {
+    let repo = Arc::new(Memory::default());
+    let results = Arc::new(Results::default());
+    let state = GenerationsServiceState::new(
+        repo.clone(),
+        results.clone(),
+        Arc::new(Timeline),
+        Arc::new(GenerationsConfig::default()),
+        Arc::new(vec![Box::new(SingleSuccessProvider {
+            calls: Mutex::new(0),
+        })]),
+        Arc::new(UnconfiguredGenerationAssetPort),
+        Arc::new(NoUsage),
+    );
+    let context = owner(None);
+    let created = GenerationsService::create_generation(
+        &state,
+        &context,
+        GenerationModality::Image,
+        "text_to_image",
+        &request(),
+    )
+    .await
+    .unwrap();
+    let id = created.generation.id.clone();
+    assert_eq!(results.rows.lock().unwrap().len(), 1);
+
+    // A duplicate/concurrent poll outcome is persisted again with its own new
+    // result ids: the store must be replaced, never accumulated.
+    let mut record = created.generation.clone();
+    record.status = GenerationStatus::Succeeded;
+    record.result_count = 1;
+    let outcome = GenerationDispatchOutcome {
+        record: record.clone(),
+        results: vec![GenerationResult {
+            id: format!("{id}:second-result"),
+            generation_id: id.clone(),
+            result_type: "image".into(),
+            drive_space_id: None,
+            drive_node_id: None,
+            drive_uri: None,
+            resource_snapshot: None,
+            asset_id: None,
+            preview_text: None,
+            created_at: "2026-12-19T00:00:00Z".into(),
+        }],
+        timeline_events: vec![],
+        usage: None,
+    };
+    crate::service::generations_service::persist_outcome(
+        &state,
+        outcome,
+        GenerationUsageSource::Retrieve,
+    )
+    .await
+    .unwrap();
+    let rows = results.rows.lock().unwrap().clone();
+    assert_eq!(
+        rows.len(),
+        1,
+        "a repeated persist must not duplicate results"
+    );
+    assert_eq!(rows[0].id, format!("{id}:second-result"));
+    assert_eq!(
+        repo.records.lock().unwrap().get(&id).unwrap().result_count,
+        1
+    );
+
+    // A pending outcome (no results yet) must leave the stored result set alone.
+    let mut pending = record;
+    pending.status = GenerationStatus::Running;
+    crate::service::generations_service::persist_outcome(
+        &state,
+        GenerationDispatchOutcome::from_record(pending),
+        GenerationUsageSource::Retrieve,
+    )
+    .await
+    .unwrap();
+    assert_eq!(results.rows.lock().unwrap().len(), 1);
+}
