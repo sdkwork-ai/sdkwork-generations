@@ -377,10 +377,11 @@ mod surfaces {
             .audio_format
             .clone()
             .or_else(|| inputs.response_format.clone());
+        let model = stability_audio_model(&model_or_default(inputs, DEFAULT_STABILITY_AUDIO_MODEL));
         let request = StabilityAudioRequest {
             cfg_scale: inputs.cfg_scale,
             duration: inputs.duration_seconds.filter(|value| *value > 0.0),
-            model: Some(model_or_default(inputs, DEFAULT_STABILITY_AUDIO_MODEL)),
+            model: Some(model.clone()),
             output_format: output_format.clone(),
             prompt: inputs.prompt.clone(),
             seed: inputs.seed,
@@ -398,7 +399,7 @@ mod surfaces {
         }
         let mime = audio_mime_from_output_format(output_format.as_deref());
         let mut usage = GenerationUsage::new("stability_ai");
-        usage.model = Some(model_or_default(inputs, DEFAULT_STABILITY_AUDIO_MODEL));
+        usage.model = Some(model);
         usage.audio_seconds = inputs.duration_seconds.unwrap_or_default();
         Ok(succeeded_outcome(
             record,
@@ -605,6 +606,22 @@ fn model_or_default(inputs: &GenerationCommandInputs, default: &str) -> String {
         default.to_string()
     } else {
         inputs.model.clone()
+    }
+}
+
+/// Map a catalog Stability audio model onto the wire enum.
+///
+/// The catalog spells the sound-effect tier `stable-audio-2.5-sfx`, while the
+/// Stable Audio endpoint accepts only `stable-audio-2` or `stable-audio-2.5`
+/// (the SFX tier is selected by the prompt, not by a separate wire model).
+fn stability_audio_model(model: &str) -> String {
+    let trimmed = model.trim();
+    let trimmed = trimmed.strip_suffix("-sfx").unwrap_or(trimmed);
+    match trimmed {
+        "stable-audio-2" => "stable-audio-2".to_string(),
+        "stable-audio-2.5" => "stable-audio-2.5".to_string(),
+        _ if trimmed.contains("2.5") => "stable-audio-2.5".to_string(),
+        _ => DEFAULT_STABILITY_AUDIO_MODEL.to_string(),
     }
 }
 

@@ -9,24 +9,37 @@
 
 use async_trait::async_trait;
 use cloudrouter_open_sdk::models::{
-    ElevenLabsMusicGenerationRequest, ElevenLabsSoundGenerationRequest,
+    AlibabaImageGenerationRequest, AlibabaImageGenerationResponse, AlibabaSpeechRequest,
+    AlibabaVideoGenerationRequest, AlibabaVideoGenerationResponse, AlibabaVideoGenerationTask,
+    BlackForestLabsImageGenerationRequest, BlackForestLabsImageGenerationTask,
+    BlackForestLabsVideoGenerationRequest, BlackForestLabsVideoGenerationTask,
+    BytedanceSpeechRequest, ElevenLabsMusicGenerationRequest, ElevenLabsSoundGenerationRequest,
     ElevenLabsSoundGenerationResponse, ElevenLabsTextToSpeechRequest,
     ElevenLabsTextToSpeechResponse, KlingAvatarCreateRequest, KlingImageGenerationRequest,
     KlingImageGenerationTask, KlingMotionControlRequest, KlingSoundGenerationRequest,
-    KlingVideoGenerationRequest, KlingVideoGenerationTask, MiniMaxMusicGenerationRequest,
-    MiniMaxMusicGenerationResponse, MinimaxImageGenerationRequest, MinimaxImageGenerationResponse,
-    MinimaxTextToSpeechRequest, MinimaxTextToSpeechResponse, MurekaMusicGenerationRequest,
-    MurekaMusicGenerationTask, OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest,
-    OpenAiAudioTranslation, OpenAiAudioTranslationRequest, OpenAiImageEditRequest,
-    OpenAiImageGenerationRequest, OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo,
-    OpenAiVideoCreateRequest, OpenAiVideoExtendRequest, OpenAiVoiceList, ProviderGeneratedMedia,
-    ProviderTaskError, StabilityAudioRequest, SunoMusicGenerationRequest,
+    KlingVideoGenerationRequest, KlingVideoGenerationTask, LumaVideoGenerationRequest,
+    LumaVideoGenerationTask, MiniMaxMusicGenerationRequest, MiniMaxMusicGenerationResponse,
+    MinimaxFileRetrieveResponse, MinimaxImageGenerationRequest, MinimaxImageGenerationResponse,
+    MinimaxTextToSpeechRequest, MinimaxTextToSpeechResponse, MinimaxVideoGenerationRequest,
+    MinimaxVideoGenerationTask, MurekaMusicGenerationRequest, MurekaMusicGenerationTask,
+    OpenAiAudioTranscription, OpenAiAudioTranscriptionRequest, OpenAiAudioTranslation,
+    OpenAiAudioTranslationRequest, OpenAiImageEditRequest, OpenAiImageGenerationRequest,
+    OpenAiImageList, OpenAiSpeechCreateRequest, OpenAiVideo, OpenAiVideoCreateRequest,
+    OpenAiVideoExtendRequest, OpenAiVoiceList, PixverseVideoGenerationRequest,
+    PixverseVideoGenerationResponse, PixverseVideoGenerationTask, ProviderGeneratedMedia,
+    ProviderTaskError, RunwayImageToVideoRequest, RunwayTask, RunwayTaskAccepted,
+    RunwayTextToImageRequest, RunwayTextToVideoRequest, StabilityAudioRequest,
+    StabilityImageGenerationRequest, StabilityImageGenerationResponse, SunoMusicGenerationRequest,
     SunoMusicGenerationResponse, SunoMusicGenerationTaskResponse, ViduAudioGenerationTask,
     ViduImageGenerationTask, ViduImageToVideoRequest, ViduReferenceToImageRequest,
     ViduReferenceToVideoRequest, ViduStartEndToVideoRequest, ViduTaskCreationsResponse,
     ViduTemplateRequest, ViduTemplateTask, ViduTextToAudioRequest, ViduTextToVideoRequest,
     ViduVideoGenerationTask, VolcengineContentGenerationTask,
     VolcengineContentGenerationTaskCreateRequest, VolcengineContentGenerationTaskCreateResponse,
+    XaiDeferredImageResponse, XaiImageEditRequest, XaiImageGenerationRequest,
+    XaiImageGenerationResponse, XaiVideoExtensionRequest, XaiVideoGenerationRequest,
+    XaiVideoGenerationTask, XaiVideoStartResponse, ZhipuImageGenerationRequest,
+    ZhipuImageGenerationResponse, ZhipuVideoGenerationRequest, ZhipuVideoGenerationTask,
 };
 use cloudrouter_open_sdk::{SdkworkAiClient, SdkworkError};
 use sdkwork_utils_rust::caller_identity::CallerCredentials;
@@ -609,6 +622,327 @@ pub trait MediaSdkGateway: Send + Sync {
             body: "gateway method not wired in this test double".to_string(),
         })
     }
+
+    // -- Additional vendor media surfaces -----------------------------------
+
+    async fn alibaba_create_image_generation(
+        &self,
+        body: &AlibabaImageGenerationRequest,
+    ) -> Result<AlibabaImageGenerationResponse, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn alibaba_retrieve_task(
+        &self,
+        task_id: &str,
+    ) -> Result<AlibabaVideoGenerationTask, SdkworkError> {
+        let _ = task_id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn alibaba_create_video_generation(
+        &self,
+        body: &AlibabaVideoGenerationRequest,
+    ) -> Result<AlibabaVideoGenerationResponse, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn black_forest_labs_create_image_generation(
+        &self,
+        model: &str,
+        body: &BlackForestLabsImageGenerationRequest,
+    ) -> Result<BlackForestLabsImageGenerationTask, SdkworkError> {
+        let _ = (model, body);
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn black_forest_labs_retrieve_result(
+        &self,
+        id: &str,
+    ) -> Result<BlackForestLabsImageGenerationTask, SdkworkError> {
+        let _ = id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn black_forest_labs_create_video_generation(
+        &self,
+        body: &BlackForestLabsVideoGenerationRequest,
+    ) -> Result<BlackForestLabsVideoGenerationTask, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn runway_create_text_to_image(
+        &self,
+        body: &RunwayTextToImageRequest,
+    ) -> Result<RunwayTaskAccepted, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn runway_create_text_to_video(
+        &self,
+        body: &RunwayTextToVideoRequest,
+    ) -> Result<RunwayTaskAccepted, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn runway_create_image_to_video(
+        &self,
+        body: &RunwayImageToVideoRequest,
+    ) -> Result<RunwayTaskAccepted, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn runway_retrieve_task(&self, task_id: &str) -> Result<RunwayTask, SdkworkError> {
+        let _ = task_id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn stability_create_image(
+        &self,
+        mode: &str,
+        body: &StabilityImageGenerationRequest,
+    ) -> Result<StabilityImageGenerationResponse, SdkworkError> {
+        let _ = (mode, body);
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn xai_create_image_generation(
+        &self,
+        body: &XaiImageGenerationRequest,
+    ) -> Result<XaiImageGenerationResponse, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn xai_create_image_edit(
+        &self,
+        body: &XaiImageEditRequest,
+    ) -> Result<XaiImageGenerationResponse, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    /// Deferred xAI image poll (`GET /xai/v1/images/{request_id}`).
+    async fn xai_retrieve_image(
+        &self,
+        request_id: &str,
+    ) -> Result<XaiDeferredImageResponse, SdkworkError> {
+        let _ = request_id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn zhipu_create_image_generation(
+        &self,
+        body: &ZhipuImageGenerationRequest,
+    ) -> Result<ZhipuImageGenerationResponse, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn luma_create_video_generation(
+        &self,
+        body: &LumaVideoGenerationRequest,
+    ) -> Result<LumaVideoGenerationTask, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn luma_retrieve_video_generation(
+        &self,
+        generation_id: &str,
+    ) -> Result<LumaVideoGenerationTask, SdkworkError> {
+        let _ = generation_id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn minimax_create_video_generation(
+        &self,
+        body: &MinimaxVideoGenerationRequest,
+    ) -> Result<MinimaxVideoGenerationTask, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn minimax_retrieve_video_generation(
+        &self,
+        task_id: &str,
+    ) -> Result<MinimaxVideoGenerationTask, SdkworkError> {
+        let _ = task_id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn minimax_retrieve_file(
+        &self,
+        file_id: &str,
+    ) -> Result<MinimaxFileRetrieveResponse, SdkworkError> {
+        let _ = file_id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn pixverse_create_video_generation(
+        &self,
+        body: &PixverseVideoGenerationRequest,
+    ) -> Result<PixverseVideoGenerationResponse, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn pixverse_retrieve_video_generation(
+        &self,
+        video_id: &str,
+    ) -> Result<PixverseVideoGenerationTask, SdkworkError> {
+        let _ = video_id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn xai_create_video_generation(
+        &self,
+        body: &XaiVideoGenerationRequest,
+    ) -> Result<XaiVideoStartResponse, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn xai_create_video_extension(
+        &self,
+        body: &XaiVideoExtensionRequest,
+    ) -> Result<XaiVideoStartResponse, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn xai_retrieve_video_generation(
+        &self,
+        request_id: &str,
+    ) -> Result<XaiVideoGenerationTask, SdkworkError> {
+        let _ = request_id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn zhipu_create_video_generation(
+        &self,
+        body: &ZhipuVideoGenerationRequest,
+    ) -> Result<ZhipuVideoGenerationTask, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn zhipu_retrieve_video_generation(
+        &self,
+        task_id: &str,
+    ) -> Result<ZhipuVideoGenerationTask, SdkworkError> {
+        let _ = task_id;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn alibaba_create_speech(
+        &self,
+        body: &AlibabaSpeechRequest,
+    ) -> Result<AlibabaSpeechEnvelope, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
+
+    async fn bytedance_create_speech(
+        &self,
+        body: &BytedanceSpeechRequest,
+    ) -> Result<Vec<u8>, SdkworkError> {
+        let _ = body;
+        Err(SdkworkError::HttpStatus {
+            status: 599,
+            body: "gateway method not wired in this test double".to_string(),
+        })
+    }
 }
 
 /// Production gateway backed by the generated cloudrouter Rust SDK.
@@ -907,7 +1241,9 @@ fn resolve_media_base_url_with(
         BaseUrlSource::Registry => {
             tracing::debug!(%base_url, "media gateway resolved through the HTTP service registry");
         }
-        _ => tracing::debug!(%base_url, "media gateway resolved from an explicit override or authored topology URL"),
+        _ => {
+            tracing::debug!(%base_url, "media gateway resolved from an explicit override or authored topology URL")
+        }
     }
     Ok(base_url)
 }
@@ -1413,6 +1749,398 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<OpenAiAudioTranslation, SdkworkError> {
         self.client()?.audio().create_translation(body).await
     }
+
+    // -- Additional vendor media surfaces -----------------------------------
+
+    async fn alibaba_create_image_generation(
+        &self,
+        body: &AlibabaImageGenerationRequest,
+    ) -> Result<AlibabaImageGenerationResponse, SdkworkError> {
+        self.client()?
+            .images_alibaba()
+            .create_api_v1_services_aigc_text2image_image_synthesi(body, "enable")
+            .await
+    }
+
+    async fn alibaba_retrieve_task(
+        &self,
+        task_id: &str,
+    ) -> Result<AlibabaVideoGenerationTask, SdkworkError> {
+        self.client()?
+            .videos_alibaba()
+            .list_api_v1_tasks(task_id)
+            .await
+    }
+
+    async fn alibaba_create_video_generation(
+        &self,
+        body: &AlibabaVideoGenerationRequest,
+    ) -> Result<AlibabaVideoGenerationResponse, SdkworkError> {
+        self.client()?
+            .videos_alibaba()
+            .create_api_v1_services_aigc_video_generation_video_synthesi(body, "enable")
+            .await
+    }
+
+    async fn black_forest_labs_create_image_generation(
+        &self,
+        model: &str,
+        body: &BlackForestLabsImageGenerationRequest,
+    ) -> Result<BlackForestLabsImageGenerationTask, SdkworkError> {
+        self.client()?
+            .images_black_forest_labs()
+            .create_flux_model(model, body)
+            .await
+    }
+
+    async fn black_forest_labs_retrieve_result(
+        &self,
+        id: &str,
+    ) -> Result<BlackForestLabsImageGenerationTask, SdkworkError> {
+        self.client()?
+            .images_black_forest_labs()
+            .list_get_result(Some(id))
+            .await
+    }
+
+    async fn black_forest_labs_create_video_generation(
+        &self,
+        body: &BlackForestLabsVideoGenerationRequest,
+    ) -> Result<BlackForestLabsVideoGenerationTask, SdkworkError> {
+        self.client()?
+            .videos_black_forest_labs()
+            .create_flux_3_video(body)
+            .await
+    }
+
+    async fn runway_create_text_to_image(
+        &self,
+        body: &RunwayTextToImageRequest,
+    ) -> Result<RunwayTaskAccepted, SdkworkError> {
+        self.client()?
+            .images_runway()
+            .create_v1_text_to_image(body, RUNWAY_API_VERSION)
+            .await
+    }
+
+    async fn runway_create_text_to_video(
+        &self,
+        body: &RunwayTextToVideoRequest,
+    ) -> Result<RunwayTaskAccepted, SdkworkError> {
+        self.client()?
+            .videos_runway()
+            .create_v1_text_to_video(body, RUNWAY_API_VERSION)
+            .await
+    }
+
+    async fn runway_create_image_to_video(
+        &self,
+        body: &RunwayImageToVideoRequest,
+    ) -> Result<RunwayTaskAccepted, SdkworkError> {
+        self.client()?
+            .videos_runway()
+            .create_v1_image_to_video(body, RUNWAY_API_VERSION)
+            .await
+    }
+
+    async fn runway_retrieve_task(&self, task_id: &str) -> Result<RunwayTask, SdkworkError> {
+        self.client()?
+            .images_runway()
+            .list_v1_tasks(task_id, RUNWAY_API_VERSION)
+            .await
+    }
+
+    async fn stability_create_image(
+        &self,
+        mode: &str,
+        body: &StabilityImageGenerationRequest,
+    ) -> Result<StabilityImageGenerationResponse, SdkworkError> {
+        self.client()?
+            .images_stability_ai()
+            .create_generate(mode, body, "application/json")
+            .await
+    }
+
+    async fn xai_create_image_generation(
+        &self,
+        body: &XaiImageGenerationRequest,
+    ) -> Result<XaiImageGenerationResponse, SdkworkError> {
+        self.client()?
+            .images_xai()
+            .create_v1_images_generation(body)
+            .await
+    }
+
+    async fn xai_create_image_edit(
+        &self,
+        body: &XaiImageEditRequest,
+    ) -> Result<XaiImageGenerationResponse, SdkworkError> {
+        self.client()?
+            .images_xai()
+            .create_v1_images_edit(body)
+            .await
+    }
+
+    async fn xai_retrieve_image(
+        &self,
+        request_id: &str,
+    ) -> Result<XaiDeferredImageResponse, SdkworkError> {
+        self.client()?.images_xai().list_v1_images(request_id).await
+    }
+
+    async fn zhipu_create_image_generation(
+        &self,
+        body: &ZhipuImageGenerationRequest,
+    ) -> Result<ZhipuImageGenerationResponse, SdkworkError> {
+        self.client()?
+            .images_zhipu()
+            .create_api_paas_v4_images_generation(body)
+            .await
+    }
+
+    async fn luma_create_video_generation(
+        &self,
+        body: &LumaVideoGenerationRequest,
+    ) -> Result<LumaVideoGenerationTask, SdkworkError> {
+        self.client()?
+            .videos_luma_ai()
+            .create_generations(body)
+            .await
+    }
+
+    async fn luma_retrieve_video_generation(
+        &self,
+        generation_id: &str,
+    ) -> Result<LumaVideoGenerationTask, SdkworkError> {
+        self.client()?
+            .videos_luma_ai()
+            .retrieve_generations(generation_id)
+            .await
+    }
+
+    async fn minimax_create_video_generation(
+        &self,
+        body: &MinimaxVideoGenerationRequest,
+    ) -> Result<MinimaxVideoGenerationTask, SdkworkError> {
+        self.client()?
+            .videos_minimax()
+            .create_v1_video_generation(body)
+            .await
+    }
+
+    async fn minimax_retrieve_video_generation(
+        &self,
+        task_id: &str,
+    ) -> Result<MinimaxVideoGenerationTask, SdkworkError> {
+        self.client()?
+            .videos_minimax()
+            .list_v1_query_video_generation(Some(task_id))
+            .await
+    }
+
+    async fn minimax_retrieve_file(
+        &self,
+        file_id: &str,
+    ) -> Result<MinimaxFileRetrieveResponse, SdkworkError> {
+        self.client()?
+            .videos_minimax()
+            .list_v1_files_retrieve(Some(file_id))
+            .await
+    }
+
+    async fn pixverse_create_video_generation(
+        &self,
+        body: &PixverseVideoGenerationRequest,
+    ) -> Result<PixverseVideoGenerationResponse, SdkworkError> {
+        let trace_id = uuid::Uuid::new_v4().to_string();
+        self.client()?
+            .videos_pixverse()
+            .create_openapi_v2_video_text_generate(body, &trace_id)
+            .await
+    }
+
+    async fn pixverse_retrieve_video_generation(
+        &self,
+        video_id: &str,
+    ) -> Result<PixverseVideoGenerationTask, SdkworkError> {
+        let trace_id = uuid::Uuid::new_v4().to_string();
+        self.client()?
+            .videos_pixverse()
+            .list_openapi_v2_video_result(video_id, &trace_id)
+            .await
+    }
+
+    async fn xai_create_video_generation(
+        &self,
+        body: &XaiVideoGenerationRequest,
+    ) -> Result<XaiVideoStartResponse, SdkworkError> {
+        self.client()?
+            .videos_xai()
+            .create_v1_videos_generation(body)
+            .await
+    }
+
+    async fn xai_create_video_extension(
+        &self,
+        body: &XaiVideoExtensionRequest,
+    ) -> Result<XaiVideoStartResponse, SdkworkError> {
+        self.client()?
+            .videos_xai()
+            .create_v1_videos_extension(body)
+            .await
+    }
+
+    async fn xai_retrieve_video_generation(
+        &self,
+        request_id: &str,
+    ) -> Result<XaiVideoGenerationTask, SdkworkError> {
+        self.client()?.videos_xai().list_v1_videos(request_id).await
+    }
+
+    async fn zhipu_create_video_generation(
+        &self,
+        body: &ZhipuVideoGenerationRequest,
+    ) -> Result<ZhipuVideoGenerationTask, SdkworkError> {
+        self.client()?
+            .videos_zhipu()
+            .create_api_paas_v4_videos_generation(body)
+            .await
+    }
+
+    async fn zhipu_retrieve_video_generation(
+        &self,
+        task_id: &str,
+    ) -> Result<ZhipuVideoGenerationTask, SdkworkError> {
+        self.client()?
+            .videos_zhipu()
+            .list_api_paas_v4_async_result(task_id)
+            .await
+    }
+
+    async fn alibaba_create_speech(
+        &self,
+        body: &AlibabaSpeechRequest,
+    ) -> Result<AlibabaSpeechEnvelope, SdkworkError> {
+        // Raw transport on the authenticated SDK client: the generated model
+        // flattens the nested `output.audio.url` envelope (see the local
+        // `AlibabaSpeechEnvelope` definition).
+        self.client()?
+            .http_client()
+            .post(
+                "/alibaba/api/v1/services/audio/tts/SpeechSynthesizer",
+                Some(body),
+                None,
+                None,
+                Some("application/json"),
+            )
+            .await
+    }
+
+    async fn bytedance_create_speech(
+        &self,
+        body: &BytedanceSpeechRequest,
+    ) -> Result<Vec<u8>, SdkworkError> {
+        // Seed TTS answers NDJSON frames of base64 audio; the generated unary
+        // model would read only one JSON value. Fetch the raw body through the
+        // authenticated SDK transport and join the frames into one audio file.
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let headers = std::collections::HashMap::from([
+            ("X-Api-Resource-Id".to_string(), "seed-tts-2.0".to_string()),
+            ("X-Api-Request-Id".to_string(), request_id),
+        ]);
+        let bytes = self
+            .client()?
+            .http_client()
+            .request_bytes(
+                reqwest::Method::POST,
+                "/bytedance/api/v3/tts/unidirectional",
+                Some(body),
+                None,
+                Some(&headers),
+                Some("application/json"),
+                false,
+                false,
+            )
+            .await?;
+        bytedance_audio_from_frames(&bytes)
+    }
+}
+
+/// Runway API version header required on every Runway call.
+const RUNWAY_API_VERSION: &str = "2024-11-06";
+
+/// Join the NDJSON audio frames of a ByteDance Seed TTS response.
+///
+/// Every frame is `{ code, data, message, sequence }`; `data` carries a base64
+/// audio chunk and frame code `20000000` marks the final frame. Any other
+/// non-zero code is a provider failure.
+fn bytedance_audio_from_frames(bytes: &[u8]) -> Result<Vec<u8>, SdkworkError> {
+    use base64::Engine as _;
+    let text = String::from_utf8_lossy(bytes);
+    let mut frames: Vec<(i64, String)> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let payload = line.strip_prefix("data:").map(str::trim).unwrap_or(line);
+        if payload == "[DONE]" {
+            break;
+        }
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(payload) else {
+            continue;
+        };
+        if let Some(code) = frame.get("code").and_then(serde_json::Value::as_i64) {
+            if code != 0 && code != 20_000_000 {
+                return Err(SdkworkError::HttpStatus {
+                    status: 502,
+                    body: format!(
+                        "bytedance speech frame error {code}: {}",
+                        frame
+                            .get("message")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                    ),
+                });
+            }
+        }
+        if let Some(data) = frame
+            .get("data")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|data| !data.is_empty())
+        {
+            let sequence = frame
+                .get("sequence")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            frames.push((sequence, data.to_string()));
+        }
+    }
+    if frames.is_empty() {
+        return Err(SdkworkError::HttpStatus {
+            status: 502,
+            body: "bytedance speech returned no audio frames".to_string(),
+        });
+    }
+    frames.sort_by_key(|(sequence, _)| *sequence);
+    let mut audio = Vec::new();
+    for (_, data) in frames {
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(data.as_bytes())
+            .map_err(|error| SdkworkError::HttpStatus {
+                status: 502,
+                body: format!("bytedance speech frame was not valid base64: {error}"),
+            })?;
+        audio.extend_from_slice(&decoded);
+    }
+    if audio.is_empty() {
+        return Err(SdkworkError::HttpStatus {
+            status: 502,
+            body: "bytedance speech returned empty audio".to_string(),
+        });
+    }
+    Ok(audio)
 }
 
 /// One Veo generation instance in the Gemini `generateVideos` envelope.
@@ -1767,6 +2495,26 @@ pub struct KlingAudioResultItem {
     pub audio_url: Option<String>,
 }
 
+/// Alibaba DashScope speech synthesis response.
+///
+/// The generated SDK model types `output` and `usage` as flat string maps,
+/// while the vendor returns nested objects (`output.audio.url`,
+/// `output.finish_reason`, numeric usage counters). Those envelopes are owned
+/// here and read through the SDK's authenticated HTTP transport.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AlibabaSpeechEnvelope {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<serde_json::Value>,
+}
+
 /// Unwraps the contract's Kling image task envelope into the provider's
 /// canonical task shape.
 ///
@@ -1965,6 +2713,38 @@ pub mod test_support {
         pub last_volcengine_video_retrieve_task_id: Mutex<Option<String>>,
         pub last_volcengine_video_request: Mutex<Option<serde_json::Value>>,
         pub audio_voice_list: Mutex<Option<OpenAiVoiceList>>,
+        pub alibaba_image_response: Mutex<Option<AlibabaImageGenerationResponse>>,
+        pub last_alibaba_image_request: Mutex<Option<AlibabaImageGenerationRequest>>,
+        pub alibaba_task: Mutex<Option<AlibabaVideoGenerationTask>>,
+        pub alibaba_video_response: Mutex<Option<AlibabaVideoGenerationResponse>>,
+        pub last_alibaba_video_request: Mutex<Option<AlibabaVideoGenerationRequest>>,
+        pub last_alibaba_retrieve_task_id: Mutex<Option<String>>,
+        pub black_forest_labs_image_task: Mutex<Option<BlackForestLabsImageGenerationTask>>,
+        pub black_forest_labs_video_task: Mutex<Option<BlackForestLabsVideoGenerationTask>>,
+        pub last_black_forest_labs_result_id: Mutex<Option<String>>,
+        pub runway_task_accepted: Mutex<Option<RunwayTaskAccepted>>,
+        pub runway_task: Mutex<Option<RunwayTask>>,
+        pub last_runway_text_to_image_request: Mutex<Option<RunwayTextToImageRequest>>,
+        pub stability_image_response: Mutex<Option<StabilityImageGenerationResponse>>,
+        pub last_stability_image_request: Mutex<Option<(String, StabilityImageGenerationRequest)>>,
+        pub xai_image_response: Mutex<Option<XaiImageGenerationResponse>>,
+        pub xai_image_task: Mutex<Option<XaiDeferredImageResponse>>,
+        pub zhipu_image_response: Mutex<Option<ZhipuImageGenerationResponse>>,
+        pub luma_task: Mutex<Option<LumaVideoGenerationTask>>,
+        pub minimax_video_task: Mutex<Option<MinimaxVideoGenerationTask>>,
+        pub last_minimax_video_request: Mutex<Option<MinimaxVideoGenerationRequest>>,
+        pub minimax_file: Mutex<Option<MinimaxFileRetrieveResponse>>,
+        pub pixverse_response: Mutex<Option<PixverseVideoGenerationResponse>>,
+        pub pixverse_task: Mutex<Option<PixverseVideoGenerationTask>>,
+        pub xai_video_start: Mutex<Option<XaiVideoStartResponse>>,
+        pub xai_video_task: Mutex<Option<XaiVideoGenerationTask>>,
+        pub last_xai_video_request: Mutex<Option<serde_json::Value>>,
+        pub zhipu_video_task: Mutex<Option<ZhipuVideoGenerationTask>>,
+        pub last_zhipu_video_request: Mutex<Option<ZhipuVideoGenerationRequest>>,
+        pub alibaba_speech_response: Mutex<Option<AlibabaSpeechEnvelope>>,
+        pub last_alibaba_speech_request: Mutex<Option<AlibabaSpeechRequest>>,
+        pub bytedance_speech_bytes: Mutex<Option<Vec<u8>>>,
+        pub last_bytedance_speech_request: Mutex<Option<BytedanceSpeechRequest>>,
     }
 
     impl Default for ScriptedGateway {
@@ -2045,6 +2825,38 @@ pub mod test_support {
                 last_vidu_audio_request: Mutex::new(None),
                 stability_audio_bytes: Mutex::new(None),
                 last_stability_audio_request: Mutex::new(None),
+                alibaba_image_response: Mutex::new(None),
+                last_alibaba_image_request: Mutex::new(None),
+                alibaba_task: Mutex::new(None),
+                alibaba_video_response: Mutex::new(None),
+                last_alibaba_video_request: Mutex::new(None),
+                last_alibaba_retrieve_task_id: Mutex::new(None),
+                black_forest_labs_image_task: Mutex::new(None),
+                black_forest_labs_video_task: Mutex::new(None),
+                last_black_forest_labs_result_id: Mutex::new(None),
+                runway_task_accepted: Mutex::new(None),
+                runway_task: Mutex::new(None),
+                last_runway_text_to_image_request: Mutex::new(None),
+                stability_image_response: Mutex::new(None),
+                last_stability_image_request: Mutex::new(None),
+                xai_image_response: Mutex::new(None),
+                xai_image_task: Mutex::new(None),
+                zhipu_image_response: Mutex::new(None),
+                luma_task: Mutex::new(None),
+                minimax_video_task: Mutex::new(None),
+                last_minimax_video_request: Mutex::new(None),
+                minimax_file: Mutex::new(None),
+                pixverse_response: Mutex::new(None),
+                pixverse_task: Mutex::new(None),
+                xai_video_start: Mutex::new(None),
+                xai_video_task: Mutex::new(None),
+                last_xai_video_request: Mutex::new(None),
+                zhipu_video_task: Mutex::new(None),
+                last_zhipu_video_request: Mutex::new(None),
+                alibaba_speech_response: Mutex::new(None),
+                last_alibaba_speech_request: Mutex::new(None),
+                bytedance_speech_bytes: Mutex::new(None),
+                last_bytedance_speech_request: Mutex::new(None),
             }
         }
     }
@@ -2739,10 +3551,8 @@ pub mod test_support {
             &self,
             task_id: &str,
         ) -> Result<VolcengineContentGenerationTask, SdkworkError> {
-            *self
-                .last_volcengine_video_retrieve_task_id
-                .lock()
-                .unwrap() = Some(task_id.to_string());
+            *self.last_volcengine_video_retrieve_task_id.lock().unwrap() =
+                Some(task_id.to_string());
             self.volcengine_video_retrieve_task
                 .lock()
                 .unwrap()
@@ -2752,6 +3562,294 @@ pub mod test_support {
                     body: "no scripted volcengine video retrieve response".to_string(),
                 })
         }
+
+        async fn alibaba_create_image_generation(
+            &self,
+            body: &AlibabaImageGenerationRequest,
+        ) -> Result<AlibabaImageGenerationResponse, SdkworkError> {
+            *self.last_alibaba_image_request.lock().unwrap() = Some(body.clone());
+            scripted(
+                self.alibaba_image_response.lock().unwrap().clone(),
+                "alibaba image",
+            )
+        }
+
+        async fn alibaba_retrieve_task(
+            &self,
+            task_id: &str,
+        ) -> Result<AlibabaVideoGenerationTask, SdkworkError> {
+            *self.last_alibaba_retrieve_task_id.lock().unwrap() = Some(task_id.to_string());
+            scripted(self.alibaba_task.lock().unwrap().clone(), "alibaba task")
+        }
+
+        async fn alibaba_create_video_generation(
+            &self,
+            body: &AlibabaVideoGenerationRequest,
+        ) -> Result<AlibabaVideoGenerationResponse, SdkworkError> {
+            *self.last_alibaba_video_request.lock().unwrap() = Some(body.clone());
+            scripted(
+                self.alibaba_video_response.lock().unwrap().clone(),
+                "alibaba video",
+            )
+        }
+
+        async fn black_forest_labs_create_image_generation(
+            &self,
+            _model: &str,
+            _body: &BlackForestLabsImageGenerationRequest,
+        ) -> Result<BlackForestLabsImageGenerationTask, SdkworkError> {
+            scripted(
+                self.black_forest_labs_image_task.lock().unwrap().clone(),
+                "black_forest_labs image",
+            )
+        }
+
+        async fn black_forest_labs_retrieve_result(
+            &self,
+            id: &str,
+        ) -> Result<BlackForestLabsImageGenerationTask, SdkworkError> {
+            *self.last_black_forest_labs_result_id.lock().unwrap() = Some(id.to_string());
+            scripted(
+                self.black_forest_labs_image_task.lock().unwrap().clone(),
+                "black_forest_labs result",
+            )
+        }
+
+        async fn black_forest_labs_create_video_generation(
+            &self,
+            _body: &BlackForestLabsVideoGenerationRequest,
+        ) -> Result<BlackForestLabsVideoGenerationTask, SdkworkError> {
+            scripted(
+                self.black_forest_labs_video_task.lock().unwrap().clone(),
+                "black_forest_labs video",
+            )
+        }
+
+        async fn runway_create_text_to_image(
+            &self,
+            body: &RunwayTextToImageRequest,
+        ) -> Result<RunwayTaskAccepted, SdkworkError> {
+            *self.last_runway_text_to_image_request.lock().unwrap() = Some(body.clone());
+            scripted(
+                self.runway_task_accepted.lock().unwrap().clone(),
+                "runway image",
+            )
+        }
+
+        async fn runway_create_text_to_video(
+            &self,
+            _body: &RunwayTextToVideoRequest,
+        ) -> Result<RunwayTaskAccepted, SdkworkError> {
+            scripted(
+                self.runway_task_accepted.lock().unwrap().clone(),
+                "runway text video",
+            )
+        }
+
+        async fn runway_create_image_to_video(
+            &self,
+            _body: &RunwayImageToVideoRequest,
+        ) -> Result<RunwayTaskAccepted, SdkworkError> {
+            scripted(
+                self.runway_task_accepted.lock().unwrap().clone(),
+                "runway image video",
+            )
+        }
+
+        async fn runway_retrieve_task(&self, _task_id: &str) -> Result<RunwayTask, SdkworkError> {
+            scripted(self.runway_task.lock().unwrap().clone(), "runway task")
+        }
+
+        async fn stability_create_image(
+            &self,
+            mode: &str,
+            body: &StabilityImageGenerationRequest,
+        ) -> Result<StabilityImageGenerationResponse, SdkworkError> {
+            *self.last_stability_image_request.lock().unwrap() =
+                Some((mode.to_string(), body.clone()));
+            scripted(
+                self.stability_image_response.lock().unwrap().clone(),
+                "stability image",
+            )
+        }
+
+        async fn xai_create_image_generation(
+            &self,
+            _body: &XaiImageGenerationRequest,
+        ) -> Result<XaiImageGenerationResponse, SdkworkError> {
+            scripted(self.xai_image_response.lock().unwrap().clone(), "xai image")
+        }
+
+        async fn xai_create_image_edit(
+            &self,
+            _body: &XaiImageEditRequest,
+        ) -> Result<XaiImageGenerationResponse, SdkworkError> {
+            scripted(
+                self.xai_image_response.lock().unwrap().clone(),
+                "xai image edit",
+            )
+        }
+
+        async fn xai_retrieve_image(
+            &self,
+            _request_id: &str,
+        ) -> Result<XaiDeferredImageResponse, SdkworkError> {
+            scripted(
+                self.xai_image_task.lock().unwrap().clone(),
+                "xai deferred image",
+            )
+        }
+
+        async fn zhipu_create_image_generation(
+            &self,
+            _body: &ZhipuImageGenerationRequest,
+        ) -> Result<ZhipuImageGenerationResponse, SdkworkError> {
+            scripted(
+                self.zhipu_image_response.lock().unwrap().clone(),
+                "zhipu image",
+            )
+        }
+
+        async fn luma_create_video_generation(
+            &self,
+            _body: &LumaVideoGenerationRequest,
+        ) -> Result<LumaVideoGenerationTask, SdkworkError> {
+            scripted(self.luma_task.lock().unwrap().clone(), "luma video")
+        }
+
+        async fn luma_retrieve_video_generation(
+            &self,
+            _generation_id: &str,
+        ) -> Result<LumaVideoGenerationTask, SdkworkError> {
+            scripted(
+                self.luma_task.lock().unwrap().clone(),
+                "luma video retrieve",
+            )
+        }
+
+        async fn minimax_create_video_generation(
+            &self,
+            body: &MinimaxVideoGenerationRequest,
+        ) -> Result<MinimaxVideoGenerationTask, SdkworkError> {
+            *self.last_minimax_video_request.lock().unwrap() = Some(body.clone());
+            scripted(
+                self.minimax_video_task.lock().unwrap().clone(),
+                "minimax video",
+            )
+        }
+
+        async fn minimax_retrieve_video_generation(
+            &self,
+            _task_id: &str,
+        ) -> Result<MinimaxVideoGenerationTask, SdkworkError> {
+            scripted(
+                self.minimax_video_task.lock().unwrap().clone(),
+                "minimax video retrieve",
+            )
+        }
+
+        async fn minimax_retrieve_file(
+            &self,
+            _file_id: &str,
+        ) -> Result<MinimaxFileRetrieveResponse, SdkworkError> {
+            scripted(self.minimax_file.lock().unwrap().clone(), "minimax file")
+        }
+
+        async fn pixverse_create_video_generation(
+            &self,
+            _body: &PixverseVideoGenerationRequest,
+        ) -> Result<PixverseVideoGenerationResponse, SdkworkError> {
+            scripted(
+                self.pixverse_response.lock().unwrap().clone(),
+                "pixverse create",
+            )
+        }
+
+        async fn pixverse_retrieve_video_generation(
+            &self,
+            _video_id: &str,
+        ) -> Result<PixverseVideoGenerationTask, SdkworkError> {
+            scripted(self.pixverse_task.lock().unwrap().clone(), "pixverse task")
+        }
+
+        async fn xai_create_video_generation(
+            &self,
+            body: &XaiVideoGenerationRequest,
+        ) -> Result<XaiVideoStartResponse, SdkworkError> {
+            *self.last_xai_video_request.lock().unwrap() = serde_json::to_value(body).ok();
+            scripted(
+                self.xai_video_start.lock().unwrap().clone(),
+                "xai video start",
+            )
+        }
+
+        async fn xai_create_video_extension(
+            &self,
+            body: &XaiVideoExtensionRequest,
+        ) -> Result<XaiVideoStartResponse, SdkworkError> {
+            *self.last_xai_video_request.lock().unwrap() = serde_json::to_value(body).ok();
+            scripted(
+                self.xai_video_start.lock().unwrap().clone(),
+                "xai video extension",
+            )
+        }
+
+        async fn xai_retrieve_video_generation(
+            &self,
+            _request_id: &str,
+        ) -> Result<XaiVideoGenerationTask, SdkworkError> {
+            scripted(
+                self.xai_video_task.lock().unwrap().clone(),
+                "xai video task",
+            )
+        }
+
+        async fn zhipu_create_video_generation(
+            &self,
+            body: &ZhipuVideoGenerationRequest,
+        ) -> Result<ZhipuVideoGenerationTask, SdkworkError> {
+            *self.last_zhipu_video_request.lock().unwrap() = Some(body.clone());
+            scripted(self.zhipu_video_task.lock().unwrap().clone(), "zhipu video")
+        }
+
+        async fn zhipu_retrieve_video_generation(
+            &self,
+            _task_id: &str,
+        ) -> Result<ZhipuVideoGenerationTask, SdkworkError> {
+            scripted(
+                self.zhipu_video_task.lock().unwrap().clone(),
+                "zhipu video retrieve",
+            )
+        }
+
+        async fn alibaba_create_speech(
+            &self,
+            body: &AlibabaSpeechRequest,
+        ) -> Result<AlibabaSpeechEnvelope, SdkworkError> {
+            *self.last_alibaba_speech_request.lock().unwrap() = Some(body.clone());
+            scripted(
+                self.alibaba_speech_response.lock().unwrap().clone(),
+                "alibaba speech",
+            )
+        }
+
+        async fn bytedance_create_speech(
+            &self,
+            body: &BytedanceSpeechRequest,
+        ) -> Result<Vec<u8>, SdkworkError> {
+            *self.last_bytedance_speech_request.lock().unwrap() = Some(body.clone());
+            scripted(
+                self.bytedance_speech_bytes.lock().unwrap().clone(),
+                "bytedance speech",
+            )
+        }
+    }
+
+    fn scripted<T>(value: Option<T>, name: &str) -> Result<T, SdkworkError> {
+        value.ok_or_else(|| SdkworkError::HttpStatus {
+            status: 599,
+            body: format!("no scripted {name} response"),
+        })
     }
 }
 
@@ -2857,5 +3955,40 @@ mod caller_identity_tests {
         )
         .expect("a split deployment resolves");
         assert_eq!(resolved, "https://media.example");
+    }
+}
+
+#[cfg(test)]
+mod bytedance_frame_tests {
+    use super::bytedance_audio_from_frames;
+
+    #[test]
+    fn joins_ndjson_audio_frames_ordered_by_sequence() {
+        // "AA==" -> [0], "AQ==" -> [1]; frames arrive out of order and the
+        // final control frame carries no audio.
+        let body = concat!(
+            "{\"code\":0,\"data\":\"AQ==\",\"sequence\":2}\n",
+            "{\"code\":0,\"data\":\"AA==\",\"sequence\":1}\n",
+            "{\"code\":20000000,\"data\":\"\",\"sequence\":3}\n",
+        );
+        let audio = bytedance_audio_from_frames(body.as_bytes()).expect("frames aggregate");
+        assert_eq!(audio, vec![0u8, 1u8]);
+    }
+
+    #[test]
+    fn non_final_error_frame_is_reported() {
+        let body = "{\"code\":45000000,\"message\":\"quota exceeded\"}\n";
+        let error = bytedance_audio_from_frames(body.as_bytes()).expect_err("error frame fails");
+        assert!(error.to_string().contains("quota exceeded"), "got: {error}");
+    }
+
+    #[test]
+    fn a_response_without_audio_frames_fails() {
+        let error = bytedance_audio_from_frames(b"{\"code\":20000000}\n")
+            .expect_err("empty audio must fail");
+        assert!(
+            error.to_string().contains("no audio frames"),
+            "got: {error}"
+        );
     }
 }

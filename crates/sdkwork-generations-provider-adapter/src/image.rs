@@ -8,8 +8,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use cloudrouter_open_sdk::models::{
+    AlibabaImageGenerationRequest, BlackForestLabsImageGenerationRequest,
     MinimaxImageGenerationRequest, OpenAiImageEditRequest, OpenAiImageGenerationRequest,
-    OpenAiImageReferenceInput, ProviderGeneratedMedia, ViduReferenceToImageRequest,
+    OpenAiImageReferenceInput, ProviderGeneratedMedia, RunwayTextToImageRequest,
+    StabilityImageGenerationRequest, ViduReferenceToImageRequest, XaiImageEditRequest,
+    XaiImageGenerationRequest, XaiImageUrl, ZhipuImageGenerationRequest,
 };
 use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
 use sdkwork_intelligence_generations_service::domain::models::{
@@ -111,6 +114,16 @@ impl GenerationProvider for ImageGenerationProviderAdapter {
             "volcengine" | "jimeng" => {
                 self::surfaces::dispatch_volcengine(provider, &record, &selection, &inputs).await
             }
+            "alibaba" => self::surfaces::dispatch_alibaba(provider, &record, &inputs).await,
+            "black_forest_labs" => {
+                self::surfaces::dispatch_black_forest_labs(provider, &record, &inputs).await
+            }
+            "runway" => self::surfaces::dispatch_runway(provider, &record, &inputs).await,
+            "stability_ai" => {
+                self::surfaces::dispatch_stability_ai(provider, &record, &inputs).await
+            }
+            "xai" => self::surfaces::dispatch_xai(provider, &record, &inputs).await,
+            "zhipu" => self::surfaces::dispatch_zhipu(provider, &record, &inputs).await,
             other => Err(GenerationsError::Provider(format!(
                 "image vendor {other:?} is not supported by the generations provider adapter"
             ))),
@@ -195,9 +208,8 @@ impl GenerationProvider for ImageGenerationProviderAdapter {
                                 "vidu image task finished without media",
                             )));
                         }
-                        let usage = crate::usage::usage_from_vidu_creations(
-                            &vendor, &inputs, &task,
-                        );
+                        let usage =
+                            crate::usage::usage_from_vidu_creations(&vendor, &inputs, &task);
                         Ok(Some(finish_outcome(record, results, Some(usage))))
                     }
                     GenerationStatus::Failed => Ok(Some(failed_outcome(
@@ -211,6 +223,81 @@ impl GenerationProvider for ImageGenerationProviderAdapter {
                     ))),
                     _ => Ok(Some(pending_outcome(record, task_id, Vec::new()))),
                 }
+            }
+            "alibaba" => {
+                let task = provider
+                    .gateway
+                    .alibaba_retrieve_task(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                let output = task.output.as_ref();
+                let media = output
+                    .map(|output| {
+                        let mut media = output.results.clone().unwrap_or_default();
+                        if media.is_empty() {
+                            if let Some(url) = output.video_url.clone() {
+                                media.push(ProviderGeneratedMedia {
+                                    url: Some(url),
+                                    ..Default::default()
+                                });
+                            }
+                        }
+                        media
+                    })
+                    .unwrap_or_default();
+                let error = output
+                    .and_then(|output| output.message.clone())
+                    .or_else(|| task.output.as_ref().and_then(|o| o.code.clone()));
+                Ok(Some(self::surfaces::outcome_from_provider_task(
+                    record,
+                    &inputs,
+                    &vendor,
+                    output.and_then(|output| output.task_id.as_deref()),
+                    output.and_then(|output| output.task_status.as_deref()),
+                    media,
+                    error,
+                    None,
+                )))
+            }
+            "black_forest_labs" => {
+                let task = provider
+                    .gateway
+                    .black_forest_labs_retrieve_result(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                let media = self::surfaces::black_forest_labs_media(&task.result);
+                let error = self::surfaces::black_forest_labs_error(&task.details, &task.status);
+                Ok(Some(self::surfaces::outcome_from_provider_task(
+                    record,
+                    &inputs,
+                    &vendor,
+                    task.id.as_deref(),
+                    task.status.as_deref(),
+                    media,
+                    error,
+                    None,
+                )))
+            }
+            "runway" => {
+                let task = provider
+                    .gateway
+                    .runway_retrieve_task(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                let media = self::surfaces::media_from_urls(
+                    task.output.clone().unwrap_or_default().into_iter(),
+                );
+                let error = task.failure.clone().or_else(|| task.failure_code.clone());
+                Ok(Some(self::surfaces::outcome_from_provider_task(
+                    record,
+                    &inputs,
+                    &vendor,
+                    task.id.as_deref(),
+                    task.status.as_deref(),
+                    media,
+                    error,
+                    None,
+                )))
             }
             _ => Ok(None),
         }
@@ -753,6 +840,505 @@ mod surfaces {
                 pending
             }),
         }
+    }
+
+    // -- Alibaba DashScope Wanx image ---------------------------------------
+
+    pub(super) async fn dispatch_alibaba(
+        adapter: &ImageGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("alibaba", inputs)?;
+        reject_unsupported_image_watermark("alibaba", inputs)?;
+        let model = required_model(inputs, "alibaba")?;
+        let mut input = std::collections::HashMap::new();
+        input.insert("prompt".to_string(), inputs.prompt.clone());
+        if let Some(negative) = inputs
+            .negative_prompt
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+        {
+            input.insert("negative_prompt".to_string(), negative);
+        }
+        let mut parameters = std::collections::HashMap::new();
+        if let Some(size) = inputs.size.clone().filter(|value| !value.trim().is_empty()) {
+            // DashScope writes dimensions as `1024*1024`.
+            parameters.insert(
+                "size".to_string(),
+                size.replace(['x', 'X'], "*").trim().replace(" * ", "*"),
+            );
+        }
+        if let Some(count) = inputs.image_count.filter(|value| *value > 0) {
+            parameters.insert("n".to_string(), count.to_string());
+        }
+        if let Some(seed) = inputs.seed {
+            parameters.insert("seed".to_string(), seed.to_string());
+        }
+        let request = AlibabaImageGenerationRequest {
+            model: model.clone(),
+            input,
+            parameters: (!parameters.is_empty()).then_some(parameters),
+        };
+        let response = adapter
+            .gateway
+            .alibaba_create_image_generation(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        if let Some(code) = response
+            .code
+            .as_deref()
+            .map(str::trim)
+            .filter(|code| !code.is_empty())
+        {
+            return Err(GenerationsError::Provider(vendor_failure_message(
+                "alibaba image submission failed",
+                Some(code),
+            )));
+        }
+        let output = response.output.as_ref();
+        let media = output
+            .map(|output| {
+                let mut media = output.results.clone().unwrap_or_default();
+                if media.is_empty() {
+                    if let Some(url) = output.video_url.clone() {
+                        media.push(ProviderGeneratedMedia {
+                            url: Some(url),
+                            ..Default::default()
+                        });
+                    }
+                }
+                media
+            })
+            .unwrap_or_default();
+        let error = output
+            .and_then(|output| output.message.clone())
+            .or_else(|| response.message.clone());
+        finish_task_dispatch(
+            record,
+            inputs,
+            "alibaba",
+            output.and_then(|output| output.task_id.as_deref()),
+            output.and_then(|output| output.task_status.as_deref()),
+            media,
+            error,
+        )
+    }
+
+    // -- Black Forest Labs FLUX image ---------------------------------------
+
+    pub(super) async fn dispatch_black_forest_labs(
+        adapter: &ImageGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("black_forest_labs", inputs)?;
+        reject_unsupported_image_watermark("black_forest_labs", inputs)?;
+        let model = required_model(inputs, "black_forest_labs")?;
+        // CloudRouter publishes `/v1/flux-{model}` and expects the suffix after
+        // `flux-`; the catalog model id carries the full `flux-...` spelling.
+        let model_suffix = model.strip_prefix("flux-").unwrap_or(&model);
+        let (width, height) = inputs
+            .size
+            .as_deref()
+            .and_then(parse_image_dimensions)
+            .map(|(width, height)| (Some(width), Some(height)))
+            .unwrap_or((None, None));
+        let references = inputs
+            .reference_images
+            .iter()
+            .filter(|url| !url.trim().is_empty())
+            .cloned()
+            .collect::<Vec<_>>();
+        let request = BlackForestLabsImageGenerationRequest {
+            prompt: inputs.prompt.clone(),
+            aspect_ratio: inputs.aspect_ratio.clone(),
+            width,
+            height,
+            output_format: inputs
+                .output_format
+                .clone()
+                .or_else(|| inputs.response_format.clone()),
+            seed: inputs.seed,
+            // Text-to-image has no reference; an image edit sends the first
+            // reference as the input image and any extra references through
+            // the vendor's `images` list.
+            input_image: (record.operation_type == "image_edit")
+                .then(|| references.first().cloned())
+                .flatten(),
+            images: (references.len() > 1).then(|| references[1..].join(",")),
+            ..Default::default()
+        };
+        let task = adapter
+            .gateway
+            .black_forest_labs_create_image_generation(model_suffix, &request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        let media = black_forest_labs_media(&task.result);
+        let error = black_forest_labs_error(&task.details, &task.status);
+        finish_task_dispatch(
+            record,
+            inputs,
+            "black_forest_labs",
+            task.id.as_deref(),
+            task.status.as_deref(),
+            media,
+            error,
+        )
+    }
+
+    // -- Runway image --------------------------------------------------------
+
+    pub(super) async fn dispatch_runway(
+        adapter: &ImageGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("runway", inputs)?;
+        reject_unsupported_image_watermark("runway", inputs)?;
+        let model = required_model(inputs, "runway")?;
+        let reference_images = inputs
+            .reference_images
+            .iter()
+            .filter(|url| !url.trim().is_empty())
+            .map(|url| std::collections::HashMap::from([("uri".to_string(), url.clone())]))
+            .collect::<Vec<_>>();
+        let request = RunwayTextToImageRequest {
+            prompt_text: inputs.prompt.clone(),
+            model: Some(model.clone()),
+            ratio: inputs.aspect_ratio.clone(),
+            output_count: inputs.image_count,
+            output_format: inputs
+                .output_format
+                .clone()
+                .or_else(|| inputs.response_format.clone()),
+            seed: inputs.seed,
+            edit: (record.operation_type == "image_edit").then_some(true),
+            reference_images: (!reference_images.is_empty()).then_some(reference_images),
+            ..Default::default()
+        };
+        let accepted = adapter
+            .gateway
+            .runway_create_text_to_image(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        finish_task_dispatch(
+            record,
+            inputs,
+            "runway",
+            Some(accepted.id.as_str()),
+            None,
+            Vec::new(),
+            None,
+        )
+    }
+
+    // -- Stability AI Stable Image ------------------------------------------
+
+    pub(super) async fn dispatch_stability_ai(
+        adapter: &ImageGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("stability_ai", inputs)?;
+        reject_unsupported_image_watermark("stability_ai", inputs)?;
+        let mode = inputs
+            .mode
+            .clone()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "core".to_string());
+        let output_format = inputs
+            .output_format
+            .clone()
+            .or_else(|| inputs.response_format.clone());
+        let request = StabilityImageGenerationRequest {
+            prompt: inputs.prompt.clone(),
+            model: (!inputs.model.trim().is_empty()).then(|| inputs.model.clone()),
+            aspect_ratio: inputs.aspect_ratio.clone(),
+            negative_prompt: inputs.negative_prompt.clone(),
+            seed: inputs.seed,
+            output_format: output_format.clone(),
+            cfg_scale: inputs.cfg_scale,
+            image: (record.operation_type == "image_edit")
+                .then(|| inputs.reference_images.first().cloned())
+                .flatten(),
+            ..Default::default()
+        };
+        let response = adapter
+            .gateway
+            .stability_create_image(&mode, &request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        let finish_reason = response
+            .finish_reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let Some(image) = response
+            .image
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return Err(GenerationsError::Provider(vendor_failure_message(
+                "stability image generation returned no image",
+                finish_reason,
+            )));
+        };
+        if let Some(reason) = finish_reason.filter(|reason| {
+            !reason.eq_ignore_ascii_case("success") && !reason.eq_ignore_ascii_case("succeeded")
+        }) {
+            return Err(GenerationsError::Provider(format!(
+                "stability image generation did not finish successfully: {reason}"
+            )));
+        }
+        let mime = image_mime_from_format(output_format.as_deref());
+        let mut usage = GenerationUsage::new("stability_ai");
+        usage.model = Some(model_for_usage(inputs, "stable-image"));
+        usage.image_count = 1;
+        let result = image_result(record, &format!("data:{mime};base64,{image}"), Some(mime));
+        Ok(finish_outcome(record, vec![result], Some(usage)))
+    }
+
+    // -- xAI Grok Imagine image ---------------------------------------------
+
+    pub(super) async fn dispatch_xai(
+        adapter: &ImageGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("xai", inputs)?;
+        reject_unsupported_image_watermark("xai", inputs)?;
+        let response_format = inputs
+            .response_format
+            .clone()
+            .or_else(|| Some("url".to_string()));
+        let response = if record.operation_type == "image_edit" {
+            let references = inputs
+                .reference_images
+                .iter()
+                .filter(|url| !url.trim().is_empty())
+                .map(|url| XaiImageUrl {
+                    url: Some(url.clone()),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>();
+            if references.is_empty() {
+                return Err(GenerationsError::InvalidInput(
+                    "xai image edit requires at least one reference image".to_string(),
+                ));
+            }
+            let request = XaiImageEditRequest {
+                prompt: inputs.prompt.clone(),
+                image: Some(references[0].clone()),
+                images: (references.len() > 1).then(|| references[1..].to_vec()),
+                model: (!inputs.model.trim().is_empty()).then(|| inputs.model.clone()),
+                aspect_ratio: inputs.aspect_ratio.clone(),
+                resolution: inputs.resolution.clone(),
+                n: inputs.image_count,
+                response_format: response_format.clone(),
+                deferred: Some(false),
+                ..Default::default()
+            };
+            adapter
+                .gateway
+                .xai_create_image_edit(&request)
+                .await
+                .map_err(crate::media_sdk_error)?
+        } else {
+            let request = XaiImageGenerationRequest {
+                prompt: inputs.prompt.clone(),
+                model: (!inputs.model.trim().is_empty()).then(|| inputs.model.clone()),
+                aspect_ratio: inputs.aspect_ratio.clone(),
+                resolution: inputs.resolution.clone(),
+                n: inputs.image_count,
+                response_format: response_format.clone(),
+                deferred: Some(false),
+                ..Default::default()
+            };
+            adapter
+                .gateway
+                .xai_create_image_generation(&request)
+                .await
+                .map_err(crate::media_sdk_error)?
+        };
+        let mut results = Vec::new();
+        for image in &response.data {
+            let url = image
+                .url
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+                .or_else(|| {
+                    image
+                        .b64_json
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(|payload| {
+                            format!(
+                                "data:{};base64,{payload}",
+                                image.mime_type.as_deref().unwrap_or("image/png")
+                            )
+                        })
+                });
+            if let Some(url) = url {
+                results.push(image_result(record, &url, image.mime_type.as_deref()));
+            }
+        }
+        if results.is_empty() {
+            return Err(GenerationsError::Provider(
+                "xai image generation returned no media".to_string(),
+            ));
+        }
+        let mut usage = GenerationUsage::new("xai");
+        usage.model = Some(model_for_usage(inputs, "grok-imagine-image"));
+        usage.image_count = results.len() as i64;
+        Ok(finish_outcome(record, results, Some(usage)))
+    }
+
+    // -- Zhipu CogView image ------------------------------------------------
+
+    pub(super) async fn dispatch_zhipu(
+        adapter: &ImageGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        reject_openai_only_image_controls("zhipu", inputs)?;
+        let model = required_model(inputs, "zhipu")?;
+        let request = ZhipuImageGenerationRequest {
+            model: model.clone(),
+            prompt: inputs.prompt.clone(),
+            size: inputs.size.clone(),
+            quality: inputs.quality.clone(),
+            watermark_enabled: inputs.watermark,
+            user_id: None,
+        };
+        let response = adapter
+            .gateway
+            .zhipu_create_image_generation(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        let results = response
+            .data
+            .iter()
+            .flatten()
+            .filter(|image| !image.url.trim().is_empty())
+            .map(|image| image_result(record, &image.url, None))
+            .collect::<Vec<_>>();
+        if results.is_empty() {
+            return Err(GenerationsError::Provider(
+                "zhipu image generation returned no media".to_string(),
+            ));
+        }
+        let mut usage = GenerationUsage::new("zhipu");
+        usage.model = Some(model);
+        usage.image_count = results.len() as i64;
+        Ok(finish_outcome(record, results, Some(usage)))
+    }
+
+    /// Convert BFL's flat `result` map into generated-media entries.
+    ///
+    /// FLUX answers `result.sample` (image) or `result.video`; some models use
+    /// the generic `url`. The map is flat strings, so reading these keys keeps
+    /// the generated task model usable without another envelope.
+    pub(super) fn black_forest_labs_media(
+        result: &Option<std::collections::HashMap<String, String>>,
+    ) -> Vec<ProviderGeneratedMedia> {
+        let Some(result) = result else {
+            return Vec::new();
+        };
+        let mut media = Vec::new();
+        for key in ["sample", "url", "image", "video"] {
+            let Some(url) = result.get(key) else {
+                continue;
+            };
+            let url = url.trim();
+            if !url.is_empty()
+                && !media
+                    .iter()
+                    .any(|entry: &ProviderGeneratedMedia| entry.url.as_deref() == Some(url))
+            {
+                media.push(ProviderGeneratedMedia {
+                    url: Some(url.to_string()),
+                    ..Default::default()
+                });
+            }
+        }
+        media
+    }
+
+    /// Render BFL's diagnostic details (or bare status) as an error message.
+    pub(super) fn black_forest_labs_error(
+        details: &Option<std::collections::HashMap<String, String>>,
+        status: &Option<String>,
+    ) -> Option<String> {
+        let detail = details.as_ref().and_then(|details| {
+            if details.is_empty() {
+                None
+            } else {
+                Some(
+                    details
+                        .iter()
+                        .map(|(key, value)| format!("{key}: {value}"))
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                )
+            }
+        });
+        detail.or_else(|| {
+            status
+                .as_deref()
+                .filter(|value| value.eq_ignore_ascii_case("error"))
+                .map(|_| "black_forest_labs task failed".to_string())
+        })
+    }
+
+    pub(super) fn media_from_urls(
+        urls: impl Iterator<Item = String>,
+    ) -> Vec<ProviderGeneratedMedia> {
+        urls.filter(|url| !url.trim().is_empty())
+            .map(|url| ProviderGeneratedMedia {
+                url: Some(url.trim().to_string()),
+                ..Default::default()
+            })
+            .collect()
+    }
+}
+
+/// Require a caller-supplied model for vendors whose upstream has no safe
+/// generic default (the catalog always sends one for these surfaces).
+fn required_model(
+    inputs: &GenerationCommandInputs,
+    vendor: &str,
+) -> Result<String, GenerationsError> {
+    let model = inputs.model.trim();
+    if model.is_empty() {
+        Err(GenerationsError::InvalidInput(format!(
+            "{vendor} requires a model id; pass the catalog model"
+        )))
+    } else {
+        Ok(model.to_string())
+    }
+}
+
+fn model_for_usage(inputs: &GenerationCommandInputs, default: &str) -> String {
+    if inputs.model.trim().is_empty() {
+        default.to_string()
+    } else {
+        inputs.model.clone()
+    }
+}
+
+fn image_mime_from_format(format: Option<&str>) -> &'static str {
+    match format
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        _ => "image/png",
     }
 }
 

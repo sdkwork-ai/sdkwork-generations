@@ -10,7 +10,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use cloudrouter_open_sdk::models::{
     ElevenLabsMusicGenerationRequest, MiniMaxMusicGenerationRequest, MurekaMusicGenerationRequest,
-    SunoMusicGenerationRequest,
+    StabilityAudioRequest, SunoMusicGenerationRequest,
 };
 use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
 use sdkwork_intelligence_generations_service::domain::models::{
@@ -100,6 +100,9 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
             }
             "mureka" => {
                 self::surfaces::dispatch_mureka(provider, &record, &selection, &inputs).await
+            }
+            "stability_ai" => {
+                self::surfaces::dispatch_stability_ai(provider, &record, &inputs).await
             }
             other => Err(GenerationsError::Provider(format!(
                 "music vendor {other:?} is not supported by the generations provider adapter"
@@ -225,8 +228,8 @@ impl GenerationProvider for MusicGenerationProviderAdapter {
                         )))
                     }
                     GenerationStatus::Failed => {
-                        let detail = vendor_error
-                            .unwrap_or_else(|| "mureka music task failed".to_string());
+                        let detail =
+                            vendor_error.unwrap_or_else(|| "mureka music task failed".to_string());
                         Ok(Some(failed_outcome(record, &detail)))
                     }
                     GenerationStatus::Canceled => Ok(Some(canceled_outcome(record))),
@@ -461,6 +464,70 @@ mod surfaces {
         ))
     }
 
+    /// Stability AI Stable Audio music (`POST /v2beta/audio/stable-audio-2/
+    /// text-to-audio`). Stable Audio answers audio bytes synchronously; the
+    /// SFX tier is chosen with the catalog `-sfx` model suffix, which maps.
+    pub(super) async fn dispatch_stability_ai(
+        adapter: &MusicGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        if inputs.tags.is_some()
+            || inputs.title.is_some()
+            || inputs.negative_tags.is_some()
+            || inputs.sample_rate.is_some()
+            || inputs.audio_bitrate.is_some()
+            || inputs.audio_url.is_some()
+            || inputs.lyrics.is_some()
+            || inputs.lyrics_optimizer.is_some()
+            || inputs.is_instrumental.is_some()
+        {
+            return Err(GenerationsError::InvalidInput(
+                "stability_ai music does not support tags, title, negativeTags, sampleRate, audioBitrate, audioUrl, lyrics, lyricsOptimizer, or isInstrumental; omit those fields"
+                    .to_string(),
+            ));
+        }
+        let model = stability_music_model(&inputs.model);
+        let output_format = inputs
+            .audio_format
+            .as_deref()
+            .or(inputs.response_format.as_deref());
+        let request = StabilityAudioRequest {
+            prompt: inputs.prompt.clone(),
+            model: Some(model.clone()),
+            duration: inputs.duration_seconds.filter(|value| *value > 0.0),
+            output_format: output_format.map(str::trim).map(str::to_ascii_lowercase),
+            seed: inputs.seed,
+            cfg_scale: inputs.cfg_scale,
+            steps: None,
+        };
+        let bytes = adapter
+            .gateway
+            .stability_create_audio(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        if bytes.is_empty() {
+            return Err(GenerationsError::Provider(
+                "stability_ai music generation returned no audio bytes".to_string(),
+            ));
+        }
+        let mime = stability_audio_mime(output_format);
+        let mut usage = GenerationUsage::new("stability_ai");
+        usage.model = Some(model);
+        usage.audio_seconds = inputs.duration_seconds.unwrap_or_default();
+        Ok(succeeded_outcome(
+            record,
+            vec![music_result_with_mime(
+                record,
+                &data_uri(&bytes, mime),
+                mime,
+                inputs.duration_seconds,
+            )],
+            Some(usage),
+            Vec::new(),
+        ))
+    }
+
     pub(super) async fn dispatch_mureka(
         adapter: &MusicGenerationProviderAdapter,
         record: &GenerationRecord,
@@ -594,6 +661,28 @@ fn build_minimax_audio_setting(
 }
 
 /// Map a requested audio container onto the audio content type.
+fn stability_music_model(model: &str) -> String {
+    let trimmed = model.trim();
+    let trimmed = trimmed.strip_suffix("-sfx").unwrap_or(trimmed);
+    match trimmed {
+        "stable-audio-2" => "stable-audio-2".to_string(),
+        "stable-audio-2.5" => "stable-audio-2.5".to_string(),
+        _ if trimmed.contains("2.5") => "stable-audio-2.5".to_string(),
+        _ => "stable-audio-2".to_string(),
+    }
+}
+
+fn stability_audio_mime(format: Option<&str>) -> &'static str {
+    match format
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("wav") => "audio/wav",
+        _ => "audio/mpeg",
+    }
+}
+
 fn audio_mime_from_format(format: Option<&str>) -> &'static str {
     match format.map(str::trim).map(str::to_ascii_lowercase) {
         Some(format) => match format.as_str() {
@@ -1161,16 +1250,15 @@ mod tests {
         record.source_job_id = Some("mureka-task-1".to_string());
         record.status = GenerationStatus::Running;
 
-        *gateway.mureka_retrieve_task.lock().unwrap() = Some(
-            cloudrouter_open_sdk::models::MurekaMusicGenerationTask {
+        *gateway.mureka_retrieve_task.lock().unwrap() =
+            Some(cloudrouter_open_sdk::models::MurekaMusicGenerationTask {
                 status: Some("failed".to_string()),
                 error: Some(std::collections::HashMap::from([
                     ("code".to_string(), "bad_audio".to_string()),
                     ("message".to_string(), "invalid source".to_string()),
                 ])),
                 ..Default::default()
-            },
-        );
+            });
         let failed = adapter
             .retrieve(&record, &context())
             .await
@@ -1185,12 +1273,11 @@ mod tests {
                 message.contains("bad_audio") && message.contains("invalid source")
             }));
 
-        *gateway.mureka_retrieve_task.lock().unwrap() = Some(
-            cloudrouter_open_sdk::models::MurekaMusicGenerationTask {
+        *gateway.mureka_retrieve_task.lock().unwrap() =
+            Some(cloudrouter_open_sdk::models::MurekaMusicGenerationTask {
                 status: Some("cancelled".to_string()),
                 ..Default::default()
-            },
-        );
+            });
         let canceled = adapter
             .retrieve(&record, &context())
             .await

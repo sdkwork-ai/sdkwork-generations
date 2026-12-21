@@ -98,6 +98,9 @@ pub fn normalize_vendor(value: &str) -> String {
         "kuaishou" => VENDOR_KLING.to_string(),
         "jimeng" => VENDOR_JIMENG.to_string(),
         "eleven-labs" | "11labs" => VENDOR_ELEVENLABS.to_string(),
+        "stability" | "stability-ai" => "stability_ai".to_string(),
+        "luma" => "luma_ai".to_string(),
+        "bfl" | "blackforestlabs" | "black-forest-labs" => "black_forest_labs".to_string(),
         _ => normalized,
     }
 }

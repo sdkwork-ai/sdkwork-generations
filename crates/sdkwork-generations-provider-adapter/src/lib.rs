@@ -15,8 +15,8 @@ pub mod registry;
 pub mod sfx;
 pub mod speech_catalog;
 pub mod usage;
-pub mod video;
 pub mod vendor;
+pub mod video;
 pub mod voice;
 
 pub use gateway::{CloudRouterMediaGateway, GatewaySettings, MediaSdkGateway};
@@ -153,10 +153,16 @@ pub(crate) fn task_event(record: &GenerationRecord, task_id: &str) -> Generation
 /// `completed`, nano-banana reports `success`; all three must reach the
 /// terminal succeeded state.
 pub(crate) fn status_from_vendor(status: Option<&str>) -> GenerationStatus {
-    match status.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+    match status
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("succeeded") | Some("succeed") | Some("completed") | Some("success")
-        | Some("complete") | Some("done") | Some("finished") => GenerationStatus::Succeeded,
-        Some("failed") | Some("error") | Some("expired") | Some("timeout")
+        | Some("complete") | Some("done") | Some("finished") | Some("ready") => {
+            GenerationStatus::Succeeded
+        }
+        Some("failed") | Some("fail") | Some("error") | Some("expired") | Some("timeout")
         | Some("timed_out") | Some("timedout") => GenerationStatus::Failed,
         Some("canceled") | Some("cancelled") => GenerationStatus::Canceled,
         Some("queued") | Some("pending") | Some("submitted") | Some("created")
@@ -171,7 +177,9 @@ pub(crate) fn now_iso() -> String {
 }
 
 /// Render a vendor task error into a human-readable message.
-pub(crate) fn task_error_message(error: &cloudrouter_open_sdk::models::ProviderTaskError) -> String {
+pub(crate) fn task_error_message(
+    error: &cloudrouter_open_sdk::models::ProviderTaskError,
+) -> String {
     match (error.code.as_deref(), error.message.as_deref()) {
         (Some(code), Some(message)) => format!("{code}: {message}"),
         (Some(code), None) => code.to_string(),

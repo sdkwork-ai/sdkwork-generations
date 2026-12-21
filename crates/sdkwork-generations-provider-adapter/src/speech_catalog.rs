@@ -6,17 +6,23 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use cloudrouter_open_sdk::models::OpenAiVoice;
 use sdkwork_intelligence_generations_service::error::GenerationsError;
-use sdkwork_intelligence_generations_service::ports::{
-    SpeechCatalogPort, SpeechVoiceOption,
-};
+use sdkwork_intelligence_generations_service::ports::{SpeechCatalogPort, SpeechVoiceOption};
 use sdkwork_utils_rust::caller_identity::CallerCredentials;
 
 use crate::gateway::{CloudRouterMediaGateway, GatewaySettings, MediaSdkGateway};
-use crate::vendor::normalize_vendor;
 use crate::media_sdk_error;
+use crate::vendor::normalize_vendor;
 
 /// Speech vendors wired by the generations voice adapter.
-pub const SPEECH_ADAPTER_VENDORS: &[&str] = &["openai", "elevenlabs", "minimax", "volcengine", "jimeng"];
+pub const SPEECH_ADAPTER_VENDORS: &[&str] = &[
+    "openai",
+    "elevenlabs",
+    "minimax",
+    "volcengine",
+    "jimeng",
+    "alibaba",
+    "bytedance",
+];
 
 /// Voice catalog backed by the Cloud Router `GET /v1/audio/voices` endpoint.
 pub struct CloudRouterSpeechCatalog {
@@ -62,7 +68,17 @@ fn metadata_list(values: &HashMap<String, String>, key: &str) -> Vec<String> {
 fn voice_option(voice: OpenAiVoice) -> Option<SpeechVoiceOption> {
     let metadata = voice.metadata.unwrap_or_default();
     let vendor_code = metadata_value(&metadata, "vendorCode")?.to_owned();
-    let vendor = normalize_vendor(&vendor_code);
+    // Seed TTS voices belong to the dedicated `/bytedance/.../tts` surface;
+    // the image/video alias that maps `bytedance` onto Volcengine must not
+    // re-home them onto the OpenAI-shaped Ark speech endpoint.
+    let vendor = if matches!(
+        vendor_code.trim().to_ascii_lowercase().as_str(),
+        "bytedance" | "byte_dance" | "byte-dance"
+    ) {
+        "bytedance".to_string()
+    } else {
+        normalize_vendor(&vendor_code)
+    };
     if !SPEECH_ADAPTER_VENDORS.contains(&vendor.as_str()) {
         return None;
     }
@@ -85,7 +101,9 @@ fn voice_option(voice: OpenAiVoice) -> Option<SpeechVoiceOption> {
         display_name,
         vendor_code,
         vendor,
-        voice_kind: metadata_value(&metadata, "voiceKind").unwrap_or("neural").to_owned(),
+        voice_kind: metadata_value(&metadata, "voiceKind")
+            .unwrap_or("neural")
+            .to_owned(),
         provisioning_mode: metadata_value(&metadata, "provisioningMode")
             .unwrap_or("static")
             .to_owned(),
@@ -145,7 +163,10 @@ mod tests {
                     "boundModels".to_string(),
                     "openai/gpt-4o-mini-tts,openai/tts-1-hd".to_string(),
                 ),
-                ("defaultForModels".to_string(), "openai/gpt-4o-mini-tts".to_string()),
+                (
+                    "defaultForModels".to_string(),
+                    "openai/gpt-4o-mini-tts".to_string(),
+                ),
                 ("selectable".to_string(), "true".to_string()),
             ])),
             ..Default::default()
@@ -159,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn byte_dance_voice_normalizes_to_volcengine_provider() {
+    fn byte_dance_voice_stays_on_the_bytedance_speech_provider() {
         let voice = OpenAiVoice {
             id: "bytedance/_catalog_dynamic".to_string(),
             object: "voice".to_string(),
@@ -172,7 +193,7 @@ mod tests {
             ..Default::default()
         };
         let option = voice_option(voice).expect("dynamic speech library maps");
-        assert_eq!(option.vendor, "volcengine");
+        assert_eq!(option.vendor, "bytedance");
         assert!(option.dynamic_library);
         assert!(!option.selectable);
     }

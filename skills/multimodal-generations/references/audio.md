@@ -10,6 +10,13 @@ description. Preserve lyrics as supplied; do not silently rewrite their language
 When a consuming pipeline fixes the encoding, set `audioFormat`, `sampleRate`, or `audioBitrate`
 for vendors that expose those controls; otherwise use the vendor default.
 
+Music vendors settle differently. `suno` and `mureka` accept the work and settle asynchronously:
+keep polling the same `generationId` and never start a second create because a poll timed out.
+`minimax`, `elevenlabs`, and `stability_ai` finish in the create call; Stability answers audio
+bytes and the result is a data URI. `tags`, `title`, `lyrics`, and encoding controls are
+vendor-specific: for example Stability music rejects lyrics/tags/title, so omit those or pick the
+vendor that owns them.
+
 ## Sound Effects
 
 `soundEffect.generate` creates one short effect from a concrete description: source, action, space,
@@ -33,8 +40,12 @@ instead of forcing the request onto the default vendor. Vendor-specific controls
 
 `speech.generate` turns text into speech. Preserve the spoken text, language, names, and punctuation
 unless the user asks for an edit. When the request names a vendor or model (`openai`, `elevenlabs`,
-`volcengine`, or `minimax`), pass it through as `vendor`; do not force every vendor onto the
-OpenAI speech default.
+`volcengine`, `minimax`, `alibaba`, or `bytedance`), pass it through as `vendor`; do not force every
+vendor onto the OpenAI speech default. Alibaba DashScope TTS and ByteDance Seed TTS both require a
+real voice (send `voiceId` or `voice`): Alibaba answers an audio URL, ByteDance is a streaming
+synthesizer whose base64 audio frames the service delivers as one complete audio file. Their
+voice controls differ: Alibaba accepts `language` and ByteDance accepts `sampleRate`, while neither
+supports `speed`, seed, or the ElevenLabs voice-tuning fields; omit unsupported controls.
 
 When the user asks which providers, models, or voices are available, or wants help choosing one,
 call `speech.options`. It returns `providers` (each with `vendor` and `models`), `voices`, and the

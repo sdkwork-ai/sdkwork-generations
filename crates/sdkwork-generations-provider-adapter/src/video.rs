@@ -10,11 +10,17 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use cloudrouter_open_sdk::models::{
-    ArkImageSource, KlingAvatarCreateRequest, KlingMotionControlRequest,
-    KlingVideoGenerationRequest, OpenAiVideoCreateRequest, OpenAiVideoExtendRequest,
-    ProviderGeneratedMedia, ViduImageToVideoRequest, ViduReferenceToVideoRequest,
+    AlibabaAsyncTask, AlibabaVideoGenerationRequest, ArkImageSource,
+    BlackForestLabsVideoGenerationRequest, KlingAvatarCreateRequest, KlingMotionControlRequest,
+    KlingVideoGenerationRequest, LumaKeyframe, LumaKeyframes, LumaVideoGenerationRequest,
+    LumaVideoGenerationTask, MinimaxVideoGenerationRequest, MinimaxVideoGenerationTask,
+    OpenAiVideoCreateRequest, OpenAiVideoExtendRequest, PixverseVideoGenerationRequest,
+    PixverseVideoGenerationTask, ProviderGeneratedMedia, RunwayImageToVideoRequest,
+    RunwayTextToVideoRequest, ViduImageToVideoRequest, ViduReferenceToVideoRequest,
     ViduStartEndToVideoRequest, ViduTemplateRequest, ViduTextToVideoRequest,
-    VolcengineContentGenerationTaskCreateRequest, VolcengineContentPart,
+    VolcengineContentGenerationTaskCreateRequest, VolcengineContentPart, XaiImageUrl,
+    XaiVideoExtensionRequest, XaiVideoGenerationRequest, XaiVideoGenerationTask, XaiVideoInput,
+    ZhipuVideoGenerationRequest, ZhipuVideoGenerationTask,
 };
 use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
 use sdkwork_intelligence_generations_service::domain::models::{
@@ -122,20 +128,26 @@ impl GenerationProvider for VideoGenerationProviderAdapter {
                 )));
             }
             "video_extend"
-                if !matches!(selection.vendor.as_str(), "openai" | "nano-banana" | "veo") =>
+                if !matches!(
+                    selection.vendor.as_str(),
+                    "openai" | "nano-banana" | "veo" | "xai"
+                ) =>
             {
                 return Err(GenerationsError::InvalidInput(format!(
-                    "video_extend is not supported by vendor {:?}; supported vendors: openai",
+                    "video_extend is not supported by vendor {:?}; supported vendors: openai, xai",
                     selection.vendor
                 )));
             }
             _ => {}
         }
         if inputs.watermark.is_some()
-            && !matches!(selection.vendor.as_str(), "vidu" | "volcengine" | "jimeng")
+            && !matches!(
+                selection.vendor.as_str(),
+                "vidu" | "volcengine" | "jimeng" | "zhipu"
+            )
         {
             return Err(GenerationsError::InvalidInput(format!(
-                "{:?} video surface does not support watermark; choose vidu, volcengine, or jimeng",
+                "{:?} video surface does not support watermark; choose vidu, volcengine, jimeng, or zhipu",
                 selection.vendor
             )));
         }
@@ -158,6 +170,14 @@ impl GenerationProvider for VideoGenerationProviderAdapter {
                 _ => dispatch_vidu(provider, &record, &inputs).await,
             },
             "volcengine" | "jimeng" => dispatch_volcengine(provider, &record, &inputs).await,
+            "alibaba" => dispatch_alibaba(provider, &record, &inputs).await,
+            "black_forest_labs" => dispatch_black_forest_labs(provider, &record, &inputs).await,
+            "luma_ai" => dispatch_luma(provider, &record, &inputs).await,
+            "minimax" => dispatch_minimax(provider, &record, &inputs).await,
+            "pixverse" => dispatch_pixverse(provider, &record, &inputs).await,
+            "runway" => dispatch_runway(provider, &record, &inputs).await,
+            "xai" => dispatch_xai(provider, &record, &inputs).await,
+            "zhipu" => dispatch_zhipu(provider, &record, &inputs).await,
             other => Err(GenerationsError::Provider(format!(
                 "video vendor {other:?} is not supported by the generations provider adapter"
             ))),
@@ -280,6 +300,123 @@ impl GenerationProvider for VideoGenerationProviderAdapter {
                     task.status.as_deref(),
                     media,
                     task.error.as_ref().map(crate::task_error_message),
+                    task.model.as_deref(),
+                )))
+            }
+            "alibaba" => {
+                let task = provider
+                    .gateway
+                    .alibaba_retrieve_task(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                let output = task.output.as_ref();
+                let media = alibaba_video_media(output);
+                let error = output
+                    .and_then(|output| output.message.clone())
+                    .or_else(|| output.and_then(|output| output.code.clone()));
+                Ok(Some(outcome_from_media_task(
+                    record,
+                    "alibaba",
+                    output.and_then(|output| output.task_id.as_deref()),
+                    output.and_then(|output| output.task_status.as_deref()),
+                    media,
+                    error,
+                    None,
+                )))
+            }
+            "black_forest_labs" => {
+                let task = provider
+                    .gateway
+                    .black_forest_labs_retrieve_result(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                Ok(Some(outcome_from_media_task(
+                    record,
+                    "black_forest_labs",
+                    task.id.as_deref(),
+                    task.status.as_deref(),
+                    bfl_video_media(&task.result),
+                    bfl_error(&task.details, &task.status),
+                    None,
+                )))
+            }
+            "luma_ai" => {
+                let task = provider
+                    .gateway
+                    .luma_retrieve_video_generation(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                Ok(Some(outcome_from_media_task(
+                    record,
+                    "luma_ai",
+                    task.id.as_deref(),
+                    task.state.as_deref(),
+                    luma_media(&task),
+                    task.failure_reason.clone(),
+                    task.model.as_deref(),
+                )))
+            }
+            "minimax" => {
+                let task = provider
+                    .gateway
+                    .minimax_retrieve_video_generation(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                minimax_video_retrieve_outcome(provider, record, task_id, &task).await
+            }
+            "pixverse" => {
+                let task = provider
+                    .gateway
+                    .pixverse_retrieve_video_generation(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                Ok(Some(pixverse_outcome(record, task_id, &task)))
+            }
+            "runway" => {
+                let task = provider
+                    .gateway
+                    .runway_retrieve_task(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                Ok(Some(outcome_from_media_task(
+                    record,
+                    "runway",
+                    task.id.as_deref(),
+                    task.status.as_deref(),
+                    url_media(task.output.clone().unwrap_or_default()),
+                    task.failure.clone().or(task.failure_code.clone()),
+                    None,
+                )))
+            }
+            "xai" => {
+                let task = provider
+                    .gateway
+                    .xai_retrieve_video_generation(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                Ok(Some(outcome_from_media_task(
+                    record,
+                    "xai",
+                    task.request_id.as_deref(),
+                    Some(task.status.as_str()),
+                    xai_video_media(&task),
+                    xai_error_message(&task.error),
+                    task.model.as_deref(),
+                )))
+            }
+            "zhipu" => {
+                let task = provider
+                    .gateway
+                    .zhipu_retrieve_video_generation(task_id)
+                    .await
+                    .map_err(crate::media_sdk_error)?;
+                Ok(Some(outcome_from_media_task(
+                    record,
+                    "zhipu",
+                    task.id.as_deref(),
+                    task.task_status.as_deref(),
+                    zhipu_video_media(&task),
+                    None,
                     task.model.as_deref(),
                 )))
             }
@@ -1028,6 +1165,906 @@ async fn dispatch_volcengine(
     ))
 }
 
+// -- Additional vendor video surfaces ---------------------------------------
+
+fn required_video_model(
+    inputs: &GenerationCommandInputs,
+    vendor: &str,
+) -> Result<String, GenerationsError> {
+    let model = inputs.model.trim();
+    if model.is_empty() {
+        Err(GenerationsError::InvalidInput(format!(
+            "{vendor} video requires a model id; pass the catalog model"
+        )))
+    } else {
+        Ok(model.to_string())
+    }
+}
+
+fn video_duration_seconds(inputs: &GenerationCommandInputs, default: f64) -> i64 {
+    inputs
+        .duration_seconds
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(default)
+        .round()
+        .max(1.0) as i64
+}
+
+fn first_video_reference_image(inputs: &GenerationCommandInputs) -> Option<String> {
+    inputs.first_frame_image.clone().or_else(|| {
+        inputs
+            .reference_images
+            .iter()
+            .find(|url| !url.trim().is_empty())
+            .cloned()
+    })
+}
+
+fn url_media(urls: Vec<String>) -> Vec<ProviderGeneratedMedia> {
+    urls.into_iter()
+        .filter(|url| !url.trim().is_empty())
+        .map(|url| ProviderGeneratedMedia {
+            url: Some(url.trim().to_string()),
+            ..Default::default()
+        })
+        .collect()
+}
+
+fn alibaba_video_media(output: Option<&AlibabaAsyncTask>) -> Vec<ProviderGeneratedMedia> {
+    let Some(output) = output else {
+        return Vec::new();
+    };
+    let mut media = output.results.clone().unwrap_or_default();
+    if media.is_empty() {
+        if let Some(url) = output
+            .video_url
+            .clone()
+            .filter(|url| !url.trim().is_empty())
+        {
+            media.push(ProviderGeneratedMedia {
+                url: Some(url),
+                ..Default::default()
+            });
+        }
+    }
+    media
+}
+
+fn bfl_video_media(
+    result: &Option<std::collections::HashMap<String, String>>,
+) -> Vec<ProviderGeneratedMedia> {
+    let Some(result) = result else {
+        return Vec::new();
+    };
+    let mut media = Vec::new();
+    for key in ["video", "sample", "url", "image"] {
+        if let Some(url) = result.get(key).map(|value| value.trim()) {
+            if !url.is_empty()
+                && !media
+                    .iter()
+                    .any(|entry: &ProviderGeneratedMedia| entry.url.as_deref() == Some(url))
+            {
+                media.push(ProviderGeneratedMedia {
+                    url: Some(url.to_string()),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    media
+}
+
+fn bfl_error(
+    details: &Option<std::collections::HashMap<String, String>>,
+    status: &Option<String>,
+) -> Option<String> {
+    let detail = details.as_ref().and_then(|details| {
+        if details.is_empty() {
+            None
+        } else {
+            Some(
+                details
+                    .iter()
+                    .map(|(key, value)| format!("{key}: {value}"))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            )
+        }
+    });
+    detail.or_else(|| {
+        status
+            .as_deref()
+            .filter(|value| value.eq_ignore_ascii_case("error"))
+            .map(|_| "black_forest_labs task failed".to_string())
+    })
+}
+
+fn luma_media(task: &LumaVideoGenerationTask) -> Vec<ProviderGeneratedMedia> {
+    task.assets
+        .as_ref()
+        .and_then(|assets| assets.video.clone())
+        .filter(|url| !url.trim().is_empty())
+        .map(|url| {
+            vec![ProviderGeneratedMedia {
+                url: Some(url),
+                ..Default::default()
+            }]
+        })
+        .unwrap_or_default()
+}
+
+fn xai_video_media(task: &XaiVideoGenerationTask) -> Vec<ProviderGeneratedMedia> {
+    task.video
+        .as_ref()
+        .and_then(|video| {
+            video
+                .url
+                .clone()
+                .filter(|url| !url.trim().is_empty())
+                .or_else(|| {
+                    video
+                        .file_id
+                        .clone()
+                        .filter(|id| !id.trim().is_empty())
+                        .map(|id| format!("xai-file:{id}"))
+                })
+        })
+        .map(|url| {
+            vec![ProviderGeneratedMedia {
+                url: Some(url),
+                ..Default::default()
+            }]
+        })
+        .unwrap_or_default()
+}
+
+fn xai_error_message(error: &Option<std::collections::HashMap<String, String>>) -> Option<String> {
+    let error = error.as_ref().filter(|error| !error.is_empty())?;
+    Some(
+        error
+            .iter()
+            .map(|(key, value)| format!("{key}: {value}"))
+            .collect::<Vec<_>>()
+            .join("; "),
+    )
+}
+
+fn zhipu_video_media(task: &ZhipuVideoGenerationTask) -> Vec<ProviderGeneratedMedia> {
+    url_media(
+        task.video_result
+            .iter()
+            .flatten()
+            .filter_map(|result| result.url.clone())
+            .collect(),
+    )
+}
+
+async fn dispatch_alibaba(
+    adapter: &VideoGenerationProviderAdapter,
+    record: &GenerationRecord,
+    inputs: &GenerationCommandInputs,
+) -> Result<GenerationDispatchOutcome, GenerationsError> {
+    if !matches!(
+        record.operation_type.as_str(),
+        "text_to_video" | "image_to_video"
+    ) {
+        return Err(GenerationsError::InvalidInput(format!(
+            "alibaba video does not support operation {:?}",
+            record.operation_type
+        )));
+    }
+    let model = required_video_model(inputs, "alibaba")?;
+    let mut input = std::collections::HashMap::new();
+    if !inputs.prompt.trim().is_empty() {
+        input.insert("prompt".to_string(), inputs.prompt.clone());
+    }
+    if let Some(negative) = inputs
+        .negative_prompt
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+    {
+        input.insert("negative_prompt".to_string(), negative);
+    }
+    if record.operation_type == "image_to_video" {
+        let Some(image) = first_video_reference_image(inputs) else {
+            return Err(GenerationsError::InvalidInput(
+                "alibaba image_to_video requires a reference image".to_string(),
+            ));
+        };
+        input.insert("img_url".to_string(), image);
+    }
+    let mut parameters = std::collections::HashMap::new();
+    if let Some(resolution) = inputs
+        .resolution
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+    {
+        parameters.insert("resolution".to_string(), resolution);
+    }
+    if inputs.duration_seconds.is_some() {
+        parameters.insert(
+            "duration".to_string(),
+            video_duration_seconds(inputs, 5.0).to_string(),
+        );
+    }
+    if let Some(seed) = inputs.seed {
+        parameters.insert("seed".to_string(), seed.to_string());
+    }
+    if let Some(audio) = inputs.audio {
+        parameters.insert("audio".to_string(), audio.to_string());
+    }
+    let request = AlibabaVideoGenerationRequest {
+        model: model.clone(),
+        input,
+        parameters: (!parameters.is_empty()).then_some(parameters),
+    };
+    let response = adapter
+        .gateway
+        .alibaba_create_video_generation(&request)
+        .await
+        .map_err(crate::media_sdk_error)?;
+    if let Some(code) = response
+        .code
+        .as_deref()
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+    {
+        return Err(GenerationsError::Provider(vendor_failure_message(
+            "alibaba video submission failed",
+            Some(code),
+        )));
+    }
+    let output = response.output.as_ref();
+    finish_media_task_dispatch(
+        record,
+        "alibaba",
+        inputs,
+        output.and_then(|output| output.task_id.as_deref()),
+        output.and_then(|output| output.task_status.as_deref()),
+        alibaba_video_media(output),
+        output
+            .and_then(|output| output.message.clone())
+            .or(response.message),
+    )
+}
+
+async fn dispatch_black_forest_labs(
+    adapter: &VideoGenerationProviderAdapter,
+    record: &GenerationRecord,
+    inputs: &GenerationCommandInputs,
+) -> Result<GenerationDispatchOutcome, GenerationsError> {
+    let mode = match record.operation_type.as_str() {
+        "text_to_video" => "t2v",
+        "image_to_video" => "i2v",
+        "video_extend" => "v2v",
+        other => {
+            return Err(GenerationsError::InvalidInput(format!(
+                "black_forest_labs video does not support operation {other:?}"
+            )));
+        }
+    };
+    let mut keyframes = None;
+    if mode == "i2v" {
+        let Some(image) = first_video_reference_image(inputs) else {
+            return Err(GenerationsError::InvalidInput(
+                "black_forest_labs image_to_video requires a reference image".to_string(),
+            ));
+        };
+        keyframes = Some(
+            inputs
+                .reference_image_tail
+                .clone()
+                .filter(|tail| !tail.trim().is_empty())
+                .map(|tail| serde_json::json!([image.clone(), tail]).to_string())
+                .unwrap_or(image),
+        );
+    }
+    let start_video = (mode == "v2v").then(|| {
+        inputs
+            .reference_videos
+            .iter()
+            .find(|url| !url.trim().is_empty())
+            .cloned()
+            .or_else(|| {
+                inputs
+                    .audio_url
+                    .clone()
+                    .filter(|url| !url.trim().is_empty())
+            })
+    });
+    if mode == "v2v" && start_video.is_none() {
+        return Err(GenerationsError::InvalidInput(
+            "black_forest_labs video_extend requires a reference video".to_string(),
+        ));
+    }
+    let duration = inputs
+        .duration_seconds
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(|value| value.round() as i64);
+    let request = BlackForestLabsVideoGenerationRequest {
+        mode: mode.to_string(),
+        prompt: (!inputs.prompt.trim().is_empty()).then(|| inputs.prompt.clone()),
+        aspect_ratio: inputs.aspect_ratio.clone(),
+        duration,
+        resolution: inputs.resolution.clone(),
+        keyframes,
+        start_video: start_video.flatten(),
+        generate_audio: inputs.audio,
+        ..Default::default()
+    };
+    let task = adapter
+        .gateway
+        .black_forest_labs_create_video_generation(&request)
+        .await
+        .map_err(crate::media_sdk_error)?;
+    let media = bfl_video_media(&task.result);
+    let error = bfl_error(&task.details, &task.status);
+    finish_media_task_dispatch(
+        record,
+        "black_forest_labs",
+        inputs,
+        task.id.as_deref(),
+        task.status.as_deref(),
+        media,
+        error,
+    )
+}
+
+async fn dispatch_luma(
+    adapter: &VideoGenerationProviderAdapter,
+    record: &GenerationRecord,
+    inputs: &GenerationCommandInputs,
+) -> Result<GenerationDispatchOutcome, GenerationsError> {
+    let model = required_video_model(inputs, "luma_ai")?;
+    let keyframes = match record.operation_type.as_str() {
+        "text_to_video" => None,
+        "image_to_video" => {
+            let Some(image) = first_video_reference_image(inputs) else {
+                return Err(GenerationsError::InvalidInput(
+                    "luma_ai image_to_video requires a reference image".to_string(),
+                ));
+            };
+            Some(LumaKeyframes {
+                frame0: Some(LumaKeyframe {
+                    r#type: "image".to_string(),
+                    url: Some(image),
+                    id: None,
+                }),
+                frame1: inputs
+                    .reference_image_tail
+                    .clone()
+                    .map(|tail| LumaKeyframe {
+                        r#type: "image".to_string(),
+                        url: Some(tail),
+                        id: None,
+                    }),
+            })
+        }
+        other => {
+            return Err(GenerationsError::InvalidInput(format!(
+                "luma_ai video does not support operation {other:?}"
+            )));
+        }
+    };
+    let request = LumaVideoGenerationRequest {
+        model: model.clone(),
+        prompt: (!inputs.prompt.trim().is_empty()).then(|| inputs.prompt.clone()),
+        aspect_ratio: inputs.aspect_ratio.clone(),
+        resolution: inputs.resolution.clone(),
+        duration: inputs
+            .duration_seconds
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .map(|value| format!("{}s", value.round() as i64)),
+        keyframes,
+        ..Default::default()
+    };
+    let task = adapter
+        .gateway
+        .luma_create_video_generation(&request)
+        .await
+        .map_err(crate::media_sdk_error)?;
+    finish_media_task_dispatch(
+        record,
+        "luma_ai",
+        inputs,
+        task.id.as_deref(),
+        task.state.as_deref(),
+        luma_media(&task),
+        task.failure_reason.clone(),
+    )
+}
+
+async fn dispatch_minimax(
+    adapter: &VideoGenerationProviderAdapter,
+    record: &GenerationRecord,
+    inputs: &GenerationCommandInputs,
+) -> Result<GenerationDispatchOutcome, GenerationsError> {
+    if !matches!(
+        record.operation_type.as_str(),
+        "text_to_video" | "image_to_video"
+    ) {
+        return Err(GenerationsError::InvalidInput(format!(
+            "minimax video does not support operation {:?}",
+            record.operation_type
+        )));
+    }
+    let model = required_video_model(inputs, "minimax")?;
+    let first_frame = (record.operation_type == "image_to_video")
+        .then(|| first_video_reference_image(inputs))
+        .flatten();
+    if record.operation_type == "image_to_video" && first_frame.is_none() {
+        return Err(GenerationsError::InvalidInput(
+            "minimax image_to_video requires a reference image".to_string(),
+        ));
+    }
+    let request = MinimaxVideoGenerationRequest {
+        model: model.clone(),
+        prompt: inputs.prompt.clone(),
+        duration: Some(video_duration_seconds(inputs, 6.0)),
+        resolution: inputs.resolution.clone(),
+        first_frame_image: first_frame,
+        last_frame_image: inputs.reference_image_tail.clone(),
+        callback_url: None,
+        fast_pretreatment: None,
+        prompt_optimizer: None,
+    };
+    let task = adapter
+        .gateway
+        .minimax_create_video_generation(&request)
+        .await
+        .map_err(crate::media_sdk_error)?;
+    if let Some(error) = minimax_task_error(&task) {
+        return Err(GenerationsError::Provider(error));
+    }
+    let task_id = task
+        .task_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| {
+            GenerationsError::Provider("minimax video task response is missing task_id".to_string())
+        })?;
+    finish_media_task_dispatch(
+        record,
+        "minimax",
+        inputs,
+        Some(task_id),
+        task.status.as_deref(),
+        Vec::new(),
+        None,
+    )
+}
+
+fn minimax_task_error(task: &MinimaxVideoGenerationTask) -> Option<String> {
+    let base_resp = task.base_resp.as_ref()?;
+    let code = base_resp.status_code?;
+    if code == 0 {
+        return None;
+    }
+    Some(format!(
+        "minimax video task failed: {} (code {code})",
+        base_resp
+            .status_msg
+            .clone()
+            .unwrap_or_else(|| "provider error".to_string())
+    ))
+}
+
+async fn minimax_video_retrieve_outcome(
+    provider: &VideoGenerationProviderAdapter,
+    record: &GenerationRecord,
+    task_id: &str,
+    task: &MinimaxVideoGenerationTask,
+) -> Result<Option<GenerationDispatchOutcome>, GenerationsError> {
+    if let Some(error) = minimax_task_error(task) {
+        return Ok(Some(failed_outcome(record, &error)));
+    }
+    match status_from_vendor(task.status.as_deref()) {
+        GenerationStatus::Succeeded => {
+            let Some(file_id) = task
+                .file_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            else {
+                return Ok(Some(failed_outcome(
+                    record,
+                    "minimax video task succeeded without a file id",
+                )));
+            };
+            let file = provider
+                .gateway
+                .minimax_retrieve_file(file_id)
+                .await
+                .map_err(crate::media_sdk_error)?;
+            if let Some(base_resp) = file.base_resp.as_ref() {
+                if base_resp.status_code.unwrap_or(0) != 0 {
+                    return Ok(Some(failed_outcome(
+                        record,
+                        &format!(
+                            "minimax file retrieve failed: {}",
+                            base_resp
+                                .status_msg
+                                .clone()
+                                .unwrap_or_else(|| "provider error".to_string())
+                        ),
+                    )));
+                }
+            }
+            let url = file
+                .file
+                .as_ref()
+                .and_then(|file| {
+                    file.get("download_url")
+                        .or_else(|| file.get("url"))
+                        .or_else(|| file.get("file_url"))
+                })
+                .map(|url| url.trim())
+                .filter(|url| !url.is_empty());
+            let Some(url) = url else {
+                return Ok(Some(failed_outcome(
+                    record,
+                    "minimax file retrieve returned no download URL",
+                )));
+            };
+            let usage = GenerationUsage::new("minimax");
+            Ok(Some(succeeded_outcome(
+                record,
+                vec![video_result(record, url)],
+                Some(usage),
+                Vec::new(),
+            )))
+        }
+        GenerationStatus::Failed => Ok(Some(failed_outcome(
+            record,
+            &minimax_task_error(task).unwrap_or_else(|| "minimax video task failed".to_string()),
+        ))),
+        GenerationStatus::Canceled => Ok(Some(canceled_outcome(record))),
+        _ => Ok(Some(pending_outcome(record, task_id, Vec::new()))),
+    }
+}
+
+async fn dispatch_pixverse(
+    adapter: &VideoGenerationProviderAdapter,
+    record: &GenerationRecord,
+    inputs: &GenerationCommandInputs,
+) -> Result<GenerationDispatchOutcome, GenerationsError> {
+    if record.operation_type != "text_to_video" {
+        return Err(GenerationsError::InvalidInput(format!(
+            "pixverse video does not support operation {:?}",
+            record.operation_type
+        )));
+    }
+    let model = required_video_model(inputs, "pixverse")?;
+    let request = PixverseVideoGenerationRequest {
+        model: model.clone(),
+        prompt: inputs.prompt.clone(),
+        duration: video_duration_seconds(inputs, 5.0),
+        quality: inputs
+            .quality
+            .clone()
+            .or_else(|| inputs.resolution.clone())
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "720p".to_string()),
+        aspect_ratio: inputs
+            .aspect_ratio
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "16:9".to_string()),
+        seed: inputs.seed,
+        generate_audio_switch: inputs.audio,
+        generate_multi_clip_switch: None,
+        webhook_id: None,
+    };
+    let response = adapter
+        .gateway
+        .pixverse_create_video_generation(&request)
+        .await
+        .map_err(crate::media_sdk_error)?;
+    let error = pixverse_error(
+        response.err_code,
+        response.err_msg.as_deref(),
+        &response.error,
+    );
+    if let Some(error) = error.as_ref() {
+        return Err(GenerationsError::Provider(error.clone()));
+    }
+    let resp = response.resp.as_ref();
+    let task_id = resp
+        .and_then(|resp| resp.video_id.or(resp.id))
+        .map(|id| id.to_string())
+        .ok_or_else(|| {
+            GenerationsError::Provider(
+                "pixverse video task response is missing video_id".to_string(),
+            )
+        })?;
+    let status = resp.and_then(|resp| resp.status).map(pixverse_status);
+    finish_media_task_dispatch(
+        record,
+        "pixverse",
+        inputs,
+        Some(&task_id),
+        status,
+        pixverse_media(resp),
+        None,
+    )
+}
+
+fn pixverse_status(status: i64) -> &'static str {
+    match status {
+        1 => "succeeded",
+        5 => "running",
+        7 | 8 => "failed",
+        _ => "queued",
+    }
+}
+
+fn pixverse_error(
+    err_code: Option<i64>,
+    err_msg: Option<&str>,
+    error: &Option<cloudrouter_open_sdk::models::PixverseErrorDetail>,
+) -> Option<String> {
+    let code_failed = err_code.is_some_and(|code| code != 0);
+    let detail = error.as_ref().and_then(|error| error.message.clone());
+    if !code_failed && detail.is_none() {
+        return None;
+    }
+    let mut message = String::from("pixverse video task failed");
+    if let Some(detail) = detail.or_else(|| err_msg.map(str::to_string)) {
+        if !detail.trim().is_empty() {
+            message.push_str(": ");
+            message.push_str(detail.trim());
+        }
+    }
+    if let Some(code) = err_code.filter(|code| *code != 0) {
+        message.push_str(&format!(" (code {code})"));
+    }
+    Some(message)
+}
+
+fn pixverse_media(
+    resp: Option<&cloudrouter_open_sdk::models::PixverseTaskResp>,
+) -> Vec<ProviderGeneratedMedia> {
+    let Some(resp) = resp else {
+        return Vec::new();
+    };
+    if resp.status != Some(1) {
+        return Vec::new();
+    }
+    url_media(resp.url.clone().into_iter().collect())
+}
+
+fn pixverse_outcome(
+    record: &GenerationRecord,
+    task_id: &str,
+    task: &PixverseVideoGenerationTask,
+) -> GenerationDispatchOutcome {
+    let error = pixverse_error(task.err_code, task.err_msg.as_deref(), &task.error);
+    let resp = task.resp.as_ref();
+    let status = resp.and_then(|resp| resp.status).map(pixverse_status);
+    outcome_from_media_task(
+        record,
+        "pixverse",
+        Some(task_id),
+        status.or_else(|| error.as_ref().map(|_| "failed")),
+        pixverse_media(resp),
+        error,
+        None,
+    )
+}
+
+async fn dispatch_runway(
+    adapter: &VideoGenerationProviderAdapter,
+    record: &GenerationRecord,
+    inputs: &GenerationCommandInputs,
+) -> Result<GenerationDispatchOutcome, GenerationsError> {
+    let model = required_video_model(inputs, "runway")?;
+    let duration = Some(video_duration_seconds(inputs, 5.0));
+    let accepted = match record.operation_type.as_str() {
+        "text_to_video" => {
+            let request = RunwayTextToVideoRequest {
+                model: model.clone(),
+                prompt_text: inputs.prompt.clone(),
+                ratio: inputs.aspect_ratio.clone(),
+                duration,
+                seed: inputs.seed,
+                resolution: inputs.resolution.clone(),
+                negative_prompt: inputs.negative_prompt.clone(),
+                cfg_scale: inputs.cfg_scale,
+                audio: inputs.audio,
+                output_format: inputs.output_format.clone(),
+                ..Default::default()
+            };
+            adapter.gateway.runway_create_text_to_video(&request).await
+        }
+        "image_to_video" => {
+            let Some(image) = first_video_reference_image(inputs) else {
+                return Err(GenerationsError::InvalidInput(
+                    "runway image_to_video requires a reference image".to_string(),
+                ));
+            };
+            if inputs
+                .reference_image_tail
+                .as_deref()
+                .is_some_and(|tail| !tail.trim().is_empty())
+            {
+                return Err(GenerationsError::InvalidInput(
+                    "runway image_to_video does not support a last-frame image".to_string(),
+                ));
+            }
+            let request = RunwayImageToVideoRequest {
+                model: model.clone(),
+                prompt_image: image,
+                prompt_text: (!inputs.prompt.trim().is_empty()).then(|| inputs.prompt.clone()),
+                ratio: inputs.aspect_ratio.clone(),
+                duration,
+                seed: inputs.seed,
+                resolution: inputs.resolution.clone(),
+                negative_prompt: inputs.negative_prompt.clone(),
+                cfg_scale: inputs.cfg_scale,
+                audio: inputs.audio,
+                output_format: inputs.output_format.clone(),
+                ..Default::default()
+            };
+            adapter.gateway.runway_create_image_to_video(&request).await
+        }
+        other => {
+            return Err(GenerationsError::InvalidInput(format!(
+                "runway video does not support operation {other:?}"
+            )));
+        }
+    }
+    .map_err(crate::media_sdk_error)?;
+    finish_media_task_dispatch(
+        record,
+        "runway",
+        inputs,
+        Some(accepted.id.as_str()),
+        None,
+        Vec::new(),
+        None,
+    )
+}
+
+async fn dispatch_xai(
+    adapter: &VideoGenerationProviderAdapter,
+    record: &GenerationRecord,
+    inputs: &GenerationCommandInputs,
+) -> Result<GenerationDispatchOutcome, GenerationsError> {
+    let response = if record.operation_type == "video_extend" {
+        let video_url = inputs
+            .reference_videos
+            .iter()
+            .find(|url| !url.trim().is_empty())
+            .cloned()
+            .or_else(|| {
+                inputs
+                    .audio_url
+                    .clone()
+                    .filter(|url| !url.trim().is_empty())
+            });
+        let Some(video_url) = video_url else {
+            return Err(GenerationsError::InvalidInput(
+                "xai video_extend requires a reference video".to_string(),
+            ));
+        };
+        let request = XaiVideoExtensionRequest {
+            prompt: inputs.prompt.clone(),
+            video: XaiVideoInput {
+                url: Some(video_url),
+                file_id: None,
+            },
+            model: (!inputs.model.trim().is_empty()).then(|| inputs.model.clone()),
+            duration: inputs
+                .duration_seconds
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .map(|value| value.round() as i64),
+            ..Default::default()
+        };
+        adapter.gateway.xai_create_video_extension(&request).await
+    } else {
+        let first_frame = (record.operation_type == "image_to_video")
+            .then(|| first_video_reference_image(inputs))
+            .flatten();
+        if record.operation_type == "image_to_video" && first_frame.is_none() {
+            return Err(GenerationsError::InvalidInput(
+                "xai image_to_video requires a reference image".to_string(),
+            ));
+        }
+        let request = XaiVideoGenerationRequest {
+            prompt: (!inputs.prompt.trim().is_empty()).then(|| inputs.prompt.clone()),
+            model: (!inputs.model.trim().is_empty()).then(|| inputs.model.clone()),
+            aspect_ratio: inputs.aspect_ratio.clone(),
+            resolution: inputs.resolution.clone(),
+            duration: inputs
+                .duration_seconds
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .map(|value| value.round() as i64),
+            image: first_frame.map(|url| XaiImageUrl {
+                url: Some(url),
+                ..Default::default()
+            }),
+            reference_images: ((record.operation_type == "image_to_video")
+                && inputs.reference_images.len() > 1)
+                .then(|| {
+                    inputs
+                        .reference_images
+                        .iter()
+                        .filter(|url| !url.trim().is_empty())
+                        .map(|url| XaiImageUrl {
+                            url: Some(url.clone()),
+                            ..Default::default()
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            reference_audios: (!inputs.reference_videos.is_empty())
+                .then(|| inputs.reference_videos.clone()),
+            ..Default::default()
+        };
+        adapter.gateway.xai_create_video_generation(&request).await
+    }
+    .map_err(crate::media_sdk_error)?;
+    finish_media_task_dispatch(
+        record,
+        "xai",
+        inputs,
+        Some(response.request_id.as_str()),
+        None,
+        Vec::new(),
+        None,
+    )
+}
+
+async fn dispatch_zhipu(
+    adapter: &VideoGenerationProviderAdapter,
+    record: &GenerationRecord,
+    inputs: &GenerationCommandInputs,
+) -> Result<GenerationDispatchOutcome, GenerationsError> {
+    let model = required_video_model(inputs, "zhipu")?;
+    let image_url = if record.operation_type == "image_to_video" {
+        let Some(image) = first_video_reference_image(inputs) else {
+            return Err(GenerationsError::InvalidInput(
+                "zhipu image_to_video requires a reference image".to_string(),
+            ));
+        };
+        Some(image)
+    } else if record.operation_type == "text_to_video" {
+        None
+    } else {
+        return Err(GenerationsError::InvalidInput(format!(
+            "zhipu video does not support operation {:?}",
+            record.operation_type
+        )));
+    };
+    let request = ZhipuVideoGenerationRequest {
+        model: model.clone(),
+        prompt: (!inputs.prompt.trim().is_empty()).then(|| inputs.prompt.clone()),
+        image_url,
+        duration: inputs
+            .duration_seconds
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .map(|value| value.round() as i64),
+        size: inputs.size.clone(),
+        quality: inputs.quality.clone(),
+        watermark_enabled: inputs.watermark,
+        with_audio: inputs.audio,
+        ..Default::default()
+    };
+    let task = adapter
+        .gateway
+        .zhipu_create_video_generation(&request)
+        .await
+        .map_err(crate::media_sdk_error)?;
+    finish_media_task_dispatch(
+        record,
+        "zhipu",
+        inputs,
+        task.id.as_deref(),
+        task.task_status.as_deref(),
+        zhipu_video_media(&task),
+        None,
+    )
+}
+
 fn outcome_from_openai_video(
     record: &GenerationRecord,
     video: &cloudrouter_open_sdk::models::OpenAiVideo,
@@ -1246,8 +2283,8 @@ mod video_lifecycle_tests {
     use std::sync::Arc;
 
     use cloudrouter_open_sdk::models::{
-        KlingVideoGenerationTask, OpenAiVideo, ProviderGeneratedMedia, ViduTemplateTask,
-        ViduCreation, ViduTaskCreationsResponse, VolcengineContentGenerationTaskCreateResponse,
+        KlingVideoGenerationTask, OpenAiVideo, ProviderGeneratedMedia, ViduCreation,
+        ViduTaskCreationsResponse, ViduTemplateTask, VolcengineContentGenerationTaskCreateResponse,
     };
     use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
     use sdkwork_intelligence_generations_service::domain::models::{

@@ -81,11 +81,11 @@ fn context() -> GenerationsRequestContext {
 const REJECTION_CASES: &[RejectionCase] = &[
     RejectionCase {
         label: "image",
-        unwired_vendors: &["suno", "elevenlabs"],
+        unwired_vendors: &["suno", "elevenlabs", "mureka"],
     },
     RejectionCase {
         label: "video",
-        unwired_vendors: &["suno", "minimax", "elevenlabs"],
+        unwired_vendors: &["suno", "elevenlabs", "mureka", "stability_ai"],
     },
     RejectionCase {
         label: "music",
@@ -93,7 +93,7 @@ const REJECTION_CASES: &[RejectionCase] = &[
     },
     RejectionCase {
         label: "voice/speech",
-        unwired_vendors: &["suno", "kling", "vidu"],
+        unwired_vendors: &["suno", "kling", "vidu", "stability_ai"],
     },
     RejectionCase {
         label: "sfx",

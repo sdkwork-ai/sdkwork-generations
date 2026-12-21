@@ -36,7 +36,7 @@ Target: `generations.images.textToImage`.
 | Field | Mapping |
 |---|---|
 | `prompt` (required) | `body.prompt` |
-| `vendor` | Optional non-empty string -> `body.parameters.vendor` |
+| `vendor` | Optional non-empty string -> `body.parameters.vendor` (`openai`, `nano-banana`/google, `vidu`, `kling`/kuaishou, `volcengine`/`jimeng`, `minimax`, `alibaba`, `black_forest_labs`, `runway`, `stability_ai`, `xai`, or `zhipu`; use the model's `vendorCode` / model prefix when present) |
 | `size` | `body.parameters.size` |
 | `aspectRatio` | `body.parameters.generationConfig.aspectRatio` |
 | `resolution` | `body.parameters.generationConfig.resolution` (vendor tier such as `1K` or `2K`) |
@@ -83,11 +83,11 @@ Target: `generations.videos.textToVideo` when `referenceImages` is absent or emp
 | `referenceImages` | Ordered URL array -> `body.parameters.referenceImages[]` entries `{"url":"..."}` |
 | `lastFrame` | URL -> `body.parameters.imageTail`; requires a first-frame reference |
 | `referenceAssets` | Only for video actions: alternating `[role, url]` strings, using `first_frame`, `last_frame`, `audio`, and `video` -> `body.parameters.referenceAssets[]` entries `{"role":"...","url":"..."}` |
-| `vendor` | `body.parameters.vendor` |
+| `vendor` | `body.parameters.vendor` (`openai`, `nano-banana`, `kling`, `vidu`, `volcengine`/`jimeng`, `alibaba`, `black_forest_labs`, `luma_ai`, `minimax`, `pixverse`, `runway`, `xai`, or `zhipu`; use the model's `vendorCode` / model prefix when present) |
 | `durationSeconds` | Positive integer -> `body.parameters.generationConfig.durationSeconds` |
 | `aspectRatio` | `body.parameters.generationConfig.aspectRatio` |
 | `resolution` | `body.parameters.generationConfig.resolution` |
-| `watermark` | `body.parameters.watermark` (Vidu and Volcengine/Seedance only; other video vendors reject it) |
+| `watermark` | `body.parameters.watermark` (Vidu, Volcengine/Seedance, and Zhipu only; other video vendors reject it) |
 | `seed` | Safe integer -> `body.parameters.seed` |
 | `negativePrompt` | `body.parameters.negativePrompt` |
 | `mode` | `body.parameters.mode` |
@@ -105,7 +105,7 @@ Target: `generations.videos.avatar`. Supply exactly one of `prompt` or `audioUrl
 | `audioUrl` | Driving audio URL -> `body.parameters.audioUrl` |
 | `referenceImages` (required) | Portrait image URL array -> `body.parameters.referenceImages[]` |
 | `language` | `body.parameters.language` |
-| `vendor` | `body.parameters.vendor` |
+| `vendor` | `body.parameters.vendor` (`kling` only) |
 
 ### `video.extend`
 
@@ -143,7 +143,7 @@ Target: `generations.music.lyricsToMusic` when `lyrics` is present, otherwise
 | `prompt` | `body.prompt` (empty string when only lyrics are supplied) |
 | `lyrics` | `body.parameters.lyrics` |
 | `audioUrl` | `body.parameters.audioUrl` (reference audio for MiniMax music-cover or Mureka; Suno and ElevenLabs reject it) |
-| `vendor` | `body.parameters.vendor` |
+| `vendor` | `body.parameters.vendor` (`suno`, `minimax`, `elevenlabs`, `mureka`, or `stability_ai`; use the model's `vendorCode` / model prefix when present) |
 | `tags` | `body.parameters.tags` |
 | `title` | `body.parameters.title` |
 | `durationSeconds` | Positive number -> `body.parameters.generationConfig.durationSeconds` |
@@ -174,7 +174,7 @@ Target: `generations.voice.speech`.
 | Field | Mapping |
 |---|---|
 | `text` (required) | `body.prompt` |
-| `vendor` | `body.parameters.vendor` (`openai`, `elevenlabs`, `volcengine`, or `minimax`; use the model's `vendorCode` / model prefix when present) |
+| `vendor` | `body.parameters.vendor` (`openai`, `elevenlabs`, `volcengine`, `jimeng`, `minimax`, `alibaba`, or `bytedance`; use the model's `vendorCode` / model prefix when present) |
 | `voice` | `body.parameters.voice` |
 | `responseFormat` | `body.parameters.responseFormat` |
 | `voiceId` | `body.parameters.voiceId` (required by some vendors; use the vendor's real ID, not a display name) |
@@ -200,7 +200,7 @@ and never accepts a generation payload. Fields:
 
 | Field | Meaning |
 |---|---|
-| `vendor` | Optional provider filter (`openai`, `elevenlabs`, `volcengine`, `minimax`) |
+| `vendor` | Optional provider filter (`openai`, `elevenlabs`, `volcengine`, `jimeng`, `minimax`, `alibaba`, `bytedance`) |
 | `model` | Optional model filter; matches `catalogKey`, the wire model, or a bound model suffix |
 | `q` | Optional case-insensitive search over voice display name, id, catalog key, and vendor |
 | `includeDynamic` | Boolean; include `selectable:false` vendor voice-library markers (default false) |

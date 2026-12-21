@@ -11,9 +11,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use cloudrouter_open_sdk::models::{
-    ElevenLabsTextToSpeechRequest, ElevenLabsVoiceSettings, MinimaxTextToSpeechRequest,
-    OpenAiAudioTranscriptionRequest, OpenAiAudioTranslationRequest, OpenAiFileReferenceInput,
-    OpenAiSpeechCreateRequest,
+    AlibabaSpeechInput, AlibabaSpeechRequest, BytedanceSpeechRequest, BytedanceTtsAudioParams,
+    BytedanceTtsRequestParams, ElevenLabsTextToSpeechRequest, ElevenLabsVoiceSettings,
+    MinimaxTextToSpeechRequest, OpenAiAudioTranscriptionRequest, OpenAiAudioTranslationRequest,
+    OpenAiFileReferenceInput, OpenAiSpeechCreateRequest,
 };
 use sdkwork_intelligence_generations_service::context::GenerationsRequestContext;
 use sdkwork_intelligence_generations_service::domain::models::{
@@ -28,7 +29,7 @@ use sdkwork_utils_rust::caller_identity::CallerCredentials;
 
 use crate::gateway::MediaSdkGateway;
 use crate::vendor::{resolve_vendor, GenerationCommandInputs, VendorSelection};
-use crate::{succeeded_outcome, with_resolved_vendor};
+use crate::{succeeded_outcome, vendor_failure_message, with_resolved_vendor};
 
 /// Voice generation provider dispatching through the media gateway.
 pub struct VoiceGenerationProviderAdapter {
@@ -104,11 +105,24 @@ impl GenerationProvider for VoiceGenerationProviderAdapter {
         };
         let selection = resolve_vendor(command, &self.default_vendor);
         let inputs = GenerationCommandInputs::from_command(command, &selection);
+        // Seed TTS (`bytedance`) is its own speech surface even though the
+        // image/video alias table maps `bytedance` catalog models onto the
+        // Volcengine Ark gateway. Detect the raw speech vendor before that
+        // alias applies so a Seed TTS voice reaches `/bytedance/.../tts`.
+        let raw_vendor = raw_speech_vendor(command, &self.default_vendor);
+        let vendor = if matches!(
+            raw_vendor.as_str(),
+            "bytedance" | "byte_dance" | "byte-dance"
+        ) {
+            "bytedance".to_string()
+        } else {
+            selection.vendor.clone()
+        };
         // Persist the resolved vendor so reads/reporting attribute the record
         // to the surface that dispatched it (mirrors the image adapter).
-        let record = with_resolved_vendor(record, &selection.vendor);
+        let record = with_resolved_vendor(record, &vendor);
         match record.operation_type.as_str() {
-            "speech" => match selection.vendor.as_str() {
+            "speech" => match vendor.as_str() {
                 "openai" => {
                     self::surfaces::dispatch_speech_openai(provider, &record, &inputs).await
                 }
@@ -127,6 +141,12 @@ impl GenerationProvider for VoiceGenerationProviderAdapter {
                 "minimax" => {
                     self::surfaces::dispatch_speech_minimax(provider, &record, &inputs).await
                 }
+                "alibaba" => {
+                    self::surfaces::dispatch_speech_alibaba(provider, &record, &inputs).await
+                }
+                "bytedance" => {
+                    self::surfaces::dispatch_speech_bytedance(provider, &record, &inputs).await
+                }
                 other => Err(GenerationsError::Provider(format!(
                     "voice vendor {other:?} is not supported by the generations provider adapter"
                 ))),
@@ -138,6 +158,28 @@ impl GenerationProvider for VoiceGenerationProviderAdapter {
             ))),
         }
     }
+}
+
+/// Speech vendor before the image/video alias table is applied.
+fn raw_speech_vendor(command: &CreateGenerationCommandRequest, default_vendor: &str) -> String {
+    command
+        .parameters
+        .as_ref()
+        .and_then(|parameters| parameters.get("vendor"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|vendor| !vendor.is_empty())
+        .map(str::to_ascii_lowercase)
+        .or_else(|| {
+            command
+                .model
+                .as_deref()
+                .and_then(|model| model.split_once('/'))
+                .map(|(prefix, model)| (prefix.trim(), model.trim()))
+                .filter(|(prefix, model)| !prefix.is_empty() && !model.is_empty())
+                .map(|(prefix, _)| prefix.to_ascii_lowercase())
+        })
+        .unwrap_or_else(|| default_vendor.trim().to_ascii_lowercase())
 }
 
 /// Vendor surfaces for speech synthesis, split out of the trait impl.
@@ -269,6 +311,170 @@ mod surfaces {
         let mut usage = GenerationUsage::new("volcengine");
         usage.model = Some(model);
         let _ = selection;
+        Ok(succeeded_outcome(
+            record,
+            vec![audio_result(record, &data_url(&bytes, mime), mime, None)],
+            Some(usage),
+            Vec::new(),
+        ))
+    }
+
+    /// Alibaba DashScope Qwen-Audio-TTS / CosyVoice: a synchronous REST call
+    /// that answers an audio URL.
+    pub(super) async fn dispatch_speech_alibaba(
+        adapter: &VoiceGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        if inputs.seed.is_some()
+            || inputs.stability.is_some()
+            || inputs.similarity.is_some()
+            || inputs.style.is_some()
+            || inputs.emotion.is_some()
+            || inputs.audio_format.is_some()
+            || inputs.sample_rate.is_some()
+            || inputs.audio_bitrate.is_some()
+            || inputs.speed.is_some()
+        {
+            return Err(GenerationsError::InvalidInput(
+                "alibaba speech does not support speed, seed, stability, similarity, style, emotion, audioFormat, sampleRate, or audioBitrate; omit those controls"
+                    .to_string(),
+            ));
+        }
+        let Some(voice) = inputs
+            .voice_id
+            .clone()
+            .or_else(|| inputs.voice.clone())
+            .or_else(|| adapter.default_voice_id.clone())
+        else {
+            return Err(GenerationsError::InvalidInput(
+                "alibaba speech requires a voiceId or voice".to_string(),
+            ));
+        };
+        let model = model_or_default_with(adapter, inputs, "qwen3-tts-flash");
+        let request = AlibabaSpeechRequest {
+            model: model.clone(),
+            input: AlibabaSpeechInput {
+                text: inputs.prompt.clone(),
+                voice,
+                instructions: None,
+                language_type: inputs.language.clone(),
+                optimize_instructions: None,
+            },
+            parameters: None,
+        };
+        let response = adapter
+            .gateway
+            .alibaba_create_speech(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        if let Some(code) = response
+            .code
+            .as_deref()
+            .map(str::trim)
+            .filter(|code| !code.is_empty())
+        {
+            return Err(GenerationsError::Provider(vendor_failure_message(
+                "alibaba speech synthesis failed",
+                Some(code),
+            )));
+        }
+        let url = alibaba_speech_url(response.output.as_ref());
+        let Some(url) = url else {
+            let finish_reason = response
+                .output
+                .as_ref()
+                .and_then(|output| output.get("finish_reason"))
+                .and_then(serde_json::Value::as_str);
+            return Err(GenerationsError::Provider(vendor_failure_message(
+                "alibaba speech synthesis returned no audio",
+                finish_reason,
+            )));
+        };
+        let mime = audio_mime_from_format(
+            inputs
+                .response_format
+                .as_deref()
+                .or(inputs.audio_format.as_deref()),
+        );
+        let mut usage = GenerationUsage::new("alibaba");
+        usage.model = Some(model);
+        Ok(succeeded_outcome(
+            record,
+            vec![audio_result(record, &url, mime, None)],
+            Some(usage),
+            Vec::new(),
+        ))
+    }
+
+    /// ByteDance Seed TTS 2.0: the vendor streams NDJSON base64 audio frames;
+    /// the gateway joins them into one complete audio buffer.
+    pub(super) async fn dispatch_speech_bytedance(
+        adapter: &VoiceGenerationProviderAdapter,
+        record: &GenerationRecord,
+        inputs: &GenerationCommandInputs,
+    ) -> Result<GenerationDispatchOutcome, GenerationsError> {
+        if inputs.seed.is_some()
+            || inputs.stability.is_some()
+            || inputs.similarity.is_some()
+            || inputs.style.is_some()
+            || inputs.emotion.is_some()
+            || inputs.audio_bitrate.is_some()
+            || inputs.speed.is_some()
+        {
+            return Err(GenerationsError::InvalidInput(
+                "bytedance speech does not support speed, seed, stability, similarity, style, emotion, or audioBitrate; omit those controls"
+                    .to_string(),
+            ));
+        }
+        let Some(speaker) = inputs
+            .voice_id
+            .clone()
+            .or_else(|| inputs.voice.clone())
+            .or_else(|| adapter.default_voice_id.clone())
+        else {
+            return Err(GenerationsError::InvalidInput(
+                "bytedance speech requires a voiceId or voice".to_string(),
+            ));
+        };
+        let model = model_or_default_with(adapter, inputs, "seed-tts-2.0");
+        let format = inputs
+            .response_format
+            .clone()
+            .or_else(|| inputs.audio_format.clone())
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "mp3".to_string());
+        let request = BytedanceSpeechRequest {
+            req_params: BytedanceTtsRequestParams {
+                text: inputs.prompt.clone(),
+                speaker,
+                model: Some(model.clone()),
+                audio_params: BytedanceTtsAudioParams {
+                    format: format.clone(),
+                    sample_rate: inputs.sample_rate.unwrap_or(24_000),
+                    loudness_rate: None,
+                    speech_rate: None,
+                },
+                additions: None,
+                pronunciation_dict: None,
+                ssml: None,
+                tone: None,
+            },
+        };
+        let bytes = adapter
+            .gateway
+            .bytedance_create_speech(&request)
+            .await
+            .map_err(crate::media_sdk_error)?;
+        if bytes.is_empty() {
+            return Err(GenerationsError::Provider(
+                "bytedance speech synthesis returned no audio bytes".to_string(),
+            ));
+        }
+        let mime = audio_mime_from_format(Some(format.as_str()));
+        let mut usage = GenerationUsage::new("bytedance");
+        usage.model = Some(model);
         Ok(succeeded_outcome(
             record,
             vec![audio_result(record, &data_url(&bytes, mime), mime, None)],
@@ -557,6 +763,21 @@ fn decode_hex_audio(value: &str) -> Result<Vec<u8>, GenerationsError> {
         bytes.push(((high << 4) | low) as u8);
     }
     Ok(bytes)
+}
+
+/// Extract the synthesized audio URL from an Alibaba DashScope `output`
+/// object (`{ "audio": { "url": ... }, "finish_reason": ... }`).
+fn alibaba_speech_url(output: Option<&serde_json::Value>) -> Option<String> {
+    let output = output?;
+    let audio = output.get("audio");
+    let url = audio
+        .and_then(|audio| audio.get("url"))
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| output.get("audio_url").and_then(serde_json::Value::as_str))
+        .or_else(|| output.get("url").and_then(serde_json::Value::as_str))
+        .or_else(|| audio.and_then(serde_json::Value::as_str))?;
+    let url = url.trim();
+    (!url.is_empty()).then(|| url.to_string())
 }
 
 /// Map a requested response format onto the audio content type.

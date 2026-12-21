@@ -474,3 +474,24 @@ test('missing bridge produces a typed failure and the delivered artifact is not 
     assert.equal(captured(context).length, 0);
   });
 });
+
+test('new media vendors pass through without being rejected or rewritten', () => {
+  const cases = [
+    ['image.generate', { prompt: 'A canal at dawn', vendor: 'runway' }, 'runway'],
+    ['image.generate', { prompt: 'A canal at dawn', vendor: 'zhipu' }, 'zhipu'],
+    ['video.generate', { prompt: 'A paper plane', vendor: 'luma_ai' }, 'luma_ai'],
+    ['video.generate', { prompt: 'A paper plane', vendor: 'pixverse' }, 'pixverse'],
+    ['music.generate', { prompt: 'Warm folk', vendor: 'stability_ai' }, 'stability_ai'],
+    ['speech.generate', { text: 'Welcome', vendor: 'alibaba', voiceId: 'Cherry' }, 'alibaba'],
+    ['speech.generate', { text: 'Welcome', vendor: 'bytedance', voiceId: 'zh_female_cancan_mars' }, 'bytedance'],
+  ];
+  for (const [action, input, vendor] of cases) {
+    withFixture(context => {
+      const response = output(run(context, 'run.mjs', { ...input, action }));
+      assert.equal(response.status, 'ok', `${action} ${vendor}`);
+      const create = captured(context).find(request => request.target.operationId !== 'generations.retrieve' && request.target.operationId !== 'generations.results.list');
+      assert.ok(create, `${action} ${vendor} create request captured`);
+      assert.equal(create.input.body.parameters.vendor, vendor, `${action} ${vendor}`);
+    });
+  }
+});

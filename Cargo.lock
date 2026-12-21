@@ -2572,6 +2572,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "cloudrouter-open-sdk",
+ "reqwest 0.13.5",
  "sdkwork-intelligence-generations-service",
  "sdkwork-utils-rust",
  "serde",
