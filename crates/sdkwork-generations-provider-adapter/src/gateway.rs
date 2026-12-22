@@ -1351,7 +1351,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<ViduImageGenerationTask, SdkworkError> {
         self.client()?
             .images_vidu()
-            .create_ent_v2_reference2image(body)
+            .create_reference2image(body)
             .await
     }
 
@@ -1361,7 +1361,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<ViduTaskCreationsResponse, SdkworkError> {
         self.client()?
             .videos_vidu()
-            .list_ent_v2_tasks_creations(task_id)
+            .retrieve_creations(task_id)
             .await
     }
 
@@ -1387,7 +1387,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         &self,
         task_id: &str,
     ) -> Result<ProviderImageGenerationTask, SdkworkError> {
-        let task = self.client()?.images_kling().list_v1_tasks(task_id).await?;
+        let task = self.client()?.images().list_generations(task_id).await?;
         Ok(provider_image_task_from_kling(task))
     }
 
@@ -1416,8 +1416,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         output_format: Option<&str>,
     ) -> Result<ElevenLabsSoundGenerationResponse, SdkworkError> {
         self.client()?
-            .audio_elevenlabs()
-            .create_v1_sound_generation(body, output_format)
+            .sound_generation().create_sound_generation(body, output_format)
             .await
     }
 
@@ -1459,7 +1458,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<ViduAudioGenerationTask, SdkworkError> {
         self.client()?
             .audio_vidu()
-            .create_ent_v2_text2audio(body)
+            .create_text2audio(body)
             .await
     }
 
@@ -1472,7 +1471,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         // separate query method would be a duplicate call path.
         self.client()?
             .videos_vidu()
-            .list_ent_v2_tasks_creations(task_id)
+            .retrieve_creations(task_id)
             .await
     }
 
@@ -1493,8 +1492,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         output_format: Option<&str>,
     ) -> Result<ElevenLabsTextToSpeechResponse, SdkworkError> {
         self.client()?
-            .audio_elevenlabs()
-            .create_v1_text_to_speech(voice_id, body, output_format)
+            .text_to_speech().create_text_to_speech(voice_id, body, output_format)
             .await
     }
 
@@ -1503,8 +1501,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &OpenAiSpeechCreateRequest,
     ) -> Result<Vec<u8>, SdkworkError> {
         self.client()?
-            .audio_volcengine()
-            .create_api_v3_audio_speech(body)
+            .audio_volcengine().create_speech(body)
             .await
     }
 
@@ -1513,8 +1510,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &MiniMaxMusicGenerationRequest,
     ) -> Result<MiniMaxMusicGenerationResponse, SdkworkError> {
         self.client()?
-            .music_minimax()
-            .create_v1_music_generation(body)
+            .music_generation().create_music_generation(body)
             .await
     }
 
@@ -1541,8 +1537,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &KlingVideoGenerationRequest,
     ) -> Result<KlingVideoGenerationTask, SdkworkError> {
         self.client()?
-            .videos_kling()
-            .create_v1_videos_generation(body)
+            .video().create_text2video(body)
             .await
     }
 
@@ -1551,8 +1546,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         task_id: &str,
     ) -> Result<KlingVideoGenerationTask, SdkworkError> {
         self.client()?
-            .videos_kling()
-            .list_v1_videos_generations(task_id)
+            .video().list_text2video(task_id)
             .await
     }
 
@@ -1561,8 +1555,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &KlingAvatarCreateRequest,
     ) -> Result<KlingVideoGenerationTask, SdkworkError> {
         self.client()?
-            .videos_kling()
-            .create_v1_videos_avatar(body)
+            .video().create_avatar_image2video(body)
             .await
     }
 
@@ -1571,8 +1564,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &KlingMotionControlRequest,
     ) -> Result<KlingVideoGenerationTask, SdkworkError> {
         self.client()?
-            .videos_kling()
-            .create_v1_videos_motion_control(body)
+            .videos_kling().create_kling_2(body)
             .await
     }
 
@@ -1582,7 +1574,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<ViduTemplateTask, SdkworkError> {
         self.client()?
             .videos_vidu()
-            .create_ent_v2_template(body)
+            .create_template(body)
             .await
     }
 
@@ -1592,7 +1584,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<ViduVideoGenerationTask, SdkworkError> {
         self.client()?
             .videos_vidu()
-            .create_ent_v2_text2video(body)
+            .create_text2video(body)
             .await
     }
 
@@ -1602,7 +1594,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<ViduVideoGenerationTask, SdkworkError> {
         self.client()?
             .videos_vidu()
-            .create_ent_v2_img2video(body)
+            .create_img2video(body)
             .await
     }
 
@@ -1612,7 +1604,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<ViduVideoGenerationTask, SdkworkError> {
         self.client()?
             .videos_vidu()
-            .create_ent_v2_reference2video(body)
+            .create_reference2video(body)
             .await
     }
 
@@ -1622,7 +1614,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<ViduVideoGenerationTask, SdkworkError> {
         self.client()?
             .videos_vidu()
-            .create_ent_v2_start_end2video(body)
+            .create_start_end2video(body)
             .await
     }
 
@@ -1632,7 +1624,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<ViduTaskCreationsResponse, SdkworkError> {
         self.client()?
             .videos_vidu()
-            .list_ent_v2_tasks_creations(task_id)
+            .retrieve_creations(task_id)
             .await
     }
 
@@ -1710,8 +1702,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &SunoMusicGenerationRequest,
     ) -> Result<SunoMusicGenerationResponse, SdkworkError> {
         self.client()?
-            .music_suno()
-            .create_v1_music_generation(body)
+            .music().create_generation(body)
             .await
     }
 
@@ -1720,8 +1711,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         task_id: &str,
     ) -> Result<SunoMusicGenerationTaskResponse, SdkworkError> {
         self.client()?
-            .music_suno()
-            .list_v1_music_generations(task_id)
+            .music().list_generations(task_id)
             .await
     }
 
@@ -1731,8 +1721,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         output_format: Option<&str>,
     ) -> Result<Vec<u8>, SdkworkError> {
         self.client()?
-            .music_elevenlabs()
-            .create_v1_music(body, output_format)
+            .music().create(body, output_format)
             .await
     }
 
@@ -1741,8 +1730,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &MurekaMusicGenerationRequest,
     ) -> Result<MurekaMusicGenerationTask, SdkworkError> {
         self.client()?
-            .music_mureka()
-            .create_v1_song_generate(body)
+            .song().create_generate(body)
             .await
     }
 
@@ -1751,8 +1739,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         task_id: &str,
     ) -> Result<MurekaMusicGenerationTask, SdkworkError> {
         self.client()?
-            .music_mureka()
-            .list_v1_song_query(task_id)
+            .song().list_query(task_id)
             .await
     }
 
@@ -1767,7 +1754,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         &self,
         body: &MinimaxTextToSpeechRequest,
     ) -> Result<MinimaxTextToSpeechResponse, SdkworkError> {
-        self.client()?.audio_minimax().create_v1_t2a_v(body).await
+        self.client()?.t2a_v2().create_t2a_v(body).await
     }
 
     async fn openai_create_transcription(
@@ -1791,8 +1778,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &AlibabaImageGenerationRequest,
     ) -> Result<AlibabaImageGenerationResponse, SdkworkError> {
         self.client()?
-            .images_alibaba()
-            .create_api_v1_services_aigc_text2image_image_synthesi(body, "enable")
+            .images_alibaba().create_image_synthesis(body, "enable")
             .await
     }
 
@@ -1801,8 +1787,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         task_id: &str,
     ) -> Result<AlibabaVideoGenerationTask, SdkworkError> {
         self.client()?
-            .videos_alibaba()
-            .list_api_v1_tasks(task_id)
+            .videos_alibaba().retrieve_tasks(task_id)
             .await
     }
 
@@ -1811,8 +1796,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &AlibabaVideoGenerationRequest,
     ) -> Result<AlibabaVideoGenerationResponse, SdkworkError> {
         self.client()?
-            .videos_alibaba()
-            .create_api_v1_services_aigc_video_generation_video_synthesi(body, "enable")
+            .videos_alibaba().create_video_synthesis(body, "enable")
             .await
     }
 
@@ -1822,8 +1806,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &BlackForestLabsImageGenerationRequest,
     ) -> Result<BlackForestLabsImageGenerationTask, SdkworkError> {
         self.client()?
-            .images_black_forest_labs()
-            .create_flux_model(model, body)
+            .flux_model().create_flux_model(model, body)
             .await
     }
 
@@ -1832,8 +1815,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         id: &str,
     ) -> Result<BlackForestLabsImageGenerationTask, SdkworkError> {
         self.client()?
-            .images_black_forest_labs()
-            .list_get_result(Some(id))
+            .get_result().list_get_result(Some(id))
             .await
     }
 
@@ -1842,8 +1824,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &BlackForestLabsVideoGenerationRequest,
     ) -> Result<BlackForestLabsVideoGenerationTask, SdkworkError> {
         self.client()?
-            .videos_black_forest_labs()
-            .create_flux_3_video(body)
+            .flux3_video().create_flux_3_video(body)
             .await
     }
 
@@ -1852,8 +1833,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &RunwayTextToImageRequest,
     ) -> Result<RunwayTaskAccepted, SdkworkError> {
         self.client()?
-            .images_runway()
-            .create_v1_text_to_image(body, RUNWAY_API_VERSION)
+            .text_to_image().create_text_to_image(body, RUNWAY_API_VERSION)
             .await
     }
 
@@ -1862,8 +1842,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &RunwayTextToVideoRequest,
     ) -> Result<RunwayTaskAccepted, SdkworkError> {
         self.client()?
-            .videos_runway()
-            .create_v1_text_to_video(body, RUNWAY_API_VERSION)
+            .text_to_video().create_text_to_video(body, RUNWAY_API_VERSION)
             .await
     }
 
@@ -1872,8 +1851,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &RunwayImageToVideoRequest,
     ) -> Result<RunwayTaskAccepted, SdkworkError> {
         self.client()?
-            .videos_runway()
-            .create_v1_image_to_video(body, RUNWAY_API_VERSION)
+            .image_to_video().create_image_to_video(body, RUNWAY_API_VERSION)
             .await
     }
 
@@ -1919,7 +1897,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         &self,
         request_id: &str,
     ) -> Result<XaiDeferredImageResponse, SdkworkError> {
-        self.client()?.images_xai().list_v1_images(request_id).await
+        self.client()?.images().retrieve(request_id).await
     }
 
     async fn zhipu_create_image_generation(
@@ -1927,8 +1905,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &ZhipuImageGenerationRequest,
     ) -> Result<ZhipuImageGenerationResponse, SdkworkError> {
         self.client()?
-            .images_zhipu()
-            .create_api_paas_v4_images_generation(body)
+            .images_zhipu().create_generations(body)
             .await
     }
 
@@ -1937,8 +1914,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &LumaVideoGenerationRequest,
     ) -> Result<LumaVideoGenerationTask, SdkworkError> {
         self.client()?
-            .videos_luma_ai()
-            .create_generations(body)
+            .videos_luma_ai().create_video(body)
             .await
     }
 
@@ -1957,8 +1933,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &MinimaxVideoGenerationRequest,
     ) -> Result<MinimaxVideoGenerationTask, SdkworkError> {
         self.client()?
-            .videos_minimax()
-            .create_v1_video_generation(body)
+            .video_generation().create_video_generation(body)
             .await
     }
 
@@ -1967,8 +1942,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         task_id: &str,
     ) -> Result<MinimaxVideoGenerationTask, SdkworkError> {
         self.client()?
-            .videos_minimax()
-            .list_v1_query_video_generation(Some(task_id))
+            .query().list_video_generation(Some(task_id))
             .await
     }
 
@@ -1977,8 +1951,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         file_id: &str,
     ) -> Result<MinimaxFileRetrieveResponse, SdkworkError> {
         self.client()?
-            .videos_minimax()
-            .list_v1_files_retrieve(Some(file_id))
+            .files().list_retrieve(Some(file_id))
             .await
     }
 
@@ -1988,8 +1961,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<PixverseVideoGenerationResponse, SdkworkError> {
         let trace_id = uuid::Uuid::new_v4().to_string();
         self.client()?
-            .videos_pixverse()
-            .create_openapi_v2_video_text_generate(body, &trace_id)
+            .videos_pixverse().create_generate(body, &trace_id)
             .await
     }
 
@@ -1999,8 +1971,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
     ) -> Result<PixverseVideoGenerationTask, SdkworkError> {
         let trace_id = uuid::Uuid::new_v4().to_string();
         self.client()?
-            .videos_pixverse()
-            .list_openapi_v2_video_result(video_id, &trace_id)
+            .videos_pixverse().retrieve_result(video_id, &trace_id)
             .await
     }
 
@@ -2036,8 +2007,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         body: &ZhipuVideoGenerationRequest,
     ) -> Result<ZhipuVideoGenerationTask, SdkworkError> {
         self.client()?
-            .videos_zhipu()
-            .create_api_paas_v4_videos_generation(body)
+            .videos_zhipu().create_generations(body)
             .await
     }
 
@@ -2046,8 +2016,7 @@ impl MediaSdkGateway for CloudRouterMediaGateway {
         task_id: &str,
     ) -> Result<ZhipuVideoGenerationTask, SdkworkError> {
         self.client()?
-            .videos_zhipu()
-            .list_api_paas_v4_async_result(task_id)
+            .videos_zhipu().retrieve_async_result(task_id)
             .await
     }
 
