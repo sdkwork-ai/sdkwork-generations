@@ -252,13 +252,26 @@ pub async fn assemble_app_api_contribution() -> Result<ApiAssemblyContribution, 
 /// used for in-process dispatch and never be merged into the host router
 /// (which already mounts the contribution).
 pub async fn served_router_with_pool(pool: DatabasePool) -> Result<axum::Router, String> {
+    served_router_with_pool_and_pricing(pool, None).await
+}
+
+/// Served router variant that receives the host's credit estimator.
+///
+/// A gateway that mounts Generations as its own module composes Cloud Router
+/// in the same process but does not use Cloud Router's app router, so the
+/// `pricing/estimate` command needs the estimator injected here. `None` keeps
+/// the unconfigured port (HTTP 501).
+pub async fn served_router_with_pool_and_pricing(
+    pool: DatabasePool,
+    pricing_port: Option<Arc<dyn GenerationPricingPort>>,
+) -> Result<axum::Router, String> {
     let host = bootstrap_generations_database_with_pool(pool).await?;
     let pg_pool = host
         .as_postgres()
         .ok_or_else(|| "Generations assembly requires PostgreSQL".to_string())?
         .clone();
     install_http_service_registry().await;
-    let business_router = assemble_business_routes(pg_pool, None).await;
+    let business_router = assemble_business_routes(pg_pool, pricing_port).await;
     Ok(sdkwork_routes_generations_http_shared::build_served_combined_router(business_router).await)
 }
 
@@ -1794,6 +1807,17 @@ pub async fn web_module() -> Result<WebModule, String> {
 pub async fn web_module_with_pool(pool: DatabasePool) -> Result<WebModule, String> {
     Ok(WebModule::from_contribution(
         assemble_api_router_with_pool(pool).await?,
+    ))
+}
+
+/// Same as [`web_module_with_pool`] but with the host's credit estimator wired
+/// into `POST /app/v3/api/generations/pricing/estimate`.
+pub async fn web_module_with_pool_and_pricing(
+    pool: DatabasePool,
+    pricing_port: Option<Arc<dyn GenerationPricingPort>>,
+) -> Result<WebModule, String> {
+    Ok(WebModule::from_contribution(
+        assemble_api_router_with_pool_and_pricing(pool, pricing_port).await?,
     ))
 }
 

@@ -165,15 +165,61 @@ fn success_with(status: axum::http::StatusCode, data: Value) -> axum::response::
 fn failure(error: &GenerationsError) -> axum::response::Response {
     let status = axum::http::StatusCode::from_u16(error.status_code())
         .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    let code = error.platform_code();
+    let trace_id = trace_id();
+    // The structured log carries the full cause; the HTTP body carries the
+    // same trace id plus a client-safe detail, stage and reason so a caller can
+    // classify the failure without reading container logs.
+    if status.is_server_error() {
+        tracing::error!(
+            error.code = code,
+            http.status = status.as_u16(),
+            error.failed_stage = error.failed_stage(),
+            reason = %error,
+            "generations request failed"
+        );
+    } else {
+        tracing::warn!(
+            error.code = code,
+            http.status = status.as_u16(),
+            error.failed_stage = error.failed_stage(),
+            reason = %error,
+            "generations request rejected"
+        );
+    }
+    let mut problem = serde_json::json!({
+        "type": format!("https://docs.sdkwork.com/problems/{code}"),
+        "title": problem_title(status),
+        "status": status.as_u16(),
+        "detail": error.client_safe_detail(),
+        "code": code,
+        "traceId": trace_id,
+        "i18nKey": format!("errors.result.{code}"),
+        "failedStage": error.failed_stage(),
+    });
+    if let Some(reason) = error.client_safe_reason() {
+        problem["reason"] = Value::String(reason);
+    }
     (
         status,
-        axum::Json(serde_json::json!({
-            "code": error.platform_code(),
-            "message": error.to_string(),
-            "traceId": trace_id()
-        })),
+        [(axum::http::header::CONTENT_TYPE, "application/problem+json")],
+        axum::Json(problem),
     )
         .into_response()
+}
+
+/// RFC 9457 title for a generations failure status.
+fn problem_title(status: axum::http::StatusCode) -> &'static str {
+    match status.as_u16() {
+        400 => "Bad request",
+        404 => "Not found",
+        409 => "Conflict",
+        429 => "Too many requests",
+        501 => "Not implemented",
+        502 => "Bad gateway",
+        503 => "Service unavailable",
+        _ => "Internal server error",
+    }
 }
 
 /// Extract the request context from the request extension.
@@ -592,24 +638,79 @@ mod idempotency_header_tests {
             serde_json::json!({ "item": {} }),
         );
         assert_eq!(created.status(), axum::http::StatusCode::CREATED);
-        for (error, status, code) in [
-            (GenerationsError::InvalidInput("bad".into()), 400, 40001),
-            (GenerationsError::NotFound("missing".into()), 404, 40401),
-            (GenerationsError::Conflict("clash".into()), 409, 40901),
-            (GenerationsError::RateLimited("slow".into()), 429, 42901),
-            (GenerationsError::Provider("vendor".into()), 502, 50201),
-            (GenerationsError::PricingNotConfigured, 501, 50101),
+        for (error, status, code, stage) in [
+            (
+                GenerationsError::InvalidInput("bad".into()),
+                400,
+                40001,
+                "invalid_input",
+            ),
+            (
+                GenerationsError::NotFound("missing".into()),
+                404,
+                40401,
+                "not_found",
+            ),
+            (
+                GenerationsError::Conflict("clash".into()),
+                409,
+                40901,
+                "conflict",
+            ),
+            (
+                GenerationsError::RateLimited("slow".into()),
+                429,
+                42901,
+                "rate_limited",
+            ),
+            (
+                GenerationsError::Provider("vendor".into()),
+                502,
+                50201,
+                "provider_error",
+            ),
+            (
+                GenerationsError::PricingNotConfigured,
+                501,
+                50101,
+                "pricing_not_configured",
+            ),
         ] {
             let response = failure(&error);
             assert_eq!(response.status().as_u16(), status);
+            assert_eq!(
+                response
+                    .headers()
+                    .get(axum::http::header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok()),
+                Some("application/problem+json")
+            );
             let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
                 .await
                 .unwrap();
             let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(json["code"].as_i64(), Some(code));
+            assert_eq!(json["status"].as_u64(), Some(status.into()));
+            assert_eq!(json["failedStage"].as_str(), Some(stage));
+            assert_eq!(
+                json["type"].as_str(),
+                Some(format!("https://docs.sdkwork.com/problems/{code}").as_str())
+            );
             assert!(json["traceId"]
                 .as_str()
                 .is_some_and(|value| !value.is_empty()));
+            assert!(json["detail"]
+                .as_str()
+                .is_some_and(|value| !value.is_empty()));
         }
+        let internal = failure(&GenerationsError::Internal(
+            "column secret_table.column does not exist".into(),
+        ));
+        let body = axum::body::to_bytes(internal.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["detail"], "An internal error occurred");
+        assert!(json.get("reason").is_none());
     }
 }

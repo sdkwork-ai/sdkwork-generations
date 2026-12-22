@@ -317,7 +317,11 @@ mod surfaces {
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
         let _ = selection;
         reject_unsupported_image_watermark("openai", inputs)?;
-        let model = model_or_default(inputs, "gpt-image-2");
+        // `gpt-image-2` is retired in the shared model catalog (its
+        // `replacement_model` is the Sunburst edition). A command that omits
+        // the model must not send a retired id that Cloud Router refuses to
+        // route; the default tracks the active replacement instead.
+        let model = model_or_default(inputs, "gpt-image-2.6-sunburst");
         if record.operation_type == "image_edit" {
             let images: Vec<OpenAiImageReferenceInput> = inputs
                 .reference_images
@@ -1528,7 +1532,8 @@ fn image_result(record: &GenerationRecord, url: &str, mime_type: Option<&str>) -
             duration_ms: None,
             size_bytes: None,
             checksum_sha256: None,
-            metadata: None,            expires_at: None,
+            metadata: None,
+            expires_at: None,
         }),
         asset_id: None,
         preview_text: record.prompt_preview.clone(),
@@ -1758,6 +1763,39 @@ mod tests {
             snapshot.url.as_deref(),
             Some("data:image/png;base64,aW1hZ2VieXRlcw=="),
             "base64-only gpt-image output stays renderable"
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_image_omitted_model_uses_active_catalog_id() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.openai_image_generation.lock().unwrap() =
+            Some(cloudrouter_open_sdk::models::OpenAiImageList {
+                created: 0,
+                data: vec![OpenAiImage {
+                    url: Some("https://cdn.example/default.png".to_string()),
+                    ..OpenAiImage::default()
+                }],
+                usage: None,
+            });
+        let provider = ImageGenerationProviderAdapter::new(gateway.clone(), "openai");
+        provider
+            .dispatch(
+                &sample_record("text_to_image"),
+                &command("", None),
+                &context(),
+            )
+            .await
+            .expect("openai dispatch succeeds");
+        assert_eq!(
+            gateway
+                .last_openai_image_request
+                .lock()
+                .unwrap()
+                .as_ref()
+                .expect("openai request captured")
+                .model,
+            "gpt-image-2.6-sunburst"
         );
     }
 

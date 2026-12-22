@@ -61,6 +61,50 @@ pub enum GenerationsError {
 }
 
 impl GenerationsError {
+    /// Machine-readable stage for structured failure logs and the
+    /// `failedStage` ProblemDetail extension.
+    #[must_use]
+    pub fn failed_stage(&self) -> &'static str {
+        match self {
+            Self::NotFound(_) => "not_found",
+            Self::Storage(_) => "storage",
+            Self::InvalidInput(_) => "invalid_input",
+            Self::Provider(_) => "provider_error",
+            Self::Asset(_) => "asset_error",
+            Self::Conflict(_) => "conflict",
+            Self::RateLimited(_) => "rate_limited",
+            Self::PricingNotConfigured => "pricing_not_configured",
+            Self::Pricing(_) => "pricing_failed",
+            Self::DeliveryNotConfigured => "delivery_not_configured",
+            Self::AdminNotConfigured => "admin_not_configured",
+            Self::Delivery(_) => "delivery_failed",
+            Self::Internal(_) => "internal",
+        }
+    }
+
+    /// Client-safe ProblemDetail `detail` text.
+    ///
+    /// Internal and storage failures stay generic on the wire; their full
+    /// cause is emitted in the structured server log with the same trace id.
+    #[must_use]
+    pub fn client_safe_detail(&self) -> String {
+        match self {
+            Self::Storage(_) | Self::Internal(_) => "An internal error occurred".to_owned(),
+            other => other.to_string(),
+        }
+    }
+
+    /// Client-safe `reason` extension: the actionable sentence a caller can
+    /// branch on. `None` for internal failures to avoid leaking implementation
+    /// details on the wire.
+    #[must_use]
+    pub fn client_safe_reason(&self) -> Option<String> {
+        match self {
+            Self::Storage(_) | Self::Internal(_) => None,
+            other => Some(other.to_string()),
+        }
+    }
+
     /// Return the HTTP status code appropriate for this error.
     pub fn status_code(&self) -> u16 {
         match self {

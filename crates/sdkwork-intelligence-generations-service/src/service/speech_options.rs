@@ -32,7 +32,7 @@ fn default_model_for(vendor: &str) -> &'static str {
         "elevenlabs" => "eleven_multilingual_v2",
         "minimax" => "speech-2.6-hd",
         "volcengine" | "jimeng" => "doubao-tts",
-        _ => "gpt-4o-mini-tts",
+        _ => "gpt-audio-1.5",
     }
 }
 
@@ -88,7 +88,10 @@ pub fn project_speech_options(
             .and_then(|models| {
                 models
                     .keys()
-                    .find(|key| *key == &default_model || key.rsplit('/').next() == Some(default_model.as_str()))
+                    .find(|key| {
+                        *key == &default_model
+                            || key.rsplit('/').next() == Some(default_model.as_str())
+                    })
                     .cloned()
             })
             .unwrap_or_else(|| format!("{default_vendor}/{default_model}"))
@@ -185,7 +188,10 @@ mod tests {
 
     #[test]
     fn defaults_pick_configured_provider_model_and_default_voice() {
-        let voices = vec![voice("openai", "alloy", true), voice("elevenlabs", "_catalog_dynamic", false)];
+        let voices = vec![
+            voice("openai", "alloy", true),
+            voice("elevenlabs", "_catalog_dynamic", false),
+        ];
         let config = GenerationsConfig {
             voice_default_vendor: Some("openai".to_owned()),
             voice_default_model: Some("tts-model".to_owned()),
@@ -195,11 +201,24 @@ mod tests {
         assert_eq!(options.defaults.vendor.as_deref(), Some("openai"));
         assert_eq!(options.defaults.model.as_deref(), Some("tts-model"));
         assert_eq!(options.defaults.voice_id.as_deref(), Some("alloy"));
-        assert_eq!(options.defaults.voice_catalog_key.as_deref(), Some("openai/alloy"));
-        let openai = options.providers.iter().find(|p| p.vendor == "openai").unwrap();
+        assert_eq!(
+            options.defaults.voice_catalog_key.as_deref(),
+            Some("openai/alloy")
+        );
+        let openai = options
+            .providers
+            .iter()
+            .find(|p| p.vendor == "openai")
+            .unwrap();
         assert!(openai.default);
         assert_eq!(openai.models[0].catalog_key, "openai/tts-model");
-        assert!(!voices.iter().find(|v| v.vendor == "elevenlabs").unwrap().selectable);
+        assert!(
+            !voices
+                .iter()
+                .find(|v| v.vendor == "elevenlabs")
+                .unwrap()
+                .selectable
+        );
     }
 
     #[test]
@@ -213,7 +232,11 @@ mod tests {
         let options = project_speech_options(&config, &voices);
         assert_eq!(options.defaults.vendor.as_deref(), Some("elevenlabs"));
         assert_eq!(options.defaults.voice_id, None);
-        let elevenlabs = options.providers.iter().find(|p| p.vendor == "elevenlabs").unwrap();
+        let elevenlabs = options
+            .providers
+            .iter()
+            .find(|p| p.vendor == "elevenlabs")
+            .unwrap();
         assert_eq!(elevenlabs.models.len(), 1);
         assert!(elevenlabs.models[0].voice_ids.is_empty());
     }

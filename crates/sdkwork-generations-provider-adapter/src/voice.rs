@@ -192,7 +192,9 @@ mod surfaces {
         inputs: &GenerationCommandInputs,
     ) -> Result<GenerationDispatchOutcome, GenerationsError> {
         reject_unmapped_speech_controls("openai", inputs)?;
-        let model = model_or_default_with(adapter, inputs, "gpt-4o-mini-tts");
+        // The shared catalog retired `gpt-4o-mini-tts`; use the active OpenAI
+        // audio model when the command omits one.
+        let model = model_or_default_with(adapter, inputs, "gpt-audio-1.5");
         let request = OpenAiSpeechCreateRequest {
             input: inputs.prompt.clone(),
             model: model.clone(),
@@ -611,7 +613,7 @@ async fn dispatch_transcription(
                 .collect(),
         },
         language: inputs.language.clone(),
-        model: model_or_default(inputs, "whisper-1"),
+        model: model_or_default(inputs, "gpt-transcribe"),
         prompt: Some(inputs.prompt.clone()).filter(|value| !value.is_empty()),
         response_format: inputs.response_format.clone(),
     };
@@ -634,7 +636,7 @@ async fn dispatch_transcription(
     };
     let mut usage = GenerationUsage::new("openai");
     usage.audio_seconds = transcription.duration.unwrap_or_default();
-    usage.model = Some(model_or_default(inputs, "whisper-1"));
+    usage.model = Some(model_or_default(inputs, "gpt-transcribe"));
     Ok(succeeded_outcome(
         record,
         vec![result],
@@ -655,7 +657,7 @@ async fn dispatch_translation(
                 .into_iter()
                 .collect(),
         },
-        model: model_or_default(inputs, "whisper-1"),
+        model: model_or_default(inputs, "gpt-transcribe"),
         prompt: Some(inputs.prompt.clone()).filter(|value| !value.is_empty()),
         response_format: inputs.response_format.clone(),
     };
@@ -678,7 +680,7 @@ async fn dispatch_translation(
     };
     let mut usage = GenerationUsage::new("openai");
     usage.audio_seconds = translation.duration.unwrap_or_default();
-    usage.model = Some(model_or_default(inputs, "whisper-1"));
+    usage.model = Some(model_or_default(inputs, "gpt-transcribe"));
     Ok(succeeded_outcome(
         record,
         vec![result],
@@ -830,7 +832,8 @@ fn audio_result(
             duration_ms: duration_seconds.map(|seconds| (seconds * 1000.0) as i64),
             size_bytes: None,
             checksum_sha256: None,
-            metadata: None,            expires_at: None,
+            metadata: None,
+            expires_at: None,
         }),
         asset_id: None,
         preview_text: record.prompt_preview.clone(),
@@ -1342,5 +1345,61 @@ mod tests {
             .await
             .expect_err("unknown speech vendor must be rejected");
         assert!(error.to_string().contains("not supported"));
+    }
+
+    #[tokio::test]
+    async fn omitted_openai_speech_and_transcription_models_use_active_catalog_ids() {
+        let gateway = Arc::new(ScriptedGateway::default());
+        *gateway.openai_speech.lock().unwrap() = Some(vec![1u8]);
+        *gateway.openai_transcription.lock().unwrap() =
+            Some(cloudrouter_open_sdk::models::OpenAiAudioTranscription {
+                text: "hello".to_string(),
+                ..Default::default()
+            });
+        let provider = VoiceGenerationProviderAdapter::new(gateway.clone(), "openai");
+
+        provider
+            .dispatch(
+                &sample_record(),
+                &speech_command("openai", "", serde_json::json!({ "voice": "alloy" })),
+                &context(),
+            )
+            .await
+            .expect("speech dispatch succeeds");
+        assert_eq!(
+            gateway
+                .last_openai_speech_request
+                .lock()
+                .unwrap()
+                .as_ref()
+                .expect("speech request captured")
+                .model,
+            "gpt-audio-1.5"
+        );
+
+        let mut record = sample_record();
+        record.operation_type = "transcription".to_string();
+        provider
+            .dispatch(
+                &record,
+                &speech_command(
+                    "openai",
+                    "",
+                    serde_json::json!({ "audioUrl": "https://cdn.example/clip.mp3" }),
+                ),
+                &context(),
+            )
+            .await
+            .expect("transcription dispatch succeeds");
+        assert_eq!(
+            gateway
+                .last_openai_transcription_request
+                .lock()
+                .unwrap()
+                .as_ref()
+                .expect("transcription request captured")
+                .model,
+            "gpt-transcribe"
+        );
     }
 }
