@@ -313,7 +313,7 @@ async fn video_generation_sends_the_kling_video_request_and_parses_its_task() {
 
     let request = vendor.take();
     assert_eq!(request.method, "POST");
-    assert_eq!(request.path, "/kling/v1/videos/generations");
+    assert_eq!(request.path, "/v1/videos/text2video");
     assert_service_identity(&request);
     assert_eq!(request.body["model"], "kling-v3");
     assert_eq!(request.body["prompt"], "a vendor HTTP probe");
@@ -367,7 +367,7 @@ async fn digital_human_sends_the_kling_avatar_request_and_parses_its_task() {
 
     let request = vendor.take();
     assert_eq!(request.method, "POST");
-    assert_eq!(request.path, "/kling/v1/videos/avatar");
+    assert_eq!(request.path, "/v1/videos/avatar/image2video");
     assert_service_identity(&request);
     assert_eq!(
         request.body["human_image"], "https://cdn.example/character.png",
@@ -423,7 +423,7 @@ async fn motion_mimicry_sends_the_kling_motion_control_request_and_parses_its_ta
 
     let request = vendor.take();
     assert_eq!(request.method, "POST");
-    assert_eq!(request.path, "/kling/v1/videos/motion-control");
+    assert_eq!(request.path, "/motion-control/kling-2.6");
     assert_service_identity(&request);
     assert_eq!(request.body["image"], "https://cdn.example/dancer.png");
     assert_eq!(request.body["video"], "https://cdn.example/dance.mp4");
@@ -474,7 +474,7 @@ async fn music_generation_sends_the_minimax_music_request_and_parses_its_audio()
 
     let request = vendor.take();
     assert_eq!(request.method, "POST");
-    assert_eq!(request.path, "/minimax/v1/music_generation");
+    assert_eq!(request.path, "/v1/music_generation");
     assert_service_identity(&request);
     assert_eq!(request.body["model"], "music-3.0");
     assert_eq!(request.body["lyrics"], "[Verse]\nmoonlight");
@@ -527,7 +527,7 @@ async fn voice_generation_sends_the_elevenlabs_tts_request_and_parses_its_audio(
     assert!(
         request
             .path
-            .starts_with("/elevenlabs/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM"),
+            .starts_with("/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM"),
         "the voice id is a path segment, got {}",
         request.path
     );
@@ -581,7 +581,7 @@ async fn sound_effect_generation_sends_the_elevenlabs_sound_request_and_parses_i
     let request = vendor.take();
     assert_eq!(request.method, "POST");
     assert!(
-        request.path.starts_with("/elevenlabs/v1/sound-generation"),
+        request.path.starts_with("/v1/sound-generation"),
         "got {}",
         request.path
     );
@@ -745,7 +745,7 @@ async fn kling_image_retrieve_reads_the_wrapped_query_envelope() {
 
     let request = vendor.take();
     assert_eq!(request.method, "GET");
-    assert_eq!(request.path, "/kling/v1/tasks/kling-image-task-1");
+    assert_eq!(request.path, "/v1/images/generations/kling-image-task-1");
     assert_service_identity(&request);
 }
 
@@ -775,7 +775,7 @@ async fn caller_dual_tokens_reach_the_vendor_query_endpoint_on_retrieve() {
 
     let request = vendor.take();
     assert_eq!(request.method, "GET");
-    assert_eq!(request.path, "/kling/v1/tasks/kling-image-task-9");
+    assert_eq!(request.path, "/v1/images/generations/kling-image-task-9");
     let headers = &request.headers;
     assert!(
         headers.contains("authorization: bearer caller-auth-token"),
@@ -830,7 +830,7 @@ async fn caller_dual_tokens_reach_kling_video_query_on_retrieve() {
     assert_eq!(request.method, "GET");
     assert_eq!(
         request.path,
-        "/kling/v1/videos/generations/kling-video-task-9"
+        "/v1/videos/text2video/kling-video-task-9"
     );
     let headers = &request.headers;
     assert!(headers.contains("authorization: bearer caller-auth-token"));
@@ -869,7 +869,7 @@ async fn runway_image_creation_sends_version_header_and_prompt_text() {
 
     let request = vendor.take();
     assert_eq!(request.method, "POST");
-    assert_eq!(request.path, "/runway/v1/text_to_image");
+    assert_eq!(request.path, "/v1/text_to_image");
     assert_service_identity(&request);
     assert!(
         request.headers.contains("x-runway-version: 2024-11-06"),
@@ -911,7 +911,7 @@ async fn pixverse_video_creation_sends_uuid_trace_header_and_maps_quality() {
 
     let request = vendor.take();
     assert_eq!(request.method, "POST");
-    assert_eq!(request.path, "/pixverse/openapi/v2/video/text/generate");
+    assert_eq!(request.path, "/openapi/v2/video/text/generate");
     assert_service_identity(&request);
     let trace_header = request
         .headers
@@ -963,7 +963,7 @@ async fn alibaba_image_creation_sends_async_header_and_wrapped_request() {
     assert_eq!(request.method, "POST");
     assert_eq!(
         request.path,
-        "/alibaba/api/v1/services/aigc/text2image/image-synthesis"
+        "/api/v1/services/aigc/text2image/image-synthesis"
     );
     assert_service_identity(&request);
     assert!(
@@ -1002,7 +1002,7 @@ async fn black_forest_labs_image_creation_uses_the_flux_suffix_in_the_path() {
 
     let request = vendor.take();
     assert_eq!(request.method, "POST");
-    assert_eq!(request.path, "/black_forest_labs/v1/flux-2-pro");
+    assert_eq!(request.path, "/v1/flux-2-pro");
     assert_service_identity(&request);
     assert_eq!(request.body["prompt"], "a vendor HTTP probe");
     assert_eq!(request.body["aspect_ratio"], "16:9");
@@ -1219,7 +1219,7 @@ async fn alibaba_video_retrieve_reads_the_task_output() {
 
     let request = vendor.take();
     assert_eq!(request.method, "GET");
-    assert_eq!(request.path, "/alibaba/api/v1/tasks/ali-task-1");
+    assert_eq!(request.path, "/api/v1/tasks/ali-task-1");
     assert_service_identity(&request);
 }
 
@@ -1248,7 +1248,7 @@ async fn black_forest_labs_image_retrieve_settles_with_the_sample_url() {
     assert_eq!(request.method, "GET");
     assert_eq!(
         request.path,
-        "/black_forest_labs/v1/get_result?id=bfl-task-1"
+        "/v1/get_result?id=bfl-task-1"
     );
     assert_service_identity(&request);
 }
@@ -1311,7 +1311,7 @@ async fn pixverse_video_retrieve_reads_the_result_envelope() {
 
     let request = vendor.take();
     assert_eq!(request.method, "GET");
-    assert_eq!(request.path, "/pixverse/openapi/v2/video/result/4242");
+    assert_eq!(request.path, "/openapi/v2/video/result/4242");
     assert_service_identity(&request);
     assert!(
         request
@@ -1373,7 +1373,7 @@ async fn zhipu_video_retrieve_reads_the_video_result() {
 
     let request = vendor.take();
     assert_eq!(request.method, "GET");
-    assert_eq!(request.path, "/zhipu/api/paas/v4/async-result/zhipu-task-1");
+    assert_eq!(request.path, "/api/paas/v4/async-result/zhipu-task-1");
     assert_service_identity(&request);
 }
 
@@ -1402,7 +1402,7 @@ async fn luma_video_retrieve_reads_the_assets_video() {
     assert_eq!(request.method, "GET");
     assert_eq!(
         request.path,
-        "/luma_ai/dream-machine/v1/generations/luma-task-1"
+        "/dream-machine/v1/generations/luma-task-1"
     );
     assert_service_identity(&request);
 }
@@ -1433,13 +1433,13 @@ async fn minimax_video_retrieve_queries_the_task_then_retrieves_the_file_url() {
     assert_eq!(requests[0].method, "GET");
     assert_eq!(
         requests[0].path,
-        "/minimax/v1/query/video_generation?task_id=mm-task-1"
+        "/v1/query/video_generation?task_id=mm-task-1"
     );
     assert_service_identity(&requests[0]);
     assert_eq!(requests[1].method, "GET");
     assert_eq!(
         requests[1].path,
-        "/minimax/v1/files/retrieve?file_id=mm-file-1"
+        "/v1/files/retrieve?file_id=mm-file-1"
     );
     assert_service_identity(&requests[1]);
 }
@@ -1470,7 +1470,7 @@ async fn caller_dual_tokens_reach_suno_music_query_on_retrieve() {
 
     let request = vendor.take();
     assert_eq!(request.method, "GET");
-    assert_eq!(request.path, "/suno/v1/music/generations/suno-task-9");
+    assert_eq!(request.path, "/v1/music/generations/suno-task-9");
     let headers = &request.headers;
     assert!(headers.contains("authorization: bearer caller-auth-token"));
     assert!(headers.contains("access-token: caller-access-token"));
