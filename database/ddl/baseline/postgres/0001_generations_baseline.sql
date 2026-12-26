@@ -590,3 +590,126 @@ CREATE INDEX IF NOT EXISTS idx_generation_action_receipt_generation
     ON generation_action_receipt (generation_id);
 
 COMMIT;
+
+-- folded migration: migrations/postgres/0009_generation_attempt_traceability.up.sql
+-- sdkwork:migration
+-- id: 0009_generation_attempt_traceability
+-- engine: postgres
+-- module: sdkwork-generations
+-- purpose: Record every dispatch/retry attempt of a generation (vendor,
+--   requested model, vendor task id, status, error, result count) and stamp
+--   each result row with the attempt that produced it, so results are
+--   traceable and a retry can never mix task ids/results across attempts.
+-- reversible: true
+-- rollback: down-migration
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS generation_attempt (
+    id TEXT PRIMARY KEY,
+    generation_id TEXT NOT NULL REFERENCES generation_record(id) ON DELETE CASCADE,
+    tenant_id TEXT NOT NULL,
+    attempt_no INTEGER NOT NULL,
+    trigger TEXT NOT NULL,
+    source_provider TEXT NOT NULL DEFAULT '',
+    requested_model TEXT,
+    source_job_id TEXT,
+    status TEXT NOT NULL DEFAULT 'queued',
+    error_code TEXT,
+    error_message TEXT,
+    result_count INTEGER NOT NULL DEFAULT 0,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK (attempt_no >= 1),
+    CHECK (trigger IN ('create', 'retry')),
+    CHECK (status IN ('queued', 'running', 'requires_action', 'succeeded', 'failed', 'canceled')),
+    CHECK (result_count >= 0),
+    UNIQUE (generation_id, attempt_no)
+);
+
+CREATE INDEX IF NOT EXISTS idx_generation_attempt_generation_no
+    ON generation_attempt (generation_id, attempt_no DESC);
+CREATE INDEX IF NOT EXISTS idx_generation_attempt_provider_job
+    ON generation_attempt (source_provider, source_job_id)
+    WHERE source_job_id IS NOT NULL;
+
+ALTER TABLE generation_result
+    ADD COLUMN IF NOT EXISTS attempt_no INTEGER NOT NULL DEFAULT 1;
+
+COMMIT;
+
+-- folded migration: migrations/postgres/0010_generation_result_url_expiry.up.sql
+-- sdkwork:migration
+-- id: 0010_generation_result_url_expiry
+-- engine: postgres
+-- module: sdkwork-generations
+-- purpose: Manage the lifetime of provider-hosted generation results. A
+--   result that has not been copied into SDKWork Drive keeps the vendor URL
+--   (resource_snapshot.url); the URL expires at finished_at + vendor asset
+--   TTL reported by the storage center. Store that expiry next to the result
+--   so readers and sweepers can warn before the link dies and can never treat
+--   an expired provider URL as a durable asset. A result copied into Drive
+--   carries drive_node_id/drive_uri and asset_id instead.
+-- reversible: true
+-- rollback: down-migration
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+
+BEGIN;
+
+ALTER TABLE generation_result
+    ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+
+COMMENT ON COLUMN generation_result.expires_at IS
+    'Expiry of the provider-hosted media URL (resource_snapshot.expiresAt); NULL when unknown or once the result lives in Drive.';
+
+CREATE INDEX IF NOT EXISTS idx_generation_result_expires_at
+    ON generation_result (expires_at)
+    WHERE expires_at IS NOT NULL;
+
+COMMIT;
+
+-- folded migration: migrations/postgres/0011_generation_storage_preference.up.sql
+-- sdkwork:migration
+-- id: 0011_generation_storage_preference
+-- engine: postgres
+-- module: sdkwork-generations
+-- purpose: Per-user opt-in for automatically copying generated media into
+--   SDKWork Drive. Generated results stay at the vendor (remote_only) by
+--   default; a user who bought a storage capability and switched auto-save on
+--   gets to_drive delivery when the storage-center policy allows it. A user
+--   who explicitly switched it off keeps remote_only even when a broader
+--   tenant/organization policy says to_drive.
+-- reversible: true
+-- rollback: down-migration
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS generation_storage_preference (
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    user_id TEXT NOT NULL,
+    auto_save_to_drive BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tenant_id, organization_id, user_id)
+);
+
+COMMENT ON TABLE generation_storage_preference IS
+    'Per-user auto-save switch for copying generated media into SDKWork Drive.';
+
+COMMENT ON COLUMN generation_storage_preference.auto_save_to_drive IS
+    'TRUE when the user switched automatic Drive sync on; FALSE keeps generated results remote_only.';
+
+COMMIT;
