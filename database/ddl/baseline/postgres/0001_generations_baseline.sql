@@ -713,3 +713,18 @@ COMMENT ON COLUMN generation_storage_preference.auto_save_to_drive IS
     'TRUE when the user switched automatic Drive sync on; FALSE keeps generated results remote_only.';
 
 COMMIT;
+
+-- Reference/FK and tenant-scope supporting indexes (DATABASE_SPEC.md section 10.1,
+-- DB180; baseline parity with 0012_generations_reference_indexes).
+CREATE INDEX IF NOT EXISTS idx_generation_record_source_ref_generation_id
+    ON generation_record_source_ref (generation_id);
+CREATE INDEX IF NOT EXISTS idx_generation_dispatch_job_generation_id
+    ON generation_dispatch_job (generation_id);
+CREATE INDEX IF NOT EXISTS idx_generation_source_inbox_event_tenant_scope
+    ON generation_source_inbox_event (tenant_id, id);
+CREATE INDEX IF NOT EXISTS idx_generation_timeline_event_tenant_scope
+    ON generation_timeline_event (tenant_id, id);
+CREATE INDEX IF NOT EXISTS idx_generation_outbox_event_tenant_scope
+    ON generation_outbox_event (tenant_id, id);
+CREATE INDEX IF NOT EXISTS idx_generation_attempt_tenant_scope
+    ON generation_attempt (tenant_id, id);
