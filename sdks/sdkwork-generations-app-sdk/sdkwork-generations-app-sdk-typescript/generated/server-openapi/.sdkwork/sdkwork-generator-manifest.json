@@ -132,7 +132,7 @@
     },
     {
       "path": "src/types/generation-record.ts",
-      "sha256": "fb7a2a6bf91a590d4988f4dfd5efcda06b5f30bb3405d201e2fb6b292e8f9c93"
+      "sha256": "c36db2fd6ea99c7056bbdd8c268fa7f6a6953bd321eb8575453a52c6d8325d93"
     },
     {
       "path": "src/types/generation-result-page.ts",

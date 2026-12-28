@@ -1,5 +1,7 @@
 import { appApiPath } from './paths';
-import type { ApiRequestOptions, HttpClient } from '../http/client';
+import type { HttpClient } from '../http/client';
+import type { QueryParams, RetryConfig } from '@sdkwork/sdk-common';
+type ApiRequestOptions = { signal?: AbortSignal; timeout?: number; retry?: Partial<RetryConfig>; };
 
 import type { CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationActionRequest, GenerationModality, GenerationPricingEstimate, GenerationPricingEstimateRequest, GenerationRecord, GenerationResult, GenerationStatus, GenerationStoragePreference, GenerationTimelineEvent, SaveGenerationResultToAssetsRequest, SetStoragePreferenceRequest, SpeechOptions } from '../types';
 

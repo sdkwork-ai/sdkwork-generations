@@ -1528,6 +1528,40 @@ mod repository {
             Ok((items, next_cursor, has_more))
         }
 
+        async fn list_for_generations(
+            &self,
+            generation_ids: &[String],
+        ) -> Result<
+            std::collections::HashMap<String, Vec<GenerationResult>>,
+            GenerationsError,
+        > {
+            let mut grouped: std::collections::HashMap<String, Vec<GenerationResult>> =
+                std::collections::HashMap::new();
+            if generation_ids.is_empty() {
+                return Ok(grouped);
+            }
+            let rows = sqlx::query_as::<_, GenerationResultRow>(
+                r#"
+                SELECT id, generation_id, result_type, drive_space_id, drive_node_id, drive_uri,
+                       resource_snapshot, asset_id, preview_text, created_at
+                FROM generation_result
+                WHERE generation_id = ANY($1)
+                ORDER BY generation_id ASC, created_at ASC, id ASC
+                "#,
+            )
+            .bind(generation_ids)
+            .fetch_all(&self.pool)
+            .await?;
+            for row in rows {
+                let result = row.into_result();
+                grouped
+                    .entry(result.generation_id.clone())
+                    .or_default()
+                    .push(result);
+            }
+            Ok(grouped)
+        }
+
         async fn update(
             &self,
             result: &GenerationResult,

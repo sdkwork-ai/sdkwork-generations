@@ -12,7 +12,7 @@
   "generatedFiles": [
     {
       "path": "bin/publish-core.mjs",
-      "sha256": "a47e95119bf3eafcbcb2102f7024c147f967924e4e3f343d1a29effb4b6765df"
+      "sha256": "6c2553df857f332f1a19e552f24b3320632d898eea5bd7a75fa5dc13a84b141b"
     },
     {
       "path": "bin/publish.ps1",
@@ -44,7 +44,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "7bb4cbccc39a71305792fbe60e5ba59dd64e62575b0fc0b44b58116065984326"
+      "sha256": "086345ab220003608a42f2ade8eccc0bf41e4878c8d2e04748b9c5ad15e59ce8"
     },
     {
       "path": "sdkwork-sdk.json",
@@ -72,7 +72,7 @@
     },
     {
       "path": "src/http/client.ts",
-      "sha256": "bab0f740731f04f1f6e3c591cba91b1577f0ca521054d187755f437925d3dc6d"
+      "sha256": "259ea49a0b3c1bc3dac8778c7e918b90b4e6b2b1cde80ba8cf9ba4b60fabd315"
     },
     {
       "path": "src/http/index.ts",

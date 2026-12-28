@@ -291,6 +291,13 @@ impl GenerationRepository for InMemoryGenerationRepository {
 #[derive(Default)]
 struct InMemoryResultRepository {
     results: Mutex<Vec<GenerationResult>>,
+    batch_calls: std::sync::atomic::AtomicUsize,
+}
+
+impl InMemoryResultRepository {
+    fn batch_list_calls(&self) -> usize {
+        self.batch_calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 #[async_trait]
@@ -330,6 +337,31 @@ impl GenerationResultRepository for InMemoryResultRepository {
             .cloned()
             .collect();
         Ok((items, None, false))
+    }
+
+    async fn list_for_generations(
+        &self,
+        generation_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, Vec<GenerationResult>>, GenerationsError> {
+        self.batch_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let ids: std::collections::HashSet<&str> =
+            generation_ids.iter().map(String::as_str).collect();
+        let mut grouped: std::collections::HashMap<String, Vec<GenerationResult>> =
+            std::collections::HashMap::new();
+        for result in self
+            .results
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|result| ids.contains(result.generation_id.as_str()))
+        {
+            grouped
+                .entry(result.generation_id.clone())
+                .or_default()
+                .push(result.clone());
+        }
+        Ok(grouped)
     }
 
     async fn update(
@@ -1442,8 +1474,17 @@ async fn list_generations_refreshes_pending_records_and_keeps_terminal_ones_cach
             .await
             .expect("list history");
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].status, GenerationStatus::Succeeded);
-    assert_eq!(listed[0].result_count, 1);
+    assert_eq!(listed[0].generation.status, GenerationStatus::Succeeded);
+    assert_eq!(listed[0].generation.result_count, 1);
+    assert_eq!(listed[0].results.len(), 1);
+    assert_eq!(
+        listed[0].results[0]
+            .resource_snapshot
+            .as_ref()
+            .and_then(|resource| resource.url.as_deref()),
+        Some("https://cdn.example/refreshed-from-list.mp4"),
+        "the list item hydrates its results inline"
+    );
     assert_eq!(
         adapter.retrieved_vendor_values(),
         vec![Some("vidu".to_string())],
@@ -1454,12 +1495,95 @@ async fn list_generations_refreshes_pending_records_and_keeps_terminal_ones_cach
         GenerationsService::list_generations(&state, &context(), all_records_params())
             .await
             .expect("list terminal history");
-    assert_eq!(listed_again[0].status, GenerationStatus::Succeeded);
+    assert_eq!(listed_again[0].generation.status, GenerationStatus::Succeeded);
     assert_eq!(
         adapter.retrieved_vendor_values(),
         vec![Some("vidu".to_string())],
         "a terminal row must not be polled again"
     );
+}
+
+#[tokio::test]
+async fn list_generations_hydrates_results_with_one_batch_lookup_per_page() {
+    async fn state_with_records(
+        count: usize,
+    ) -> (
+        crate::service::GenerationsServiceState,
+        Arc<InMemoryResultRepository>,
+    ) {
+        let adapter = ScriptedProvider::new(
+            GenerationModality::Image,
+            "openai",
+            (0..count)
+                .map(|_| DispatchBehavior::CompleteWithImage {
+                    url: "https://cdn.example/one.png",
+                })
+                .collect(),
+            vec![],
+        );
+        let result_repo = Arc::new(InMemoryResultRepository::default());
+        let provider: Box<dyn GenerationProvider> = Box::new(adapter);
+        let state = crate::service::GenerationsServiceState::new(
+            Arc::new(InMemoryGenerationRepository::default()),
+            result_repo.clone(),
+            Arc::new(InMemoryTimelineRepository::default()),
+            Arc::new(GenerationsConfig::default()),
+            Arc::new(vec![provider]),
+            Arc::new(NoopAssetPort),
+            Arc::new(RecordingUsagePort::default()),
+        );
+        for _ in 0..count {
+            GenerationsService::create_generation(
+                &state,
+                &context(),
+                GenerationModality::Image,
+                "text_to_image",
+                &command("openai/gpt-image-2"),
+            )
+            .await
+            .expect("dispatch");
+        }
+        (state, result_repo)
+    }
+
+    let (single_state, single_repo) = state_with_records(1).await;
+    let (single_row, _) = GenerationsService::list_generations(
+        &single_state,
+        &context(),
+        ListGenerationsParams {
+            page_size: Some(1),
+            ..all_records_params()
+        },
+    )
+    .await
+    .expect("one-row page");
+    assert_eq!(
+        single_repo.batch_list_calls(),
+        1,
+        "a one-row page issues one batch result lookup"
+    );
+    assert_eq!(single_row.len(), 1);
+    assert_eq!(single_row[0].results.len(), 1);
+
+    let (many_state, many_repo) = state_with_records(3).await;
+    let (many_rows, _) =
+        GenerationsService::list_generations(&many_state, &context(), all_records_params())
+            .await
+            .expect("multi-row page");
+    assert_eq!(
+        many_repo.batch_list_calls(),
+        1,
+        "a multi-row page still issues one batch result lookup"
+    );
+    assert_eq!(many_rows.len(), 3);
+    for item in &many_rows {
+        assert_eq!(
+            item.results.len(),
+            1,
+            "every record on the page gets its hydrated result"
+        );
+        assert_eq!(item.results[0].generation_id, item.generation.id);
+    }
 }
 
 #[tokio::test]
@@ -1520,8 +1644,11 @@ fn all_records_params() -> ListGenerationsParams {
     }
 }
 
-fn ids(records: &[GenerationRecord]) -> Vec<&str> {
-    records.iter().map(|record| record.id.as_str()).collect()
+fn ids(records: &[crate::domain::models::GenerationRecordListItem]) -> Vec<&str> {
+    records
+        .iter()
+        .map(|item| item.generation.id.as_str())
+        .collect()
 }
 
 /// Generation history is personal. Filtering the list by tenant only showed one

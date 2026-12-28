@@ -3082,6 +3082,14 @@
           "conversationId": {
             "type": "string",
             "description": "Client-scoped conversation grouping key. Every command of one multi-turn conversation carries the same value, so the record list can reassemble the conversation after a reload. Opaque to the backend; never a context selector. Present when the creating command carried one."
+          },
+          "results": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/GenerationResult"
+            },
+            "description": "Generation results hydrated inline on list responses with one batched lookup per page (bounded to 20 results per record). Absent on create and single-record responses."
           }
         }
       },

@@ -127,6 +127,20 @@ pub struct GenerationRecord {
     pub updated_at: String,
 }
 
+/// Generation record list item with its results hydrated.
+///
+/// The list endpoint loads the results of every record on the page in one
+/// batch query and projects them inline, so a history reload never issues one
+/// result request per record (`LIST_QUERY_SPEC` §3.2). Single-record read and
+/// create responses keep serializing the bare [`GenerationRecord`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenerationRecordListItem {
+    #[serde(flatten)]
+    pub generation: GenerationRecord,
+    #[serde(default)]
+    pub results: Vec<GenerationResult>,
+}
+
 /// Generation result record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GenerationResult {

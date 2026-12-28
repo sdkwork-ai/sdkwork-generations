@@ -344,6 +344,17 @@ pub trait GenerationResultRepository: Send + Sync {
         params: ListResultsParams,
     ) -> Result<(Vec<GenerationResult>, Option<String>, bool), GenerationsError>;
 
+    /// Batch-load results for every generation id in `generation_ids`, grouped
+    /// by generation id and ordered oldest-first per generation.
+    ///
+    /// Implementations MUST run one set-based query (`WHERE generation_id =
+    /// ANY($1)`) so list hydration costs a constant number of statements
+    /// regardless of page size (`LIST_QUERY_SPEC` §3.2/§6).
+    async fn list_for_generations(
+        &self,
+        generation_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, Vec<GenerationResult>>, GenerationsError>;
+
     /// Update a generation result (e.g. after saving to assets).
     async fn update(&self, result: &GenerationResult)
         -> Result<GenerationResult, GenerationsError>;

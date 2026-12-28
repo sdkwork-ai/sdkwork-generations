@@ -9,9 +9,9 @@ use crate::domain::delivery::{
 };
 use crate::domain::models::{
     CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationAttempt,
-    GenerationCommandResponse, GenerationModality, GenerationRecord, GenerationResult,
-    GenerationStatus, GenerationStoragePreference, GenerationTimelineEvent, PageInfo,
-    SaveGenerationResultToAssetsRequest, SetStoragePreferenceRequest,
+    GenerationCommandResponse, GenerationModality, GenerationRecord, GenerationRecordListItem,
+    GenerationResult, GenerationStatus, GenerationStoragePreference, GenerationTimelineEvent,
+    PageInfo, SaveGenerationResultToAssetsRequest, SetStoragePreferenceRequest,
 };
 use crate::domain::pricing::{
     GenerationPricingError, GenerationPricingEstimate, GenerationPricingEstimateRequest,
@@ -665,11 +665,17 @@ impl GenerationsService {
     /// reloads during an async video/music/voice/sfx task only ever sees the
     /// stored `queued`/`running` snapshot and the finished vendor result never
     /// surfaces in history.
+    ///
+    /// Every page's results are hydrated with ONE batched repository lookup
+    /// keyed by the page ids (constant statement count independent of row
+    /// count; `LIST_QUERY_SPEC` §3.2) and projected inline as `results` on
+    /// each item, so history clients never call the per-record results
+    /// endpoint once per row.
     pub async fn list_generations(
         state: &GenerationsServiceState,
         context: &GenerationsRequestContext,
         params: ListGenerationsParams,
-    ) -> Result<(Vec<GenerationRecord>, PageInfo), GenerationsError> {
+    ) -> Result<(Vec<GenerationRecordListItem>, PageInfo), GenerationsError> {
         let scope = owner_scope(context);
         let (items, next_cursor, has_more) = state.repository.list(&scope, params).await?;
         let mut refreshed_items = Vec::with_capacity(items.len());
@@ -680,7 +686,31 @@ impl GenerationsService {
             };
             refreshed_items.push(refreshed);
         }
-        Ok((refreshed_items, PageInfo::cursor(next_cursor, has_more)))
+        let generation_ids: Vec<String> = refreshed_items
+            .iter()
+            .map(|record| record.id.clone())
+            .collect();
+        let mut results_by_generation = if generation_ids.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            state
+                .result_repository
+                .list_for_generations(&generation_ids)
+                .await?
+        };
+        let hydrated = refreshed_items
+            .into_iter()
+            .map(|generation| {
+                let results = results_by_generation
+                    .remove(&generation.id)
+                    .unwrap_or_default();
+                GenerationRecordListItem {
+                    generation,
+                    results,
+                }
+            })
+            .collect();
+        Ok((hydrated, PageInfo::cursor(next_cursor, has_more)))
     }
 
     /// List results for a generation owned by the authenticated user.

@@ -578,6 +578,28 @@ impl GenerationResultRepository for Results {
             .collect();
         Ok((rows, None, false))
     }
+    async fn list_for_generations(
+        &self,
+        generation_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, Vec<GenerationResult>>, GenerationsError> {
+        let ids: std::collections::HashSet<&str> =
+            generation_ids.iter().map(String::as_str).collect();
+        let mut grouped: std::collections::HashMap<String, Vec<GenerationResult>> =
+            std::collections::HashMap::new();
+        for row in self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|row| ids.contains(row.generation_id.as_str()))
+        {
+            grouped
+                .entry(row.generation_id.clone())
+                .or_default()
+                .push(row.clone());
+        }
+        Ok(grouped)
+    }
     async fn update(&self, r: &GenerationResult) -> Result<GenerationResult, GenerationsError> {
         Ok(r.clone())
     }

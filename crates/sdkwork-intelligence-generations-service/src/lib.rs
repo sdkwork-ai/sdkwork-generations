@@ -18,9 +18,10 @@ pub use domain::delivery::{
 };
 pub use domain::models::{
     CreateGenerationCommandRequest, FavoriteGenerationRequest, GenerationActionRequest,
-    GenerationCommandResponse, GenerationModality, GenerationRecord, GenerationRecordPage,
-    GenerationResult, GenerationResultPage, GenerationStatus, GenerationTimelineEvent,
-    GenerationTimelineEventPage, MediaResource, PageInfo, SaveGenerationResultToAssetsRequest,
+    GenerationCommandResponse, GenerationModality, GenerationRecord, GenerationRecordListItem,
+    GenerationRecordPage, GenerationResult, GenerationResultPage, GenerationStatus,
+    GenerationTimelineEvent, GenerationTimelineEventPage, MediaResource, PageInfo,
+    SaveGenerationResultToAssetsRequest,
 };
 pub use domain::pricing::{
     default_operation_for_modality, GenerationPricingError, GenerationPricingEstimate,
