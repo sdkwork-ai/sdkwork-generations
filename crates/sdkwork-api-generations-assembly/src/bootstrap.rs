@@ -1544,8 +1544,17 @@ mod repository {
                 r#"
                 SELECT id, generation_id, result_type, drive_space_id, drive_node_id, drive_uri,
                        resource_snapshot, asset_id, preview_text, created_at
-                FROM generation_result
-                WHERE generation_id = ANY($1)
+                FROM (
+                    SELECT id, generation_id, result_type, drive_space_id, drive_node_id,
+                           drive_uri, resource_snapshot, asset_id, preview_text, created_at,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY generation_id
+                               ORDER BY created_at ASC, id ASC
+                           ) AS row_number
+                    FROM generation_result
+                    WHERE generation_id = ANY($1)
+                ) ranked
+                WHERE row_number <= 20
                 ORDER BY generation_id ASC, created_at ASC, id ASC
                 "#,
             )
