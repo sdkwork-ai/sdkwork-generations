@@ -1408,6 +1408,61 @@ async fn async_refresh_prefers_the_provider_whose_own_vendor_matches() {
 }
 
 #[tokio::test]
+async fn list_generations_refreshes_pending_records_and_keeps_terminal_ones_cached() {
+    // A client that reloads during an async task lists history instead of
+    // fetching the record by id. The list must refresh the pending row so the
+    // user sees the finished vendor result, and a second list must not poll a
+    // record that is already terminal.
+    let adapter = ScriptedProvider::new(
+        GenerationModality::Video,
+        "vidu",
+        vec![DispatchBehavior::PendOnTask {
+            vendor: "vidu",
+            task_id: "vidu-task-list-refresh",
+        }],
+        vec![RetrievalBehavior::CompleteWithVideo {
+            url: "https://cdn.example/refreshed-from-list.mp4",
+        }],
+    );
+    let state = service_state(vec![Box::new(adapter.clone())]);
+
+    let created = GenerationsService::create_generation(
+        &state,
+        &context(),
+        GenerationModality::Video,
+        "text_to_video",
+        &command("vidu/vidu-q1"),
+    )
+    .await
+    .expect("dispatch pends");
+    assert_eq!(created.generation.status, GenerationStatus::Running);
+
+    let (listed, _) =
+        GenerationsService::list_generations(&state, &context(), all_records_params())
+            .await
+            .expect("list history");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].status, GenerationStatus::Succeeded);
+    assert_eq!(listed[0].result_count, 1);
+    assert_eq!(
+        adapter.retrieved_vendor_values(),
+        vec![Some("vidu".to_string())],
+        "the pending row was polled exactly once"
+    );
+
+    let (listed_again, _) =
+        GenerationsService::list_generations(&state, &context(), all_records_params())
+            .await
+            .expect("list terminal history");
+    assert_eq!(listed_again[0].status, GenerationStatus::Succeeded);
+    assert_eq!(
+        adapter.retrieved_vendor_values(),
+        vec![Some("vidu".to_string())],
+        "a terminal row must not be polled again"
+    );
+}
+
+#[tokio::test]
 async fn a_poll_without_a_vendor_update_stays_readable() {
     // A vendor with nothing to report yet returns no outcome. That is not a
     // missing generation: treating it as one turned a live, successfully

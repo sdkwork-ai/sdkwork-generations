@@ -22,10 +22,9 @@ use crate::ports::{
     ActionReservation, AssetPort, CreationReservation, DefaultRemoteOnlyDeliveryResolver,
     GenerationAdminRepository, GenerationDeliveryResolveRequest, GenerationDeliveryResolver,
     GenerationDispatchOutcome, GenerationDriveDeliveryOutcome, GenerationDriveDeliveryPort,
-    GenerationOwnerScope,
-    GenerationProvider, GenerationRepository, GenerationResultRepository, GenerationUsageFact,
-    GenerationUsagePort, GenerationUsageSource, ListGenerationsParams, ListResultsParams,
-    ListTimelineParams, SpeechCatalogPort, TimelineRepository,
+    GenerationOwnerScope, GenerationProvider, GenerationRepository, GenerationResultRepository,
+    GenerationUsageFact, GenerationUsagePort, GenerationUsageSource, ListGenerationsParams,
+    ListResultsParams, ListTimelineParams, SpeechCatalogPort, TimelineRepository,
     UnconfiguredGenerationDriveDeliveryPort, UpdateGenerationAttemptParams,
     UpdateGenerationProviderStateParams,
 };
@@ -660,6 +659,12 @@ impl GenerationsService {
     /// The page is scoped to the caller's tenant and user id: generation
     /// history is personal, and filtering by tenant alone showed one account's
     /// creative sessions to every other account in the same tenant.
+    ///
+    /// Non-terminal rows on the page are refreshed against their dispatching
+    /// provider first, mirroring `get_generation`. Without this a client that
+    /// reloads during an async video/music/voice/sfx task only ever sees the
+    /// stored `queued`/`running` snapshot and the finished vendor result never
+    /// surfaces in history.
     pub async fn list_generations(
         state: &GenerationsServiceState,
         context: &GenerationsRequestContext,
@@ -667,7 +672,15 @@ impl GenerationsService {
     ) -> Result<(Vec<GenerationRecord>, PageInfo), GenerationsError> {
         let scope = owner_scope(context);
         let (items, next_cursor, has_more) = state.repository.list(&scope, params).await?;
-        Ok((items, PageInfo::cursor(next_cursor, has_more)))
+        let mut refreshed_items = Vec::with_capacity(items.len());
+        for record in items {
+            let refreshed = match refresh_pending_generation(state, context, record.clone()).await {
+                Some(refreshed) => refreshed,
+                None => record,
+            };
+            refreshed_items.push(refreshed);
+        }
+        Ok((refreshed_items, PageInfo::cursor(next_cursor, has_more)))
     }
 
     /// List results for a generation owned by the authenticated user.
