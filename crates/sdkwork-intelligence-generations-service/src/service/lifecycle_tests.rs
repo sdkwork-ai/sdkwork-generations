@@ -1584,6 +1584,14 @@ async fn list_generations_hydrates_results_with_one_batch_lookup_per_page() {
         );
         assert_eq!(item.results[0].generation_id, item.generation.id);
     }
+    let serialized = serde_json::to_value(&many_rows[0]).expect("serialize list item");
+    assert_eq!(serialized["id"], serde_json::json!(many_rows[0].generation.id));
+    assert_eq!(
+        serialized["results"][0]["generationId"],
+        serde_json::json!(many_rows[0].generation.id),
+        "the HTTP item carries the record fields at root plus inline results"
+    );
+    assert!(serialized.get("generation").is_none());
 }
 
 #[tokio::test]
