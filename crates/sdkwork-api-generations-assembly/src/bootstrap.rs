@@ -15,9 +15,72 @@ pub use sdkwork_intelligence_generations_service::domain::pricing::{
 
 pub type ApiAssembly = ApiAssemblyContribution;
 
+const DEFAULT_RECONCILIATION_INTERVAL_SECONDS: u64 = 15;
+const RECONCILIATION_BATCH_SIZE: i64 = 50;
+
+fn reconciliation_interval_seconds() -> Option<u64> {
+    match std::env::var("SDKWORK_GENERATIONS_RECONCILIATION_INTERVAL_SECONDS") {
+        Ok(raw) => match raw.trim().parse::<u64>() {
+            Ok(0) => None,
+            Ok(seconds) => Some(seconds),
+            Err(_) => {
+                tracing::warn!(
+                    value = %raw,
+                    "invalid SDKWORK_GENERATIONS_RECONCILIATION_INTERVAL_SECONDS; using default"
+                );
+                Some(DEFAULT_RECONCILIATION_INTERVAL_SECONDS)
+            }
+        },
+        Err(_) => Some(DEFAULT_RECONCILIATION_INTERVAL_SECONDS),
+    }
+}
+
+/// Runs the bounded background reconciliation loop for non-terminal generations.
+///
+/// Owner: the application process; the detached task lives until process exit.
+/// Request handlers never poll vendors for multiple list rows, so this worker
+/// is the single path that settles pending generations in the background.
+fn spawn_reconciliation_worker(
+    state: sdkwork_intelligence_generations_service::GenerationsServiceState,
+) {
+    let Some(interval_seconds) = reconciliation_interval_seconds() else {
+        tracing::info!("generation reconciliation worker disabled");
+        return;
+    };
+    let interval = std::time::Duration::from_secs(interval_seconds);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(interval).await;
+            match sdkwork_intelligence_generations_service::GenerationsService::reconcile_pending_generations(
+                &state,
+                RECONCILIATION_BATCH_SIZE,
+            )
+            .await
+            {
+                Ok(report) if report.scanned > 0 => {
+                    tracing::debug!(
+                        scanned = report.scanned,
+                        settled = report.settled,
+                        pending = report.pending,
+                        "generation reconciliation pass complete"
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        error = %error,
+                        "generation reconciliation pass failed"
+                    );
+                }
+            }
+        }
+    });
+}
+
 async fn assemble_business_routes(
     pool: sqlx::PgPool,
     pricing_port: Option<Arc<dyn GenerationPricingPort>>,
+    spawn_reconciler: bool,
 ) -> Router {
     let generation_repo = Arc::new(repository::PostgresGenerationRepository::new(pool.clone()));
     let result_repo = Arc::new(repository::PostgresGenerationResultRepository::new(
@@ -109,6 +172,9 @@ async fn assemble_business_routes(
         sdkwork_generations_delivery_adapter::CloudRouterDriveDeliveryAdapter::new(pool.clone()),
     ));
 
+    if spawn_reconciler {
+        spawn_reconciliation_worker(state.clone());
+    }
     let app_router = sdkwork_routes_generations_app_api::build_router().with_state(state.clone());
     let backend_router = sdkwork_routes_generations_backend_api::build_router().with_state(state);
     app_router.merge(backend_router)
@@ -156,7 +222,7 @@ pub async fn assemble_api_router() -> Result<ApiAssembly, String> {
         .clone();
     install_http_service_registry().await;
     build_api_contribution(
-        assemble_business_routes(pool.clone(), None).await,
+        assemble_business_routes(pool.clone(), None, true).await,
         Arc::new(PgPoolReadinessCheck::new(pool)),
     )
 }
@@ -182,7 +248,7 @@ pub async fn assemble_api_router_with_pool_and_pricing(
         .clone();
     install_http_service_registry().await;
     build_api_contribution(
-        assemble_business_routes(pg_pool.clone(), pricing_port).await,
+        assemble_business_routes(pg_pool.clone(), pricing_port, true).await,
         Arc::new(PgPoolReadinessCheck::new(pg_pool)),
     )
 }
@@ -271,7 +337,10 @@ pub async fn served_router_with_pool_and_pricing(
         .ok_or_else(|| "Generations assembly requires PostgreSQL".to_string())?
         .clone();
     install_http_service_registry().await;
-    let business_router = assemble_business_routes(pg_pool, pricing_port).await;
+    // The host gateway contribution owns the background reconciliation worker;
+    // this in-process router is only mounted next to that host and must not
+    // spawn a duplicate polling loop.
+    let business_router = assemble_business_routes(pg_pool, pricing_port, false).await;
     Ok(sdkwork_routes_generations_http_shared::build_served_combined_router(business_router).await)
 }
 
@@ -606,6 +675,22 @@ mod repository {
             let items: Vec<GenerationRecord> = taken.into_iter().map(|r| r.into_record()).collect();
 
             Ok((items, next_cursor, has_more))
+        }
+
+        async fn list_pending_for_reconciliation(
+            &self,
+            limit: i64,
+        ) -> Result<Vec<GenerationRecord>, GenerationsError> {
+            let rows = sqlx::query_as::<_, GenerationRecordRow>(
+                "SELECT id, tenant_id, organization_id, conversation_id, user_id, modality, status, operation_type, source_provider, source_job_id, prompt_preview, favorite, result_count, created_at, updated_at FROM generation_record WHERE operation_type <> 'reservation' AND status NOT IN ('succeeded', 'failed', 'canceled') ORDER BY updated_at ASC, id ASC LIMIT $1",
+            )
+            .bind(limit.clamp(1, 200))
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .map(GenerationRecordRow::into_record)
+                .collect())
         }
 
         async fn cancel(

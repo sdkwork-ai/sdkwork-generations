@@ -134,6 +134,20 @@ pub trait GenerationRepository: Send + Sync {
         params: ListGenerationsParams,
     ) -> Result<(Vec<GenerationRecord>, Option<String>, bool), GenerationsError>;
 
+    /// Non-terminal generation records across all owners for the background
+    /// reconciliation worker, oldest updated first.
+    ///
+    /// Read/list request paths must never poll vendors per row; the worker is
+    /// the single bounded place that calls provider retrieval for pending
+    /// records. Implementations without background polling may keep the empty
+    /// default.
+    async fn list_pending_for_reconciliation(
+        &self,
+        _limit: i64,
+    ) -> Result<Vec<GenerationRecord>, GenerationsError> {
+        Ok(Vec::new())
+    }
+
     /// Cancel a generation owned by the scoped tenant and user.
     async fn cancel(
         &self,

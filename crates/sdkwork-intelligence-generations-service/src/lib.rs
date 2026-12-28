@@ -33,7 +33,9 @@ pub use ports::delivery::{
     DefaultRemoteOnlyDeliveryResolver, GenerationDeliveryResolveRequest, GenerationDeliveryResolver,
 };
 pub use ports::provider::UnconfiguredGenerationAssetPort;
-pub use service::{build_app_routes, GenerationsService, GenerationsServiceState};
+pub use service::{
+    build_app_routes, GenerationsService, GenerationsServiceState, PendingReconciliationReport,
+};
 pub use service::speech_options::speech_options;
 
 /// HTTP state alias shared across surfaces.

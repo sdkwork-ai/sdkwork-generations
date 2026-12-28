@@ -185,6 +185,18 @@ impl GenerationsServiceState {
 // Service
 // ---------------------------------------------------------------------------
 
+/// Outcome of one bounded background reconciliation pass over pending
+/// generations.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PendingReconciliationReport {
+    /// Non-terminal records selected for polling in this pass.
+    pub scanned: usize,
+    /// Records that reached a terminal status during this pass.
+    pub settled: usize,
+    /// Records still non-terminal after polling (vendor had no update yet).
+    pub pending: usize,
+}
+
 /// Core generations service.
 ///
 /// All methods are stateless with respect to the service instance; the shared
@@ -660,17 +672,13 @@ impl GenerationsService {
     /// history is personal, and filtering by tenant alone showed one account's
     /// creative sessions to every other account in the same tenant.
     ///
-    /// Non-terminal rows on the page are refreshed against their dispatching
-    /// provider first, mirroring `get_generation`. Without this a client that
-    /// reloads during an async video/music/voice/sfx task only ever sees the
-    /// stored `queued`/`running` snapshot and the finished vendor result never
-    /// surfaces in history.
-    ///
-    /// Every page's results are hydrated with ONE batched repository lookup
-    /// keyed by the page ids (constant statement count independent of row
-    /// count; `LIST_QUERY_SPEC` §3.2) and projected inline as `results` on
-    /// each item, so history clients never call the per-record results
-    /// endpoint once per row.
+    /// A page read performs one repository list and one batched results lookup
+    /// keyed by the page ids, and never contacts providers per row
+    /// (`LIST_QUERY_SPEC` §3.2). Non-terminal async records settle through the
+    /// background reconciliation worker
+    /// (`reconcile_pending_generations`) or a single-record read, so the
+    /// external-call count of a list request is constant regardless of how
+    /// many pending rows the page contains.
     pub async fn list_generations(
         state: &GenerationsServiceState,
         context: &GenerationsRequestContext,
@@ -678,18 +686,7 @@ impl GenerationsService {
     ) -> Result<(Vec<GenerationRecordListItem>, PageInfo), GenerationsError> {
         let scope = owner_scope(context);
         let (items, next_cursor, has_more) = state.repository.list(&scope, params).await?;
-        let mut refreshed_items = Vec::with_capacity(items.len());
-        for record in items {
-            let refreshed = match refresh_pending_generation(state, context, record.clone()).await {
-                Some(refreshed) => refreshed,
-                None => record,
-            };
-            refreshed_items.push(refreshed);
-        }
-        let generation_ids: Vec<String> = refreshed_items
-            .iter()
-            .map(|record| record.id.clone())
-            .collect();
+        let generation_ids: Vec<String> = items.iter().map(|record| record.id.clone()).collect();
         let mut results_by_generation = if generation_ids.is_empty() {
             std::collections::HashMap::new()
         } else {
@@ -698,7 +695,7 @@ impl GenerationsService {
                 .list_for_generations(&generation_ids)
                 .await?
         };
-        let hydrated = refreshed_items
+        let hydrated = items
             .into_iter()
             .map(|generation| {
                 let results = results_by_generation
@@ -711,6 +708,47 @@ impl GenerationsService {
             })
             .collect();
         Ok((hydrated, PageInfo::cursor(next_cursor, has_more)))
+    }
+
+    /// Poll non-terminal generations once in a bounded background batch.
+    ///
+    /// This is the only path that polls providers for multiple records; page
+    /// reads never call a vendor per row. The worker runs outside request
+    /// handling with the record owner's scope so drive delivery and auto-save
+    /// still bind tenant + organization + user.
+    pub async fn reconcile_pending_generations(
+        state: &GenerationsServiceState,
+        limit: i64,
+    ) -> Result<PendingReconciliationReport, GenerationsError> {
+        let batch = limit.clamp(1, 200);
+        let records = state
+            .repository
+            .list_pending_for_reconciliation(batch)
+            .await?;
+        let mut report = PendingReconciliationReport {
+            scanned: records.len(),
+            ..PendingReconciliationReport::default()
+        };
+        for record in records {
+            let context = GenerationsRequestContext::from_parts_with_organization(
+                record.tenant_id.clone(),
+                record.organization_id.clone(),
+                record.user_id.clone(),
+                format!("generations-reconcile-{}", record.id),
+            );
+            let updated = refresh_pending_generation(state, &context, record.clone())
+                .await
+                .unwrap_or(record);
+            if matches!(
+                updated.status,
+                GenerationStatus::Succeeded | GenerationStatus::Failed | GenerationStatus::Canceled
+            ) {
+                report.settled += 1;
+            } else {
+                report.pending += 1;
+            }
+        }
+        Ok(report)
     }
 
     /// List results for a generation owned by the authenticated user.

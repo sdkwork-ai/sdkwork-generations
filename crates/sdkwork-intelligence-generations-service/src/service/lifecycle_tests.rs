@@ -195,6 +195,32 @@ impl GenerationRepository for InMemoryGenerationRepository {
         Ok((items, None, false))
     }
 
+    async fn list_pending_for_reconciliation(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<GenerationRecord>, GenerationsError> {
+        let records = self.records.lock().unwrap();
+        let mut items: Vec<GenerationRecord> = records
+            .values()
+            .filter(|record| {
+                !matches!(
+                    record.status,
+                    GenerationStatus::Succeeded
+                        | GenerationStatus::Failed
+                        | GenerationStatus::Canceled
+                )
+            })
+            .cloned()
+            .collect();
+        items.sort_by(|left, right| {
+            left.updated_at
+                .cmp(&right.updated_at)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        items.truncate(limit.max(0) as usize);
+        Ok(items)
+    }
+
     async fn cancel(
         &self,
         scope: &GenerationOwnerScope,
@@ -1440,67 +1466,102 @@ async fn async_refresh_prefers_the_provider_whose_own_vendor_matches() {
 }
 
 #[tokio::test]
-async fn list_generations_refreshes_pending_records_and_keeps_terminal_ones_cached() {
-    // A client that reloads during an async task lists history instead of
-    // fetching the record by id. The list must refresh the pending row so the
-    // user sees the finished vendor result, and a second list must not poll a
-    // record that is already terminal.
+async fn list_generations_never_polls_vendors_and_reconciliation_settles_pending_rows() {
+    // A page read must have a constant external-call count independent of row
+    // count: listing history never contacts a provider. Pending async rows
+    // settle through the bounded background reconciliation pass instead.
     let adapter = ScriptedProvider::new(
         GenerationModality::Video,
         "vidu",
-        vec![DispatchBehavior::PendOnTask {
-            vendor: "vidu",
-            task_id: "vidu-task-list-refresh",
-        }],
-        vec![RetrievalBehavior::CompleteWithVideo {
-            url: "https://cdn.example/refreshed-from-list.mp4",
-        }],
+        vec![
+            DispatchBehavior::PendOnTask {
+                vendor: "vidu",
+                task_id: "vidu-task-list-refresh-1",
+            },
+            DispatchBehavior::PendOnTask {
+                vendor: "vidu",
+                task_id: "vidu-task-list-refresh-2",
+            },
+        ],
+        vec![
+            RetrievalBehavior::CompleteWithVideo {
+                url: "https://cdn.example/refreshed-from-list-1.mp4",
+            },
+            RetrievalBehavior::CompleteWithVideo {
+                url: "https://cdn.example/refreshed-from-list-2.mp4",
+            },
+        ],
     );
     let state = service_state(vec![Box::new(adapter.clone())]);
 
-    let created = GenerationsService::create_generation(
-        &state,
-        &context(),
-        GenerationModality::Video,
-        "text_to_video",
-        &command("vidu/vidu-q1"),
-    )
-    .await
-    .expect("dispatch pends");
-    assert_eq!(created.generation.status, GenerationStatus::Running);
+    for _ in 0..2 {
+        let created = GenerationsService::create_generation(
+            &state,
+            &context(),
+            GenerationModality::Video,
+            "text_to_video",
+            &command("vidu/vidu-q1"),
+        )
+        .await
+        .expect("dispatch pends");
+        assert_eq!(created.generation.status, GenerationStatus::Running);
+    }
 
     let (listed, _) =
         GenerationsService::list_generations(&state, &context(), all_records_params())
             .await
-            .expect("list history");
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].generation.status, GenerationStatus::Succeeded);
-    assert_eq!(listed[0].generation.result_count, 1);
-    assert_eq!(listed[0].results.len(), 1);
-    assert_eq!(
-        listed[0].results[0]
-            .resource_snapshot
-            .as_ref()
-            .and_then(|resource| resource.url.as_deref()),
-        Some("https://cdn.example/refreshed-from-list.mp4"),
-        "the list item hydrates its results inline"
-    );
-    assert_eq!(
-        adapter.retrieved_vendor_values(),
-        vec![Some("vidu".to_string())],
-        "the pending row was polled exactly once"
+            .expect("list pending history");
+    assert_eq!(listed.len(), 2);
+    assert!(listed
+        .iter()
+        .all(|item| item.generation.status == GenerationStatus::Running));
+    assert!(listed
+        .iter()
+        .all(|item| item.generation.result_count == 0 && item.results.is_empty()));
+    assert!(
+        adapter.retrieved_vendor_values().is_empty(),
+        "a list page with pending rows must not issue per-row provider polls"
     );
 
-    let (listed_again, _) =
-        GenerationsService::list_generations(&state, &context(), all_records_params())
-            .await
-            .expect("list terminal history");
-    assert_eq!(listed_again[0].generation.status, GenerationStatus::Succeeded);
+    let report = GenerationsService::reconcile_pending_generations(&state, 50)
+        .await
+        .expect("reconciliation pass");
+    assert_eq!(
+        (report.scanned, report.settled, report.pending),
+        (2, 2, 0),
+        "the background pass polls and settles every pending row once"
+    );
     assert_eq!(
         adapter.retrieved_vendor_values(),
-        vec![Some("vidu".to_string())],
-        "a terminal row must not be polled again"
+        vec![Some("vidu".to_string()), Some("vidu".to_string())],
+        "reconciliation polls each pending record once"
     );
+
+    let (settled, _) =
+        GenerationsService::list_generations(&state, &context(), all_records_params())
+            .await
+            .expect("list settled history");
+    assert!(settled
+        .iter()
+        .all(|item| item.generation.status == GenerationStatus::Succeeded));
+    assert!(settled
+        .iter()
+        .all(|item| item.generation.result_count == 1 && item.results.len() == 1));
+    assert_eq!(
+        adapter.retrieved_vendor_values().len(),
+        2,
+        "listing terminal rows never polls a provider"
+    );
+
+    let second = GenerationsService::reconcile_pending_generations(&state, 50)
+        .await
+        .expect("terminal reconciliation pass");
+    assert_eq!(
+        (second.scanned, second.settled, second.pending),
+        (0, 0, 0),
+        "terminal rows are skipped by later reconciliation passes"
+    );
+    assert_eq!(adapter.retrieved_vendor_values().len(), 2);
 }
 
 #[tokio::test]
