@@ -27,7 +27,7 @@ client.setAuthToken('your-auth-token');
 client.setAccessToken('your-access-token');
 
 // Use the SDK
-const result = await client.generations.voice.options();
+const result = await client.generations.voice.list();
 ```
 
 ## Authentication
@@ -62,7 +62,7 @@ const client = new SdkworkAppClient({
 
 ```typescript
 // GET /app/v3/api/generations/voice/options
-const result = await client.generations.voice.options();
+const result = await client.generations.voice.list();
 ```
 
 ## Error Handling
@@ -71,7 +71,7 @@ const result = await client.generations.voice.options();
 import { SdkworkAppClient, NetworkError, TimeoutError, AuthenticationError } from 'sdkwork-generations-app-sdk-generated-typescript';
 
 try {
-  const result = await client.generations.voice.options();
+  const result = await client.generations.voice.list();
 } catch (error) {
   if (error instanceof AuthenticationError) {
     console.error('Authentication failed:', error.message);

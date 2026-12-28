@@ -44,7 +44,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "ae106aa5681990cd59a3b95f0924f62ea6f14966956aa9a4a300922b3b7d9b44"
+      "sha256": "87999c2d8b648715f08700526bc3695386a8e4c8e8c592c4a507fdede4f7b15b"
     },
     {
       "path": "sdkwork-sdk.json",
@@ -56,7 +56,7 @@
     },
     {
       "path": "src/api/generations-api.ts",
-      "sha256": "322c1d60dd962f7d11debc714cdd3ba9d056cd6a5c1748d233d401ab1997dba0"
+      "sha256": "02701c0fed622a639d35d19102cb5a50a10b164050b17fadc028d7dcbd91cd64"
     },
     {
       "path": "src/api/index.ts",
@@ -211,8 +211,8 @@
       "sha256": "31f87274bda1890b8097b972c2f405ae87a83d9a8e5a5439d09064da351f6571"
     },
     {
-      "path": "src/types/generations-storage-preferences-get-response.ts",
-      "sha256": "c553919b8a8f8b1ad73a64a30bcaae0167569f0756caa455dc2a39eba3c9af13"
+      "path": "src/types/generations-storage-preferences-retrieve-response.ts",
+      "sha256": "ee42bc1c01586e8e7727877e9d62d7235f4eadc48ebe58437c021fb99ffd8bd0"
     },
     {
       "path": "src/types/generations-storage-preferences-update-response.ts",
@@ -243,8 +243,8 @@
       "sha256": "e66a74fdec27e01faf6d3d56f6a514f201ed85a7553c07ee1a4c282b63d81dcd"
     },
     {
-      "path": "src/types/generations-voice-options-response.ts",
-      "sha256": "a44092c2122a6e478c5940045bb7a0d6f383621bf6eb594d831eed675140be42"
+      "path": "src/types/generations-voice-list-response.ts",
+      "sha256": "ca150fa99f698d43d435095817ed605eb410bbc1e58d75812a54f120f0065505"
     },
     {
       "path": "src/types/generations-voice-speech-response202.ts",
@@ -260,7 +260,7 @@
     },
     {
       "path": "src/types/index.ts",
-      "sha256": "3e886e7c723f743863f567ba0a549d9e8307d105ea25b9f56a30300917b79e62"
+      "sha256": "d386c3e061f156e0ee98ebc99e7386f1a5314e786b9dabb7ab16f05f9c890c0e"
     },
     {
       "path": "src/types/media-resource.ts",

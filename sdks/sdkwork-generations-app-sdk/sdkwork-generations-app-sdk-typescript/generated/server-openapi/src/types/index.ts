@@ -56,6 +56,6 @@ export type { GenerationsRetryResponse202 } from './generations-retry-response20
 export type { GenerationsFavoriteResponse } from './generations-favorite-response';
 export type { GenerationsResultsSaveToAssetsResponse } from './generations-results-save-to-assets-response';
 export type { GenerationsPricingEstimateResponse } from './generations-pricing-estimate-response';
-export type { GenerationsVoiceOptionsResponse } from './generations-voice-options-response';
-export type { GenerationsStoragePreferencesGetResponse } from './generations-storage-preferences-get-response';
+export type { GenerationsVoiceListResponse } from './generations-voice-list-response';
+export type { GenerationsStoragePreferencesRetrieveResponse } from './generations-storage-preferences-retrieve-response';
 export type { GenerationsStoragePreferencesUpdateResponse } from './generations-storage-preferences-update-response';

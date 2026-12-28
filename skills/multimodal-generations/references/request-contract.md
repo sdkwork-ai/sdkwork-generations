@@ -193,7 +193,7 @@ Omit unsupported fields or choose the owning vendor instead of assuming shared d
 
 ### `speech.options`
 
-Target: `generations.voice.options`.
+Target: `generations.voice.list`.
 
 Read-only speech provider, model, voice, and backend-default options. It has no creation response
 and never accepts a generation payload. Fields:

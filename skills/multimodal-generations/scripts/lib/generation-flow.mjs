@@ -91,7 +91,7 @@ function success(result) {
 export async function readSpeechOptions() {
   const response = await invokeCapability({
     sdk: GENERATIONS_SDK,
-    operationId: 'generations.voice.options',
+    operationId: 'generations.voice.list',
     input: {},
   })
   if (response.status !== 'ok') return response

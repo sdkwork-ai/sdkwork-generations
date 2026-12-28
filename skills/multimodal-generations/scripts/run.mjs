@@ -316,7 +316,7 @@ function buildOperation(input) {
     case 'music.generate': return buildMusic(input)
     case 'soundEffect.generate': return buildSoundEffect(input)
     case 'speech.generate': return buildSpeech(input)
-    case 'speech.options': return { operationId: 'generations.voice.options' }
+    case 'speech.options': return { operationId: 'generations.voice.list' }
     case 'audio.transcribe': return buildAudioAnalysis(input, 'generations.voice.transcription')
     case 'audio.translate': return buildAudioAnalysis(input, 'generations.voice.translation')
     default: throw new InputError('multimodal.unknown_action', 'action is not a supported multimodal generation action.', { field: 'action' })

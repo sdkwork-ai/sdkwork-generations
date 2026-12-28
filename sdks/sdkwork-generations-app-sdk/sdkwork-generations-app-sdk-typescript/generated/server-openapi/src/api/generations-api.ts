@@ -15,7 +15,7 @@ export class GenerationsStoragePreferencesApi {
 
 
 /** Read the automatic Drive sync preference. */
-  async get(requestOptions?: ApiRequestOptions): Promise<GenerationStoragePreference> {
+  async retrieve(requestOptions?: ApiRequestOptions): Promise<GenerationStoragePreference> {
     return this.client.request<GenerationStoragePreference>(appApiPath(`/generations/preferences/storage`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'item' });
   }
 
@@ -147,7 +147,7 @@ async translation(body: CreateGenerationCommandRequest, params: GenerationsVoice
     return this.client.request<GenerationRecord>(appApiPath(`/generations/voice/translation`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 
-async options(requestOptions?: ApiRequestOptions): Promise<SpeechOptions> {
+async list(requestOptions?: ApiRequestOptions): Promise<SpeechOptions> {
     return this.client.request<SpeechOptions>(appApiPath(`/generations/voice/options`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'data' });
   }
 }

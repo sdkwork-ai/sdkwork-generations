@@ -2477,7 +2477,7 @@
         "tags": [
           "generationsApi"
         ],
-        "operationId": "generations.voice.options",
+        "operationId": "generations.voice.list",
         "x-sdkwork-owner": "sdkwork-generations",
         "x-sdkwork-api-authority": "sdkwork-generations-app-api",
         "security": [
@@ -2535,7 +2535,7 @@
         "tags": [
           "generationsApi"
         ],
-        "operationId": "generations.storagePreferences.get",
+        "operationId": "generations.storagePreferences.retrieve",
         "summary": "Read the automatic Drive sync preference.",
         "description": "Returns the authenticated caller's switch for automatically copying generated media into SDKWork Drive. When off, generated results stay remote (provider URL + expiry) and the user saves them to Drive/assets by hand.",
         "x-sdkwork-owner": "sdkwork-generations",

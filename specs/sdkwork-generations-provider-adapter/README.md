@@ -76,7 +76,7 @@ providers, models, voices and vendor-managed/cloned voice libraries; Cloud Route
 voice management route on its upstream path.
 
 The Generations app API exposes the same ownership through
-`GET /app/v3/api/generations/voice/options` (`generations.voice.options`). Providers, models,
+`GET /app/v3/api/generations/voice/options` (`generations.voice.list`). Providers, models,
 voices and `defaults` are returned together; `selectable:false` entries such as
 `_catalog_dynamic` identify a vendor library and must never be sent as a wire voice id. A
 selectable voice may be a built-in or a catalog `cloned` voice; use its `voiceId` with the matching
