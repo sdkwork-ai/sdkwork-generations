@@ -728,3 +728,8 @@ CREATE INDEX IF NOT EXISTS idx_generation_outbox_event_tenant_scope
     ON generation_outbox_event (tenant_id, id);
 CREATE INDEX IF NOT EXISTS idx_generation_attempt_tenant_scope
     ON generation_attempt (tenant_id, id);
+
+-- folded migration: migrations/postgres/0013_generations_baseline_reconcile.up.sql
+CREATE UNIQUE INDEX IF NOT EXISTS ux_generation_record_owner_idempotency
+    ON generation_record (tenant_id, organization_id, user_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
