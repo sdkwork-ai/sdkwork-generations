@@ -55,7 +55,7 @@ Expected: PASS for route shape, schemas, metadata, and generator wrapper checks.
 
 - [ ] **Step 1: Extend failing test for required tables and indexes**
 
-Expected tables: `generation_record`, `generation_record_source_ref`, `generation_dispatch_job`, `generation_source_inbox_event`, `generation_timeline_event`, `generation_result`, `generation_result_drive_sync`, `generation_record_projection`, `generation_outbox_event`.
+Canonical tables: `generation_record`, `generation_dispatch_job`, `generation_source_inbox_event`, `generation_timeline_event`, `generation_result`, `generation_outbox_event`, `generation_delivery`, `generation_reconciliation_run`, `generation_action_receipt`, `generation_attempt`, `generation_storage_preference`. The earlier `generation_record_source_ref` and `generation_record_projection` tables were retired by migration `0014_generations_retire_unwritten_tracking_tables`.
 
 - [ ] **Step 2: Add SQL/schema registry**
 
