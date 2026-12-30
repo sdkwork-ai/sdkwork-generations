@@ -1,14 +1,13 @@
 schema_version: 1
 owner: sdkwork-generations
 authority: sdkwork-generations.persistence
-purpose: Unified AI generation records, dispatch, result tracking, projections, and event flow.
+purpose: Unified AI generation records, dispatch, result tracking, delivery, and event flow.
 tables:
   - table: generation_record
     purpose: Canonical user-facing generation record.
     indexes:
       - primary_key: id
-  - table: generation_record_source_ref
-    purpose: Mapping from SDKWork generation record to provider/source identifiers.
+      - ux_generation_record_owner_idempotency
   - table: generation_dispatch_job
     purpose: High-concurrency worker dispatch queue with idempotency and lease ownership.
     indexes:
@@ -29,20 +28,10 @@ tables:
     indexes:
       - idx_generation_result_generation_ordinal
       - idx_generation_result_asset
-  - table: generation_record_projection
-    purpose: Read-optimized projection for /generations list filtering and cursor pagination.
-    indexes:
-      - idx_generation_projection_user_updated
-      - idx_generation_projection_user_status_updated
-      - idx_generation_projection_user_modality_updated
   - table: generation_outbox_event
     purpose: Reliable event publication after generation state changes.
     indexes:
       - idx_generation_outbox_status
-notes:
-  - /generations is the app-facing list of generation records and results.
-  - Modality commands remain explicit under /generations/images, /generations/videos, /generations/music, and /generations/voice.
-  - Global assets are owned by sdkwork-drive /assets; generation_result.asset_id is an alias of the saved Drive node id.
   - table: generation_delivery
     purpose: Storage-center delivery policy snapshot resolved at creation time (remote_only by default) and the resulting remote/Drive delivery state.
     indexes:
@@ -57,3 +46,16 @@ notes:
     purpose: Completed responses for idempotent management actions keyed by owner, request fingerprint, and protocol Idempotency-Key.
     indexes:
       - idx_generation_action_receipt_generation
+  - table: generation_attempt
+    purpose: Provider attempt traceability for a generation record.
+    indexes:
+      - idx_generation_attempt_generation_no
+      - idx_generation_attempt_provider_job
+      - idx_generation_attempt_tenant_scope
+  - table: generation_storage_preference
+    purpose: Per-owner storage preference for automatic Drive delivery.
+notes:
+  - /generations is the app-facing list of generation records and results.
+  - Modality commands remain explicit under /generations/images, /generations/videos, /generations/music, and /generations/voice.
+  - Global assets are owned by sdkwork-drive /assets; generation_result.asset_id is an alias of the saved Drive node id.
+  - The legacy unwritten tracking tables were retired because no runtime reader or writer populated them.

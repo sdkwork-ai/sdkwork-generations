@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "workspace": "sdkwork-generations-backend-sdk",
   "sdkName": "sdkwork-generations-backend-sdk",
   "sdkOwner": "sdkwork-generations",
   "sdkFamily": "sdkwork-generations-backend-sdk",

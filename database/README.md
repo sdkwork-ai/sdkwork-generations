@@ -10,9 +10,9 @@ Canonical lifecycle assets for `sdkwork-generations` per `DATABASE_FRAMEWORK_SPE
 
 This module is in **initialization state** for greenfield deployments:
 
-1. **Baseline** — `database/ddl/baseline/{engine}/0001_generations_baseline.sql` contains the full DDL snapshot.
-2. **Migrations** — `database/migrations/{engine}/` is reserved for post-GA incremental schema changes only. It is intentionally empty at initialization.
-3. **Drift** — run `pnpm db:drift:check` before release.
+1. **Baseline**: `database/ddl/baseline/{engine}/0001_generations_baseline.sql` contains the consolidated DDL snapshot for the active generation tables.
+2. **Migrations**: `database/migrations/{engine}/` carries ordered incremental changes, including `0014_generations_retire_unwritten_tracking_tables.up.sql`, which retires the never-written projection and source-reference tables.
+3. **Drift**: run `pnpm db:drift:check` before release.
 
 ## Commands
 

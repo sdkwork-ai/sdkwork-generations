@@ -12,9 +12,6 @@ tables:
   - name: generation_record
     lifecycle_status: active
     owner: generations-platform
-  - name: generation_record_source_ref
-    lifecycle_status: active
-    owner: generations-platform
   - name: generation_dispatch_job
     lifecycle_status: active
     owner: generations-platform
@@ -25,9 +22,6 @@ tables:
     lifecycle_status: active
     owner: generations-platform
   - name: generation_result
-    lifecycle_status: active
-    owner: generations-platform
-  - name: generation_record_projection
     lifecycle_status: active
     owner: generations-platform
   - name: generation_outbox_event

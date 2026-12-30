@@ -56,22 +56,22 @@ const expectedGenerationQueryPaths = [
 
 const expectedGenerationTables = [
   "generation_record",
-  "generation_record_source_ref",
   "generation_dispatch_job",
   "generation_source_inbox_event",
   "generation_timeline_event",
   "generation_result",
-  "generation_record_projection",
   "generation_outbox_event",
 ];
 
-const expectedProjectionIndexes = [
-  "idx_generation_projection_user_updated",
-  "idx_generation_projection_user_status_updated",
-  "idx_generation_projection_user_modality_updated",
+const expectedDispatchIndexes = [
   "idx_generation_dispatch_job_lease",
   "idx_generation_dispatch_job_retry",
   "ux_generation_dispatch_job_idempotency",
+];
+
+const retiredGenerationTables = [
+  "generation_record_source_ref",
+  "generation_record_projection",
 ];
 
 function readText(relativePath) {
@@ -313,7 +313,7 @@ test("generations SDK family metadata declares owner-only SDK generation and dep
   );
 });
 
-test("generations persistence contract defines projection and dispatch tables for high concurrency", () => {
+test("generations persistence contract defines core dispatch tables for high concurrency", () => {
   const postgresSql = readText("storage/postgres/generation_core.sql");
   const sqliteSql = readText("storage/sqlite/generation_core.sql");
   const schemaRegistry = readText("docs/schema-registry/tables/001-generation-core.yaml");
@@ -324,10 +324,16 @@ test("generations persistence contract defines projection and dispatch tables fo
     assert.ok(schemaRegistry.includes(`table: ${tableName}`), `schema registry missing ${tableName}`);
   }
 
-  for (const indexName of expectedProjectionIndexes) {
+  for (const indexName of expectedDispatchIndexes) {
     assert.ok(postgresSql.includes(indexName), `postgres SQL missing ${indexName}`);
     assert.ok(sqliteSql.includes(indexName), `sqlite SQL missing ${indexName}`);
     assert.ok(schemaRegistry.includes(indexName), `schema registry missing ${indexName}`);
+  }
+
+  for (const retired of retiredGenerationTables) {
+    assert.ok(!postgresSql.includes(retired), `postgres SQL must retire ${retired}`);
+    assert.ok(!sqliteSql.includes(retired), `sqlite SQL must retire ${retired}`);
+    assert.ok(!schemaRegistry.includes(retired), `schema registry must retire ${retired}`);
   }
 
   for (const forbidden of [

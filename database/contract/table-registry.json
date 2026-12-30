@@ -9,12 +9,6 @@
       "lifecycle_status": "active"
     },
     {
-      "table_name": "generation_record_source_ref",
-      "owner": "generations-platform",
-      "compliance_level": "L2",
-      "lifecycle_status": "active"
-    },
-    {
       "table_name": "generation_dispatch_job",
       "owner": "generations-platform",
       "compliance_level": "L2",
@@ -39,12 +33,6 @@
       "lifecycle_status": "active"
     },
     {
-      "table_name": "generation_record_projection",
-      "owner": "generations-platform",
-      "compliance_level": "L2",
-      "lifecycle_status": "active"
-    },
-    {
       "table_name": "generation_outbox_event",
       "owner": "generations-platform",
       "compliance_level": "L2",
@@ -52,6 +40,30 @@
     },
     {
       "table_name": "generation_delivery",
+      "owner": "generations-platform",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "generation_reconciliation_run",
+      "owner": "generations-platform",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "generation_action_receipt",
+      "owner": "generations-platform",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "generation_attempt",
+      "owner": "generations-platform",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "generation_storage_preference",
       "owner": "generations-platform",
       "compliance_level": "L2",
       "lifecycle_status": "active"

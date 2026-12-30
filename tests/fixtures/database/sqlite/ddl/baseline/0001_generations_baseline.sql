@@ -30,16 +30,6 @@ CREATE TABLE IF NOT EXISTS generation_record (
     CHECK (result_count >= 0)
 );
 
-CREATE TABLE IF NOT EXISTS generation_record_source_ref (
-    id TEXT PRIMARY KEY,
-    generation_id TEXT NOT NULL REFERENCES generation_record(id) ON DELETE CASCADE,
-    source_provider TEXT NOT NULL,
-    source_resource_type TEXT NOT NULL,
-    source_resource_id TEXT NOT NULL,
-    source_status TEXT,
-    source_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
 
 CREATE TABLE IF NOT EXISTS generation_dispatch_job (
     id TEXT PRIMARY KEY,
@@ -129,30 +119,7 @@ CREATE INDEX IF NOT EXISTS idx_generation_result_asset
     ON generation_result (tenant_id, asset_id)
     WHERE asset_id IS NOT NULL;
 
-CREATE TABLE IF NOT EXISTS generation_record_projection (
-    generation_id TEXT PRIMARY KEY REFERENCES generation_record(id) ON DELETE CASCADE,
-    tenant_id TEXT NOT NULL,
-    organization_id TEXT NOT NULL DEFAULT '0',
-    user_id TEXT NOT NULL,
-    modality TEXT NOT NULL,
-    operation_type TEXT NOT NULL,
-    status TEXT NOT NULL,
-    favorite BOOLEAN NOT NULL DEFAULT FALSE,
-    title TEXT,
-    prompt_preview TEXT,
-    thumbnail_drive_node_id TEXT,
-    latest_result_asset_id TEXT,
-    result_count INTEGER NOT NULL DEFAULT 0,
-    created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
-);
 
-CREATE INDEX IF NOT EXISTS idx_generation_projection_user_updated
-    ON generation_record_projection (tenant_id, user_id, updated_at DESC, generation_id);
-CREATE INDEX IF NOT EXISTS idx_generation_projection_user_status_updated
-    ON generation_record_projection (tenant_id, user_id, status, updated_at DESC, generation_id);
-CREATE INDEX IF NOT EXISTS idx_generation_projection_user_modality_updated
-    ON generation_record_projection (tenant_id, user_id, modality, updated_at DESC, generation_id);
 
 CREATE TABLE IF NOT EXISTS generation_outbox_event (
     id TEXT PRIMARY KEY,

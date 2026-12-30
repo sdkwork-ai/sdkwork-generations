@@ -41,16 +41,6 @@ CREATE TABLE IF NOT EXISTS generation_record (
     CHECK (result_count >= 0)
 );
 
-CREATE TABLE IF NOT EXISTS generation_record_source_ref (
-    id TEXT PRIMARY KEY,
-    generation_id TEXT NOT NULL REFERENCES generation_record(id) ON DELETE CASCADE,
-    source_provider TEXT NOT NULL,
-    source_resource_type TEXT NOT NULL,
-    source_resource_id TEXT NOT NULL,
-    source_status TEXT,
-    source_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
 
 CREATE TABLE IF NOT EXISTS generation_dispatch_job (
     id TEXT PRIMARY KEY,
@@ -180,33 +170,7 @@ CREATE INDEX IF NOT EXISTS idx_generation_delivery_state_expiry
 CREATE INDEX IF NOT EXISTS idx_generation_delivery_tenant_state
     ON generation_delivery (tenant_id, delivery_state);
 
-CREATE TABLE IF NOT EXISTS generation_record_projection (
-    generation_id TEXT PRIMARY KEY REFERENCES generation_record(id) ON DELETE CASCADE,
-    tenant_id TEXT NOT NULL,
-    organization_id TEXT NOT NULL DEFAULT '0',
-    user_id TEXT NOT NULL,
-    conversation_id TEXT,
-    modality TEXT NOT NULL,
-    operation_type TEXT NOT NULL,
-    status TEXT NOT NULL,
-    favorite BOOLEAN NOT NULL DEFAULT FALSE,
-    title TEXT,
-    prompt_preview TEXT,
-    thumbnail_drive_node_id TEXT,
-    latest_result_asset_id TEXT,
-    result_count INTEGER NOT NULL DEFAULT 0,
-    created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
-);
 
-CREATE INDEX IF NOT EXISTS idx_generation_projection_user_updated
-    ON generation_record_projection (tenant_id, user_id, updated_at DESC, generation_id);
-CREATE INDEX IF NOT EXISTS idx_generation_projection_user_status_updated
-    ON generation_record_projection (tenant_id, user_id, status, updated_at DESC, generation_id);
-CREATE INDEX IF NOT EXISTS generation_projection_tenant_conversation_idx
-    ON generation_record_projection (tenant_id, conversation_id, updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_generation_projection_user_modality_updated
-    ON generation_record_projection (tenant_id, user_id, modality, updated_at DESC, generation_id);
 
 CREATE TABLE IF NOT EXISTS generation_outbox_event (
     id TEXT PRIMARY KEY,
@@ -232,11 +196,10 @@ CREATE INDEX IF NOT EXISTS idx_generation_outbox_status
 -- id: 0001_baseline
 -- engine: postgres
 -- module: sdkwork-generations
--- purpose: Baseline schema for generations module — creates all 8 core tables
---   (generation_record, generation_record_source_ref, generation_dispatch_job,
---   generation_source_inbox_event, generation_timeline_event, generation_result,
---   generation_record_projection, generation_outbox_event) and their indexes.
---   Statements mirror the consolidated baseline DDL in
+-- purpose: Historical folded baseline block for the generations core tables and
+--   their indexes. The unwritten tracking tables from the original block are
+--   retired by 0014_generations_retire_unwritten_tracking_tables. Statements
+--   mirror the consolidated baseline DDL in
 --   ddl/baseline/postgres/0001_generations_baseline.sql and are idempotent
 --   (IF NOT EXISTS), so replaying them after a baseline install is a no-op.
 -- reversible: true
@@ -275,16 +238,6 @@ CREATE TABLE IF NOT EXISTS generation_record (
     CHECK (result_count >= 0)
 );
 
-CREATE TABLE IF NOT EXISTS generation_record_source_ref (
-    id TEXT PRIMARY KEY,
-    generation_id TEXT NOT NULL REFERENCES generation_record(id) ON DELETE CASCADE,
-    source_provider TEXT NOT NULL,
-    source_resource_type TEXT NOT NULL,
-    source_resource_id TEXT NOT NULL,
-    source_status TEXT,
-    source_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
 
 CREATE TABLE IF NOT EXISTS generation_dispatch_job (
     id TEXT PRIMARY KEY,
@@ -374,30 +327,7 @@ CREATE INDEX IF NOT EXISTS idx_generation_result_asset
     ON generation_result (tenant_id, asset_id)
     WHERE asset_id IS NOT NULL;
 
-CREATE TABLE IF NOT EXISTS generation_record_projection (
-    generation_id TEXT PRIMARY KEY REFERENCES generation_record(id) ON DELETE CASCADE,
-    tenant_id TEXT NOT NULL,
-    organization_id TEXT NOT NULL DEFAULT '0',
-    user_id TEXT NOT NULL,
-    modality TEXT NOT NULL,
-    operation_type TEXT NOT NULL,
-    status TEXT NOT NULL,
-    favorite BOOLEAN NOT NULL DEFAULT FALSE,
-    title TEXT,
-    prompt_preview TEXT,
-    thumbnail_drive_node_id TEXT,
-    latest_result_asset_id TEXT,
-    result_count INTEGER NOT NULL DEFAULT 0,
-    created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
-);
 
-CREATE INDEX IF NOT EXISTS idx_generation_projection_user_updated
-    ON generation_record_projection (tenant_id, user_id, updated_at DESC, generation_id);
-CREATE INDEX IF NOT EXISTS idx_generation_projection_user_status_updated
-    ON generation_record_projection (tenant_id, user_id, status, updated_at DESC, generation_id);
-CREATE INDEX IF NOT EXISTS idx_generation_projection_user_modality_updated
-    ON generation_record_projection (tenant_id, user_id, modality, updated_at DESC, generation_id);
 
 CREATE TABLE IF NOT EXISTS generation_outbox_event (
     id TEXT PRIMARY KEY,
@@ -716,8 +646,6 @@ COMMIT;
 
 -- Reference/FK and tenant-scope supporting indexes (DATABASE_SPEC.md section 10.1,
 -- DB180; baseline parity with 0012_generations_reference_indexes).
-CREATE INDEX IF NOT EXISTS idx_generation_record_source_ref_generation_id
-    ON generation_record_source_ref (generation_id);
 CREATE INDEX IF NOT EXISTS idx_generation_dispatch_job_generation_id
     ON generation_dispatch_job (generation_id);
 CREATE INDEX IF NOT EXISTS idx_generation_source_inbox_event_tenant_scope
