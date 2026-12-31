@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.sdk.capabilities",
+  "templateVersion": "1",
+  "sourceFingerprint": "sha256:10073635f68a512798e6ac5422d9696169386b977ae8379758888666dc7088ed",
+  "generatedBy": "sdkwork-specs/tools/sync-sdk-docs.mjs",
+  "sdkFamily": "sdkwork-generations-backend-sdk",
+  "sdkName": "sdkwork-generations-backend-sdk",
+  "title": "SDKWork Generations Backend API SDK",
+  "sdkOwner": "sdkwork-generations",
+  "apiAuthority": "sdkwork-generations-backend-api",
+  "apiPrefix": "/backend/v3/api",
+  "surface": "backend-api",
+  "protocol": "http-openapi",
+  "authModes": [
+    "dual-token"
+  ],
+  "primaryClient": "SdkworkGenerationsBackendClient",
+  "packageName": "@sdkwork/generations-backend-sdk",
+  "languages": [
+    {
+      "language": "typescript",
+      "packageName": "@sdkwork/generations-backend-sdk",
+      "transportPackageName": "sdkwork-generations-backend-sdk-generated-typescript",
+      "workspace": "sdkwork-generations-backend-sdk-typescript",
+      "generatedOutput": "sdkwork-generations-backend-sdk-typescript/generated/server-openapi",
+      "generatedReadme": "sdkwork-generations-backend-sdk-typescript/generated/server-openapi/README.md",
+      "install": "npm install @sdkwork/generations-backend-sdk",
+      "status": "materialized",
+      "version": null
+    },
+    {
+      "language": "python",
+      "packageName": "sdkwork-generations-backend-sdk",
+      "transportPackageName": "sdkwork-generations-backend-sdk-generated-typescript",
+      "workspace": "sdkwork-generations-backend-sdk-python",
+      "generatedOutput": "sdkwork-generations-backend-sdk-python/generated/server-openapi",
+      "generatedReadme": null,
+      "install": "pip install sdkwork-generations-backend-sdk",
+      "status": "declared",
+      "version": null
+    },
+    {
+      "language": "go",
+      "packageName": "github.com/sdkwork/sdkwork-generations-backend-sdk",
+      "transportPackageName": "sdkwork-generations-backend-sdk-generated-typescript",
+      "workspace": "sdkwork-generations-backend-sdk-go",
+      "generatedOutput": "sdkwork-generations-backend-sdk-go/generated/server-openapi",
+      "generatedReadme": null,
+      "install": "go get github.com/sdkwork/sdkwork-generations-backend-sdk",
+      "status": "declared",
+      "version": null
+    },
+    {
+      "language": "java",
+      "packageName": "com.sdkwork:sdkwork-generations-backend-sdk",
+      "transportPackageName": "sdkwork-generations-backend-sdk-generated-typescript",
+      "workspace": "sdkwork-generations-backend-sdk-java",
+      "generatedOutput": "sdkwork-generations-backend-sdk-java/generated/server-openapi",
+      "generatedReadme": null,
+      "install": "mvn dependency:get -Dartifact=com.sdkwork:sdkwork-generations-backend-sdk:LATEST",
+      "status": "declared",
+      "version": null
+    },
+    {
+      "language": "rust",
+      "packageName": "sdkwork-generations-backend-sdk",
+      "transportPackageName": "sdkwork-generations-backend-sdk-generated-typescript",
+      "workspace": "sdkwork-generations-backend-sdk-rust",
+      "generatedOutput": "sdkwork-generations-backend-sdk-rust/generated/server-openapi",
+      "generatedReadme": null,
+      "install": "cargo add sdkwork-generations-backend-sdk",
+      "status": "declared",
+      "version": null
+    }
+  ],
+  "resources": [
+    {
+      "name": "generationsBackend.generationDispatchJobs",
+      "tag": "generationsBackend",
+      "operations": [
+        {
+          "operationId": "generationDispatchJobs.list",
+          "callPath": "generationsBackend.generationDispatchJobs.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/generations/dispatch_jobs",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generationDispatchJobs.retrieve",
+          "callPath": "generationsBackend.generationDispatchJobs.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/generations/dispatch_jobs/{dispatchJobId}",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "generationsBackend.generationReconciliationRuns",
+      "tag": "generationsBackend",
+      "operations": [
+        {
+          "operationId": "generationReconciliationRuns.create",
+          "callPath": "generationsBackend.generationReconciliationRuns.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/generations/reconciliation/runs",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "generationsBackend.generationSourceEvents",
+      "tag": "generationsBackend",
+      "operations": [
+        {
+          "operationId": "generationSourceEvents.list",
+          "callPath": "generationsBackend.generationSourceEvents.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/generations/source_events",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    }
+  ],
+  "dependencies": [],
+  "docs": {
+    "readme": "README.md",
+    "agents": "AGENTS.md",
+    "capabilities": "sdk-capabilities.json",
+    "skill": "skills/generations-backend-sdk-integration/SKILL.md",
+    "repoIndex": "sdks/README.md",
+    "generatedReadmes": [
+      "sdkwork-generations-backend-sdk-typescript/generated/server-openapi/README.md"
+    ]
+  },
+  "regenerate": {
+    "generate": "node sdks/sdkwork-generations-backend-sdk/bin/generate-sdk.mjs",
+    "syncDocs": "node ../sdkwork-specs/tools/sync-sdk-docs.mjs --repo .",
+    "checkDocs": "node ../sdkwork-specs/tools/check-sdk-docs-standard.mjs --repo .",
+    "verify": [
+      "pnpm test"
+    ]
+  },
+  "constraints": [
+    "no-raw-http-for-missing-methods",
+    "no-generated-output-edits",
+    "no-local-dto-forks",
+    "no-manual-auth-headers",
+    "no-tenant-selector-parameters",
+    "no-client-generated-trace-id",
+    "no-dependency-api-regeneration",
+    "no-backend-sdk-outside-backend-admin",
+    "no-hardcoded-credentials"
+  ]
+}

@@ -1,0 +1,465 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.sdk.capabilities",
+  "templateVersion": "1",
+  "sourceFingerprint": "sha256:6aa71b0019e14add5ac6b6c24d726d0eb8adfdfb290040cccd86db099517f0eb",
+  "generatedBy": "sdkwork-specs/tools/sync-sdk-docs.mjs",
+  "sdkFamily": "sdkwork-generations-app-sdk",
+  "sdkName": "sdkwork-generations-app-sdk",
+  "title": "SDKWork Generations App API SDK",
+  "sdkOwner": "sdkwork-generations",
+  "apiAuthority": "sdkwork-generations-app-api",
+  "apiPrefix": "/app/v3/api",
+  "surface": "app-api",
+  "protocol": "http-openapi",
+  "authModes": [
+    "dual-token"
+  ],
+  "primaryClient": "SdkworkGenerationsAppClient",
+  "packageName": "@sdkwork/generations-app-sdk",
+  "languages": [
+    {
+      "language": "typescript",
+      "packageName": "@sdkwork/generations-app-sdk",
+      "transportPackageName": "sdkwork-generations-app-sdk-generated-typescript",
+      "workspace": "sdkwork-generations-app-sdk-typescript",
+      "generatedOutput": "sdkwork-generations-app-sdk-typescript/generated/server-openapi",
+      "generatedReadme": "sdkwork-generations-app-sdk-typescript/generated/server-openapi/README.md",
+      "install": "npm install @sdkwork/generations-app-sdk",
+      "status": "materialized",
+      "version": null
+    },
+    {
+      "language": "python",
+      "packageName": "sdkwork-generations-app-sdk",
+      "transportPackageName": "sdkwork-generations-app-sdk-generated-typescript",
+      "workspace": "sdkwork-generations-app-sdk-python",
+      "generatedOutput": "sdkwork-generations-app-sdk-python/generated/server-openapi",
+      "generatedReadme": null,
+      "install": "pip install sdkwork-generations-app-sdk",
+      "status": "declared",
+      "version": null
+    },
+    {
+      "language": "go",
+      "packageName": "github.com/sdkwork/sdkwork-generations-app-sdk",
+      "transportPackageName": "sdkwork-generations-app-sdk-generated-typescript",
+      "workspace": "sdkwork-generations-app-sdk-go",
+      "generatedOutput": "sdkwork-generations-app-sdk-go/generated/server-openapi",
+      "generatedReadme": null,
+      "install": "go get github.com/sdkwork/sdkwork-generations-app-sdk",
+      "status": "declared",
+      "version": null
+    },
+    {
+      "language": "java",
+      "packageName": "com.sdkwork:sdkwork-generations-app-sdk",
+      "transportPackageName": "sdkwork-generations-app-sdk-generated-typescript",
+      "workspace": "sdkwork-generations-app-sdk-java",
+      "generatedOutput": "sdkwork-generations-app-sdk-java/generated/server-openapi",
+      "generatedReadme": null,
+      "install": "mvn dependency:get -Dartifact=com.sdkwork:sdkwork-generations-app-sdk:LATEST",
+      "status": "declared",
+      "version": null
+    },
+    {
+      "language": "rust",
+      "packageName": "sdkwork-generations-app-sdk",
+      "transportPackageName": "sdkwork-generations-app-sdk-generated-typescript",
+      "workspace": "sdkwork-generations-app-sdk-rust",
+      "generatedOutput": "sdkwork-generations-app-sdk-rust/generated/server-openapi",
+      "generatedReadme": null,
+      "install": "cargo add sdkwork-generations-app-sdk",
+      "status": "declared",
+      "version": null
+    }
+  ],
+  "resources": [
+    {
+      "name": "generationsApi.generations",
+      "tag": "generationsApi",
+      "operations": [
+        {
+          "operationId": "generations.list",
+          "callPath": "generationsApi.generations.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/generations",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.retrieve",
+          "callPath": "generationsApi.generations.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/generations/{generationId}",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.cancel",
+          "callPath": "generationsApi.generations.cancel",
+          "action": "cancel",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/{generationId}/cancel",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.retry",
+          "callPath": "generationsApi.generations.retry",
+          "action": "retry",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/{generationId}/retry",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.favorite",
+          "callPath": "generationsApi.generations.favorite",
+          "action": "favorite",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/{generationId}/favorite",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "generationsApi.generations.images",
+      "tag": "generationsApi",
+      "operations": [
+        {
+          "operationId": "generations.images.textToImage",
+          "callPath": "generationsApi.generations.images.textToImage",
+          "action": "textToImage",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/images/text_to_image",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.images.imageEdit",
+          "callPath": "generationsApi.generations.images.imageEdit",
+          "action": "imageEdit",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/images/image_edit",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "generationsApi.generations.music",
+      "tag": "generationsApi",
+      "operations": [
+        {
+          "operationId": "generations.music.textToMusic",
+          "callPath": "generationsApi.generations.music.textToMusic",
+          "action": "textToMusic",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/music/text_to_music",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.music.lyricsToMusic",
+          "callPath": "generationsApi.generations.music.lyricsToMusic",
+          "action": "lyricsToMusic",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/music/lyrics_to_music",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "generationsApi.generations.pricing",
+      "tag": "generationsApi",
+      "operations": [
+        {
+          "operationId": "generations.pricing.estimate",
+          "callPath": "generationsApi.generations.pricing.estimate",
+          "action": "estimate",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/pricing/estimate",
+          "auth": "dual-token",
+          "summary": "Estimate generation credits."
+        }
+      ]
+    },
+    {
+      "name": "generationsApi.generations.results",
+      "tag": "generationsApi",
+      "operations": [
+        {
+          "operationId": "generations.results.list",
+          "callPath": "generationsApi.generations.results.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/generations/{generationId}/results",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.results.saveToAssets",
+          "callPath": "generationsApi.generations.results.saveToAssets",
+          "action": "saveToAssets",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/{generationId}/results/{resultId}/save_to_assets",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "generationsApi.generations.soundEffects",
+      "tag": "generationsApi",
+      "operations": [
+        {
+          "operationId": "generations.soundEffects.create",
+          "callPath": "generationsApi.generations.soundEffects.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/sound_effects",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "generationsApi.generations.storagePreferences",
+      "tag": "generationsApi",
+      "operations": [
+        {
+          "operationId": "generations.storagePreferences.retrieve",
+          "callPath": "generationsApi.generations.storagePreferences.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/generations/preferences/storage",
+          "auth": "dual-token",
+          "summary": "Read the automatic Drive sync preference."
+        },
+        {
+          "operationId": "generations.storagePreferences.update",
+          "callPath": "generationsApi.generations.storagePreferences.update",
+          "action": "update",
+          "httpMethod": "PUT",
+          "path": "/app/v3/api/generations/preferences/storage",
+          "auth": "dual-token",
+          "summary": "Switch automatic Drive sync on or off."
+        }
+      ]
+    },
+    {
+      "name": "generationsApi.generations.timeline",
+      "tag": "generationsApi",
+      "operations": [
+        {
+          "operationId": "generations.timeline.list",
+          "callPath": "generationsApi.generations.timeline.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/generations/{generationId}/timeline",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "generationsApi.generations.videos",
+      "tag": "generationsApi",
+      "operations": [
+        {
+          "operationId": "generations.videos.textToVideo",
+          "callPath": "generationsApi.generations.videos.textToVideo",
+          "action": "textToVideo",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/videos/text_to_video",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.videos.imageToVideo",
+          "callPath": "generationsApi.generations.videos.imageToVideo",
+          "action": "imageToVideo",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/videos/image_to_video",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.videos.videoExtend",
+          "callPath": "generationsApi.generations.videos.videoExtend",
+          "action": "videoExtend",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/videos/video_extend",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.videos.avatar",
+          "callPath": "generationsApi.generations.videos.avatar",
+          "action": "avatar",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/videos/avatar",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.videos.motionMimicry",
+          "callPath": "generationsApi.generations.videos.motionMimicry",
+          "action": "motionMimicry",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/videos/motion_mimicry",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "name": "generationsApi.generations.voice",
+      "tag": "generationsApi",
+      "operations": [
+        {
+          "operationId": "generations.voice.speech",
+          "callPath": "generationsApi.generations.voice.speech",
+          "action": "speech",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/voice/speech",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.voice.transcription",
+          "callPath": "generationsApi.generations.voice.transcription",
+          "action": "transcription",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/voice/transcription",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.voice.translation",
+          "callPath": "generationsApi.generations.voice.translation",
+          "action": "translation",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/generations/voice/translation",
+          "auth": "dual-token",
+          "summary": ""
+        },
+        {
+          "operationId": "generations.voice.list",
+          "callPath": "generationsApi.generations.voice.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/generations/voice/options",
+          "auth": "dual-token",
+          "summary": ""
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "workspace": "sdkwork-drive-app-sdk",
+      "role": "global-assets-and-drive-resource-capability",
+      "required": true,
+      "apiAuthority": "sdkwork-drive.app",
+      "apiPrefix": "/app/v3/api",
+      "packageByLanguage": {
+        "typescript": "@sdkwork/drive-app-sdk",
+        "rust": "sdkwork-drive-app-sdk",
+        "java": "com.sdkwork:sdkwork-drive-app-sdk",
+        "python": "sdkwork-drive-app-sdk",
+        "go": "github.com/sdkwork/sdkwork-drive-app-sdk"
+      }
+    },
+    {
+      "workspace": "sdkwork-image-app-sdk",
+      "role": "image-generation-capability",
+      "required": true,
+      "apiAuthority": "sdkwork-image-app-api",
+      "apiPrefix": "/app/v3/api",
+      "packageByLanguage": {
+        "typescript": "@sdkwork/image-app-sdk",
+        "rust": "sdkwork-image-app-sdk",
+        "java": "com.sdkwork:sdkwork-image-app-sdk",
+        "python": "sdkwork-image-app-sdk",
+        "go": "github.com/sdkwork/sdkwork-image-app-sdk"
+      }
+    },
+    {
+      "workspace": "sdkwork-video-app-sdk",
+      "role": "video-generation-capability",
+      "required": true,
+      "apiAuthority": "sdkwork-video-app-api",
+      "apiPrefix": "/app/v3/api",
+      "packageByLanguage": {
+        "typescript": "@sdkwork/video-app-sdk",
+        "rust": "sdkwork-video-app-sdk",
+        "java": "com.sdkwork:sdkwork-video-app-sdk",
+        "python": "sdkwork-video-app-sdk",
+        "go": "github.com/sdkwork/sdkwork-video-app-sdk"
+      }
+    },
+    {
+      "workspace": "sdkwork-music-app-sdk",
+      "role": "music-generation-capability",
+      "required": true,
+      "apiAuthority": "sdkwork-music-app-api",
+      "apiPrefix": "/app/v3/api",
+      "packageByLanguage": {
+        "typescript": "@sdkwork/music-app-sdk",
+        "rust": "sdkwork-music-app-sdk",
+        "java": "com.sdkwork:sdkwork-music-app-sdk",
+        "python": "sdkwork-music-app-sdk",
+        "go": "github.com/sdkwork/sdkwork-music-app-sdk"
+      }
+    },
+    {
+      "workspace": "sdkwork-voice-app-sdk",
+      "role": "voice-and-sound-effect-generation-capability",
+      "required": true,
+      "apiAuthority": "sdkwork-voice-app-api",
+      "apiPrefix": "/app/v3/api",
+      "packageByLanguage": {
+        "typescript": "@sdkwork/voice-app-sdk",
+        "rust": "sdkwork-voice-app-sdk",
+        "java": "com.sdkwork:sdkwork-voice-app-sdk",
+        "python": "sdkwork-voice-app-sdk",
+        "go": "github.com/sdkwork/sdkwork-voice-app-sdk"
+      }
+    }
+  ],
+  "docs": {
+    "readme": "README.md",
+    "agents": "AGENTS.md",
+    "capabilities": "sdk-capabilities.json",
+    "skill": "skills/generations-app-sdk-integration/SKILL.md",
+    "repoIndex": "sdks/README.md",
+    "generatedReadmes": [
+      "sdkwork-generations-app-sdk-typescript/generated/server-openapi/README.md"
+    ]
+  },
+  "regenerate": {
+    "generate": "node sdks/sdkwork-generations-app-sdk/bin/generate-sdk.mjs",
+    "syncDocs": "node ../sdkwork-specs/tools/sync-sdk-docs.mjs --repo .",
+    "checkDocs": "node ../sdkwork-specs/tools/check-sdk-docs-standard.mjs --repo .",
+    "verify": [
+      "pnpm test"
+    ]
+  },
+  "constraints": [
+    "no-raw-http-for-missing-methods",
+    "no-generated-output-edits",
+    "no-local-dto-forks",
+    "no-manual-auth-headers",
+    "no-tenant-selector-parameters",
+    "no-client-generated-trace-id",
+    "no-dependency-api-regeneration",
+    "no-backend-sdk-outside-backend-admin",
+    "no-hardcoded-credentials"
+  ]
+}
