@@ -15,8 +15,8 @@
     "appType": "APP_FLUTTER",
     "versionSource": "pubspec.yaml",
     "identifiers": {
-      "packageName": "com.sdkwork.generations.flutter",
-      "bundleId": "com.sdkwork.generations.flutter",
+      "packageName": "com.sdkwork.generations.mobile",
+      "bundleId": "com.sdkwork.generations.mobile",
       "desktopAppId": null,
       "containerImage": "registry.sdkwork.com/apps/sdkwork-generations-flutter-mobile"
     }
